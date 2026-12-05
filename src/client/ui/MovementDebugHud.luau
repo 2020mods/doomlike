@@ -47,7 +47,7 @@ function MovementDebugHud.new(provider: TelemetryProvider): DebugHud
 
 	local frame = Instance.new("Frame")
 	frame.Name = "Panel"
-	frame.Position = UDim2.fromOffset(14, 14)
+	frame.Position = UDim2.fromOffset(14, 66)
 	frame.Size = UDim2.fromOffset(290, 142)
 	frame.BackgroundColor3 = Color3.fromRGB(16, 18, 22)
 	frame.BackgroundTransparency = 0.25
