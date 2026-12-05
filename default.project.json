@@ -1,0 +1,23 @@
+{
+	"name": "doomlike",
+	"tree": {
+		"$className": "DataModel",
+		"ReplicatedStorage": {
+			"DoomlikeShared": {
+				"$path": "src/shared"
+			}
+		},
+		"ServerScriptService": {
+			"DoomlikeServer": {
+				"$path": "src/server"
+			}
+		},
+		"StarterPlayer": {
+			"StarterPlayerScripts": {
+				"DoomlikeClient": {
+					"$path": "src/client"
+				}
+			}
+		}
+	}
+}

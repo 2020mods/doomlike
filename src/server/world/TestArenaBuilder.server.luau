@@ -1,0 +1,131 @@
+--!strict
+
+--[=[
+	Procedural minimal test arena for calibrating Doom-style movement and camera feel:
+	- Open flat yard with 8-stud reference floor strips
+	- Narrow (6-stud), medium (8-stud), and wide (12-stud) corridors
+	- 90-degree and 45-degree walls for wall-sliding and corner-clipping checks
+	- Strafe pillars
+	- Elevated ledge + ramp for testing step-offs and air control
+]=]
+
+local ARENA_FOLDER_NAME = "DoomlikeTestArena"
+
+if workspace:FindFirstChild(ARENA_FOLDER_NAME) then
+	return
+end
+
+local arena = Instance.new("Folder")
+arena.Name = ARENA_FOLDER_NAME
+arena.Parent = workspace
+
+local function makePart(
+	name: string,
+	size: Vector3,
+	cframe: CFrame,
+	color: Color3,
+	material: Enum.Material?
+): Part
+	local part = Instance.new("Part")
+	part.Name = name
+	part.Size = size
+	part.CFrame = cframe
+	part.Anchored = true
+	part.CanCollide = true
+	part.TopSurface = Enum.SurfaceType.Smooth
+	part.BottomSurface = Enum.SurfaceType.Smooth
+	part.Color = color
+	part.Material = material or Enum.Material.Concrete
+	part.Parent = arena
+	return part
+end
+
+-- Main floor (180 x 180 studs, top surface at Y = 0).
+makePart("Floor", Vector3.new(180, 2, 180), CFrame.new(0, -1, 0), Color3.fromRGB(64, 68, 76))
+
+-- Subtle 8-stud distance reference markers across the open yard.
+for offset = -64, 64, 16 do
+	makePart(
+		"FloorMarkerX_" .. tostring(offset),
+		Vector3.new(128, 0.05, 0.4),
+		CFrame.new(0, 0.025, offset),
+		Color3.fromRGB(92, 98, 110),
+		Enum.Material.SmoothPlastic
+	).CanCollide =
+		false
+
+	makePart(
+		"FloorMarkerZ_" .. tostring(offset),
+		Vector3.new(0.4, 0.05, 128),
+		CFrame.new(offset, 0.025, 0),
+		Color3.fromRGB(92, 98, 110),
+		Enum.Material.SmoothPlastic
+	).CanCollide =
+		false
+end
+
+-- Perimeter walls (height 14 studs).
+local wallColor = Color3.fromRGB(95, 100, 110)
+makePart("PerimeterNorth", Vector3.new(180, 14, 2), CFrame.new(0, 7, -90), wallColor)
+makePart("PerimeterSouth", Vector3.new(180, 14, 2), CFrame.new(0, 7, 90), wallColor)
+makePart("PerimeterEast", Vector3.new(2, 14, 180), CFrame.new(90, 7, 0), wallColor)
+makePart("PerimeterWest", Vector3.new(2, 14, 180), CFrame.new(-90, 7, 0), wallColor)
+
+-- Corridor test section (North-West): 6-stud, 8-stud, and 12-stud wide passages.
+local corridorColor = Color3.fromRGB(122, 114, 104)
+makePart("CorridorWall1", Vector3.new(2, 12, 40), CFrame.new(-52, 6, -40), corridorColor)
+makePart("CorridorWall2", Vector3.new(2, 12, 40), CFrame.new(-44, 6, -40), corridorColor) -- 6 studs clear
+makePart("CorridorWall3", Vector3.new(2, 12, 40), CFrame.new(-34, 6, -40), corridorColor) -- 8 studs clear
+makePart("CorridorWall4", Vector3.new(2, 12, 40), CFrame.new(-20, 6, -40), corridorColor) -- 12 studs clear
+
+-- 45-degree angled walls (North-East) for wall-sliding and corner checks.
+local angleColor = Color3.fromRGB(110, 124, 138)
+makePart(
+	"AngledWallA",
+	Vector3.new(28, 12, 2),
+	CFrame.new(34, 6, -40) * CFrame.Angles(0, math.rad(45), 0),
+	angleColor
+)
+makePart(
+	"AngledWallB",
+	Vector3.new(28, 12, 2),
+	CFrame.new(54, 6, -40) * CFrame.Angles(0, math.rad(-45), 0),
+	angleColor
+)
+
+-- 90-degree L-corner chicane (East).
+makePart("CornerWallA", Vector3.new(24, 12, 2), CFrame.new(44, 6, 12), corridorColor)
+makePart("CornerWallB", Vector3.new(2, 12, 24), CFrame.new(56, 6, 24), corridorColor)
+
+-- Strafe pillars (South-West).
+local pillarColor = Color3.fromRGB(136, 98, 92)
+for i = 0, 3 do
+	makePart(
+		"StrafePillar_" .. tostring(i + 1),
+		Vector3.new(4, 12, 4),
+		CFrame.new(-52 + i * 16, 6, 36),
+		pillarColor
+	)
+end
+
+-- Elevated ledge + ramp (South-East) for testing drop-offs and air control.
+local ledgeColor = Color3.fromRGB(88, 118, 102)
+makePart("LedgePlatform", Vector3.new(24, 6, 24), CFrame.new(42, 3, 52), ledgeColor)
+makePart(
+	"LedgeRamp",
+	Vector3.new(10, 1, 18),
+	CFrame.new(24, 3, 52) * CFrame.Angles(0, 0, math.rad(19)),
+	ledgeColor
+)
+
+-- SpawnLocation in the open center facing north (-Z).
+local spawn = Instance.new("SpawnLocation")
+spawn.Name = "ArenaSpawn"
+spawn.Size = Vector3.new(8, 1, 8)
+spawn.CFrame = CFrame.new(0, 0.5, 10)
+spawn.Anchored = true
+spawn.CanCollide = true
+spawn.Neutral = true
+spawn.Color = Color3.fromRGB(70, 130, 180)
+spawn.Material = Enum.Material.SmoothPlastic
+spawn.Parent = arena
