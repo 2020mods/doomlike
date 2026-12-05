@@ -38,7 +38,8 @@ local CameraConfig: CameraConfigType = {
 
 	FieldOfView = 85,
 
-	EyeHeightOffset = 1.6,
+	-- R6 eye height: HumanoidRootPart center (3.0) + 1.5 = 4.5 studs above floor.
+	EyeHeightOffset = 1.5,
 
 	ViewBobEnabled = false,
 	ViewBobFrequency = 10.5,

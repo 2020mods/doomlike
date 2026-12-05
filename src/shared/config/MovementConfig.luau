@@ -91,8 +91,10 @@ local MovementConfig: MovementConfigType = {
 	JumpVelocity = 42,
 	CrouchEnabled = false,
 
-	CollisionRadius = 1.6,
-	GroundProbeDistance = 3.6,
+	-- R6 character geometry: HumanoidRootPart center sits ~3.0 studs above the floor.
+	CollisionRadius = 1.5,
+	-- Spherecast radius (CollisionRadius * 0.65 = 0.975) + 2.25 = 3.225 studs (~0.225 stud ground margin).
+	GroundProbeDistance = 2.25,
 	WallProbeLookahead = 0.35,
 	MaxWallSlideIterations = 3,
 	MaxSlopeAngleDeg = 46,

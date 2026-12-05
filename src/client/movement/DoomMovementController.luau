@@ -198,7 +198,7 @@ function DoomMovementController._probeGrounded(
 ): boolean
 	local result = workspace:Spherecast(
 		rootPart.Position,
-		MovementConfig.CollisionRadius * 0.75,
+		MovementConfig.CollisionRadius * 0.65,
 		Vector3.new(0, -MovementConfig.GroundProbeDistance, 0),
 		self._raycastParams
 	)
