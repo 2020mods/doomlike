@@ -118,6 +118,25 @@ makePart(
 	ledgeColor
 )
 
+-- Parkour section: auto step-up stairs (1.0, 1.5, 2.0 stud increments) in South-Center.
+local stepColor = Color3.fromRGB(132, 122, 92)
+makePart("StepTest_1", Vector3.new(12, 1.0, 6), CFrame.new(-8, 0.5, 46), stepColor)
+makePart("StepTest_2", Vector3.new(12, 2.5, 6), CFrame.new(-8, 1.25, 52), stepColor)
+makePart("StepTest_3", Vector3.new(12, 4.5, 8), CFrame.new(-8, 2.25, 59), stepColor)
+
+-- Parkour section: gap jumps (12, 16, 20 stud gaps) along the West side.
+local parkourColor = Color3.fromRGB(82, 112, 148)
+makePart("ParkourPad_1", Vector3.new(12, 4, 10), CFrame.new(-72, 2, 16), parkourColor)
+makePart("ParkourPad_2", Vector3.new(12, 4, 10), CFrame.new(-72, 2, -6), parkourColor) -- 12 stud gap
+makePart("ParkourPad_3", Vector3.new(12, 4, 10), CFrame.new(-72, 2, -32), parkourColor) -- 16 stud gap
+makePart("ParkourPad_4", Vector3.new(12, 4, 12), CFrame.new(-72, 2, -63), parkourColor) -- 20 stud gap
+
+-- Air-strafe corner jump (North-Center): jump around a blocking wall onto the landing pad.
+local strafeJumpColor = Color3.fromRGB(142, 96, 134)
+makePart("StrafeJumpStart", Vector3.new(12, 5, 12), CFrame.new(0, 2.5, -52), strafeJumpColor)
+makePart("StrafeJumpBlocker", Vector3.new(2, 12, 12), CFrame.new(8, 6, -64), wallColor)
+makePart("StrafeJumpLanding", Vector3.new(14, 5, 14), CFrame.new(18, 2.5, -72), strafeJumpColor)
+
 -- SpawnLocation in the open center facing north (-Z).
 local spawn = Instance.new("SpawnLocation")
 spawn.Name = "ArenaSpawn"

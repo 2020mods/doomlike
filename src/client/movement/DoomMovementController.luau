@@ -37,12 +37,20 @@ type InternalMovementController = MovementController & {
 	_isRunning: boolean,
 	_forwardInput: number,
 	_strafeInput: number,
+	_coyoteTimer: number,
+	_jumpBufferTimer: number,
 	_raycastParams: RaycastParams,
 	_connections: { RBXScriptConnection },
 	_characterConnections: { RBXScriptConnection },
 	_destroyed: boolean,
 	_readInputs: (self: InternalMovementController) -> (number, number, boolean),
 	_probeGrounded: (self: InternalMovementController, rootPart: BasePart) -> boolean,
+	_tryStepUp: (
+		self: InternalMovementController,
+		rootPart: BasePart,
+		vx: number,
+		vz: number
+	) -> number?,
 	_resolveWallSlides: (
 		self: InternalMovementController,
 		rootPart: BasePart,
@@ -78,12 +86,26 @@ function DoomMovementController.new(
 			_isRunning = MovementConfig.AlwaysRunDefault,
 			_forwardInput = 0,
 			_strafeInput = 0,
+			_coyoteTimer = 0,
+			_jumpBufferTimer = 0,
 			_raycastParams = raycastParams,
 			_connections = {},
 			_characterConnections = {},
 			_destroyed = false,
 		}, DoomMovementController) :: any
 	) :: InternalMovementController
+
+	table.insert(
+		self._connections,
+		UserInputService.InputBegan:Connect(function(input: InputObject, gameProcessed: boolean)
+			if gameProcessed or UserInputService:GetFocusedTextBox() ~= nil then
+				return
+			end
+			if MovementConfig.JumpEnabled and input.KeyCode == Enum.KeyCode.Space then
+				self._jumpBufferTimer = MovementConfig.JumpBufferTime
+			end
+		end)
+	)
 
 	table.insert(
 		self._connections,
@@ -210,6 +232,71 @@ function DoomMovementController._probeGrounded(
 	return result.Normal.Y >= maxSlopeCos
 end
 
+function DoomMovementController._tryStepUp(
+	self: InternalMovementController,
+	rootPart: BasePart,
+	vx: number,
+	vz: number
+): number?
+	local speed = math.sqrt(vx * vx + vz * vz)
+	if speed < 0.5 then
+		return nil
+	end
+
+	local dirX = vx / speed
+	local dirZ = vz / speed
+	local dir = Vector3.new(dirX, 0, dirZ)
+
+	-- R6 feet sit ~3.0 studs below HumanoidRootPart center.
+	local feetY = rootPart.Position.Y - 3.0
+	local lowOrigin = Vector3.new(rootPart.Position.X, feetY + 0.6, rootPart.Position.Z)
+
+	local lowHit =
+		workspace:Raycast(lowOrigin, dir * MovementConfig.StepProbeDistance, self._raycastParams)
+	if not lowHit then
+		return nil
+	end
+
+	-- Ignore walkable ramps/slopes; only step up near-vertical ledges.
+	local maxSlopeCos = math.cos(math.rad(MovementConfig.MaxSlopeAngleDeg))
+	if lowHit.Normal.Y >= maxSlopeCos then
+		return nil
+	end
+
+	-- Check that space at MaxStepHeight above feet is clear.
+	local highOrigin = Vector3.new(
+		rootPart.Position.X,
+		feetY + MovementConfig.MaxStepHeight + 0.5,
+		rootPart.Position.Z
+	)
+	local highHit = workspace:Raycast(
+		highOrigin,
+		dir * (MovementConfig.StepProbeDistance + 0.4),
+		self._raycastParams
+	)
+	if highHit then
+		return nil
+	end
+
+	-- Raycast down onto the step top surface to find exact height.
+	local downOrigin = highOrigin + dir * (lowHit.Distance + 0.35)
+	local downHit = workspace:Raycast(
+		downOrigin,
+		Vector3.new(0, -(MovementConfig.MaxStepHeight + 0.6), 0),
+		self._raycastParams
+	)
+	if not downHit or downHit.Normal.Y < maxSlopeCos then
+		return nil
+	end
+
+	local stepHeight = downHit.Position.Y - feetY
+	if stepHeight > 0.05 and stepHeight <= MovementConfig.MaxStepHeight then
+		return stepHeight
+	end
+
+	return nil
+end
+
 function DoomMovementController._resolveWallSlides(
 	self: InternalMovementController,
 	rootPart: BasePart,
@@ -278,6 +365,16 @@ function DoomMovementController._onPreSimulation(self: InternalMovementControlle
 	local isGrounded = self:_probeGrounded(rootPart)
 	self._isGrounded = isGrounded
 
+	if isGrounded then
+		self._coyoteTimer = MovementConfig.CoyoteTime
+	else
+		self._coyoteTimer = math.max(0, self._coyoteTimer - dt)
+	end
+
+	if self._jumpBufferTimer > 0 then
+		self._jumpBufferTimer = math.max(0, self._jumpBufferTimer - dt)
+	end
+
 	local yaw = self._getYaw()
 	local nextVx, nextVz = DoomMovementMath.stepHorizontalVelocity({
 		vx = self._vx,
@@ -290,7 +387,17 @@ function DoomMovementController._onPreSimulation(self: InternalMovementControlle
 		dt = dt,
 	}, MovementConfig)
 
-	nextVx, nextVz = self:_resolveWallSlides(rootPart, nextVx, nextVz, dt)
+	local targetPosition = rootPart.Position
+	if isGrounded then
+		local stepDelta = self:_tryStepUp(rootPart, nextVx, nextVz)
+		if stepDelta then
+			targetPosition += Vector3.new(0, stepDelta + 0.05, 0)
+		else
+			nextVx, nextVz = self:_resolveWallSlides(rootPart, nextVx, nextVz, dt)
+		end
+	else
+		nextVx, nextVz = self:_resolveWallSlides(rootPart, nextVx, nextVz, dt)
+	end
 
 	self._vx = nextVx
 	self._vz = nextVz
@@ -298,19 +405,17 @@ function DoomMovementController._onPreSimulation(self: InternalMovementControlle
 	local currentVelocity = rootPart.AssemblyLinearVelocity
 	local nextVy = currentVelocity.Y
 
-	if
-		MovementConfig.JumpEnabled
-		and isGrounded
-		and UserInputService:IsKeyDown(Enum.KeyCode.Space)
-		and UserInputService:GetFocusedTextBox() == nil
-	then
+	if MovementConfig.JumpEnabled and self._jumpBufferTimer > 0 and self._coyoteTimer > 0 then
 		nextVy = MovementConfig.JumpVelocity
+		self._jumpBufferTimer = 0
+		self._coyoteTimer = 0
+		self._isGrounded = false
 	end
 
 	rootPart.AssemblyLinearVelocity = Vector3.new(nextVx, nextVy, nextVz)
 
 	-- Keep character root upright and aligned with camera yaw.
-	rootPart.CFrame = CFrame.new(rootPart.Position) * CFrame.Angles(0, yaw, 0)
+	rootPart.CFrame = CFrame.new(targetPosition) * CFrame.Angles(0, yaw, 0)
 	rootPart.AssemblyAngularVelocity = Vector3.zero
 
 	local horizontalSpeed = math.sqrt(nextVx * nextVx + nextVz * nextVz)

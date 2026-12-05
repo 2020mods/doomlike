@@ -39,21 +39,27 @@ export type MovementConfigType = {
 	GroundFrictionPerTick: number,
 	StopSpeedThreshold: number,
 
-	-- Air control when stepping off ledges (0 = none, 1 = full ground acceleration).
-	AirControlScale: number,
+	-- Nerfed Quake-style air acceleration parameters.
+	AirAccelerate: number,
+	AirWishSpeedCap: number,
+	MaxAirSpeed: number,
 	AirFrictionPerTick: number,
 
-	-- Optional mechanics (disabled by default for initial ground-movement verification).
+	-- Jump and crouch mechanics.
 	JumpEnabled: boolean,
 	JumpVelocity: number,
+	CoyoteTime: number,
+	JumpBufferTime: number,
 	CrouchEnabled: boolean,
 
-	-- Wall-sliding and grounding probes (studs).
+	-- Wall-sliding, step-up (GZDoom MaxStepHeight), and grounding probes (studs).
 	CollisionRadius: number,
 	GroundProbeDistance: number,
 	WallProbeLookahead: number,
 	MaxWallSlideIterations: number,
 	MaxSlopeAngleDeg: number,
+	MaxStepHeight: number,
+	StepProbeDistance: number,
 
 	-- Simulation clamp for large frame hitches (seconds).
 	MaxDeltaTime: number,
@@ -92,6 +98,8 @@ local MovementConfig: MovementConfigType = {
 
 	JumpEnabled = true,
 	JumpVelocity = 42,
+	CoyoteTime = 0.09,
+	JumpBufferTime = 0.10,
 	CrouchEnabled = false,
 
 	-- R6 character geometry: HumanoidRootPart center sits ~3.0 studs above the floor.
@@ -101,6 +109,9 @@ local MovementConfig: MovementConfigType = {
 	WallProbeLookahead = 0.35,
 	MaxWallSlideIterations = 3,
 	MaxSlopeAngleDeg = 46,
+	-- GZDoom-style auto step-up (~40% of R6 height, analogous to 24/56 map units).
+	MaxStepHeight = 2.0,
+	StepProbeDistance = 1.8,
 
 	MaxDeltaTime = 0.1,
 }
