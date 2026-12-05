@@ -156,6 +156,24 @@ local _, lowPitch = DoomMovementMath.applyMouseLook(
 )
 assertNear(lowPitch, math.rad(CameraConfig.MinPitchDeg), 1e-9, "pitch lower clamp")
 
+-- Test 6: Nerfed Quake AirAccelerate curves trajectory and respects MaxAirSpeed cap
+local airVx, airVz = 0, -MovementConfig.RunForwardSpeed
+for _ = 1, 60 do
+	airVx, airVz = DoomMovementMath.stepHorizontalVelocity({
+		vx = airVx,
+		vz = airVz,
+		forwardInput = 0,
+		strafeInput = 1,
+		yaw = 0,
+		isRunning = true,
+		isGrounded = false,
+		dt = 1 / 60,
+	}, MovementConfig)
+end
+local airSpeed = math.sqrt(airVx * airVx + airVz * airVz)
+assert(airVx > 1, "air strafe right should curve velocity toward +X")
+assert(airSpeed <= MovementConfig.MaxAirSpeed + 1e-6, "air speed must stay capped by MaxAirSpeed")
+
 return "ALL_TESTS_PASSED"
 `;
 
