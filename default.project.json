@@ -13,7 +13,7 @@
 			}
 		},
 		"StarterPlayer": {
-			"StarterPlayerScripts": {
+			"StarterCharacterScripts": {
 				"DoomlikeClient": {
 					"$path": "src/client"
 				}
