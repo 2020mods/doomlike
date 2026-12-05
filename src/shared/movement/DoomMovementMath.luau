@@ -25,7 +25,9 @@ export type MovementParams = {
 	MaxWalkDiagonalSpeed: number,
 	GroundFrictionPerTick: number,
 	StopSpeedThreshold: number,
-	AirControlScale: number,
+	AirAccelerate: number,
+	AirWishSpeedCap: number,
+	MaxAirSpeed: number,
 	AirFrictionPerTick: number,
 	MaxDeltaTime: number,
 }
@@ -185,29 +187,37 @@ function DoomMovementMath.stepHorizontalVelocity(
 			end
 		end
 	else
+		-- Nerfed Quake PM_AirAccelerate: preserves momentum while allowing curved air-strafes
+		-- up to a hard MaxAirSpeed cap.
 		local airDecay = params.AirFrictionPerTick ^ ticks
 		nextVx = input.vx * airDecay
 		nextVz = input.vz * airDecay
 
-		if wishSpeed > 0 and params.AirControlScale > 0 then
-			local airBlend = (1 - groundDecay) * params.AirControlScale
-			local addX = wishX * airBlend
-			local addZ = wishZ * airBlend
-			local candidateX = nextVx + addX
-			local candidateZ = nextVz + addZ
+		if wishSpeed > 0 and params.AirAccelerate > 0 then
+			local wishDirX = wishX / wishSpeed
+			local wishDirZ = wishZ / wishSpeed
+			local cappedWishSpeed = math.min(wishSpeed, params.AirWishSpeedCap)
 
-			local currentSpeed = math.sqrt(nextVx * nextVx + nextVz * nextVz)
-			local maxAllowed = math.max(currentSpeed, wishSpeed)
-			local candidateSpeed = math.sqrt(candidateX * candidateX + candidateZ * candidateZ)
+			local currentProj = nextVx * wishDirX + nextVz * wishDirZ
+			local addSpeed = cappedWishSpeed - currentProj
 
-			if candidateSpeed > maxAllowed and candidateSpeed > 0 then
-				local scale = maxAllowed / candidateSpeed
-				candidateX *= scale
-				candidateZ *= scale
+			if addSpeed > 0 then
+				local accelSpeed = params.AirAccelerate * cappedWishSpeed * dt
+				if accelSpeed > addSpeed then
+					accelSpeed = addSpeed
+				end
+
+				nextVx += wishDirX * accelSpeed
+				nextVz += wishDirZ * accelSpeed
+
+				-- Nerf: clamp horizontal air speed so air-strafing cannot accelerate indefinitely.
+				local airSpeed = math.sqrt(nextVx * nextVx + nextVz * nextVz)
+				if airSpeed > params.MaxAirSpeed and airSpeed > 0 then
+					local scale = params.MaxAirSpeed / airSpeed
+					nextVx *= scale
+					nextVz *= scale
+				end
 			end
-
-			nextVx = candidateX
-			nextVz = candidateZ
 		end
 	end
 

@@ -84,10 +84,13 @@ local MovementConfig: MovementConfigType = {
 	GroundFrictionPerTick = 0.90625,
 	StopSpeedThreshold = 0.25,
 
-	AirControlScale = 0.08,
-	AirFrictionPerTick = 0.995,
+	-- Nerfed Quake airaccelerate: responsive air-strafing with a hard speed cap for parkour.
+	AirAccelerate = 6.0,
+	AirWishSpeedCap = 12.0,
+	MaxAirSpeed = 46.0,
+	AirFrictionPerTick = 0.998,
 
-	JumpEnabled = false,
+	JumpEnabled = true,
 	JumpVelocity = 42,
 	CrouchEnabled = false,
 

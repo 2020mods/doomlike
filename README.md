@@ -1,6 +1,6 @@
-# Doom-style Test Place (`doomlike`)
+# Parkour Test Place (`doomlike`)
 
-Standalone Roblox test place focused on reproducing DOOM/GZDoom-style ground movement and direct first-person free-look camera feel.
+Standalone Roblox R6 test place combining DOOM-style ground movement with a nerfed Quake-style `AirAccelerate` and direct first-person free-look camera.
 
 ## Structure
 

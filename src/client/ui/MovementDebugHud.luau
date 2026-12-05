@@ -108,7 +108,7 @@ function MovementDebugHud.new(provider: TelemetryProvider): DebugHud
 
 			local t = self._provider()
 			self._label.Text = string.format(
-				"DOOMLIKE TEST HUD [F3 hide]\nSpeed : %5.2f studs/s\nState : %s | %s\nInput : Fwd %+d  Str %+d\nLook  : Yaw %+6.1f  Pitch %+5.1f\nMouse : %s [Hold LAlt unlock]\nFPS   : %3.0f",
+				"PARKOUR TEST HUD [F3 hide]\nSpeed : %5.2f studs/s\nState : %s | %s\nInput : Fwd %+d  Str %+d\nLook  : Yaw %+6.1f  Pitch %+5.1f\nMouse : %s [Hold LAlt unlock]\nFPS   : %3.0f",
 				t.HorizontalSpeed,
 				if t.IsGrounded then "GROUND" else "AIR   ",
 				if t.IsRunning then "RUN " else "WALK",
