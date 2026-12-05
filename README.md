@@ -19,7 +19,7 @@ Standalone Roblox test place focused on reproducing DOOM/GZDoom-style ground mov
 
 - `src/shared` -> `ReplicatedStorage.DoomlikeShared`
 - `src/server` -> `ServerScriptService.DoomlikeServer`
-- `src/client` -> `StarterPlayer.StarterPlayerScripts.DoomlikeClient`
+- `src/client` -> `StarterPlayer.StarterCharacterScripts.DoomlikeClient`
 
 ## Default Controls
 

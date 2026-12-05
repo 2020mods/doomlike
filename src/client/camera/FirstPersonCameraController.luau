@@ -10,6 +10,13 @@ local CameraConfig = require(sharedRoot:WaitForChild("config"):WaitForChild("Cam
 local DoomMovementMath =
 	require(sharedRoot:WaitForChild("movement"):WaitForChild("DoomMovementMath"))
 
+assert(
+	type(DoomMovementMath) == "table"
+		and type(DoomMovementMath.wrapAngleRadians) == "function"
+		and type(DoomMovementMath.applyMouseLook) == "function",
+	"DoomMovementMath module in ReplicatedStorage.DoomlikeShared.movement is missing required functions (check that it is not empty in Studio)."
+)
+
 local RENDER_STEP_NAME = "DoomlikeFirstPersonCamera"
 
 export type CameraController = {
