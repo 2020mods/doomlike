@@ -113,8 +113,8 @@ local ledgeColor = Color3.fromRGB(88, 118, 102)
 makePart("LedgePlatform", Vector3.new(24, 6, 24), CFrame.new(42, 3, 52), ledgeColor)
 makePart(
 	"LedgeRamp",
-	Vector3.new(10, 1, 18),
-	CFrame.new(24, 3, 52) * CFrame.Angles(0, 0, math.rad(19)),
+	Vector3.new(19, 1, 12),
+	CFrame.new(21.2, 2.55, 52) * CFrame.Angles(0, 0, math.rad(18.5)),
 	ledgeColor
 )
 

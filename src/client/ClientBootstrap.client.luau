@@ -20,6 +20,8 @@ local FirstPersonCameraController =
 local DoomMovementController =
 	require(clientRoot:WaitForChild("movement"):WaitForChild("DoomMovementController"))
 local MovementDebugHud = require(clientRoot:WaitForChild("ui"):WaitForChild("MovementDebugHud"))
+local CustomLeaderboard = require(clientRoot:WaitForChild("ui"):WaitForChild("CustomLeaderboard"))
+local DoomAutomap = require(clientRoot:WaitForChild("ui"):WaitForChild("DoomAutomap"))
 
 local cameraController = FirstPersonCameraController.new()
 local movementController = DoomMovementController.new(function(): number
@@ -42,10 +44,20 @@ local debugHud = MovementDebugHud.new(function()
 	}
 end)
 
+local leaderboard = CustomLeaderboard.new()
+local automap = DoomAutomap.new(function(): BasePart?
+	local root = (character :: Model):FindFirstChild("HumanoidRootPart")
+	return if root and root:IsA("BasePart") then root else nil
+end, function(): number
+	return cameraController:GetYaw()
+end)
+
 cameraController:AttachCharacter(character :: Model)
 movementController:AttachCharacter(character :: Model)
 
 script.Destroying:Connect(function()
+	automap:Destroy()
+	leaderboard:Destroy()
 	debugHud:Destroy()
 	movementController:Destroy()
 	cameraController:Destroy()

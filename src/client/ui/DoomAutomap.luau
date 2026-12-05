@@ -1,0 +1,335 @@
+--!strict
+
+--[=[
+	DOOM II-style vector Automap toggled with Backquote (` / ~).
+	- Classic black background
+	- Red lines for solid walls, yellow/gold lines for elevation changes (platforms/steps/ramps)
+	- Classic white player arrow centered on screen, rotating with player yaw
+	- Zoom with Mouse Wheel or +/- keys
+]=]
+
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+
+export type Automap = {
+	SetOpen: (self: Automap, open: boolean) -> (),
+	IsOpen: (self: Automap) -> boolean,
+	Destroy: (self: Automap) -> (),
+}
+
+type Segment = {
+	x1: number,
+	z1: number,
+	x2: number,
+	z2: number,
+	color: Color3,
+}
+
+type InternalAutomap = Automap & {
+	_getRootPart: () -> BasePart?,
+	_getYaw: () -> number,
+	_gui: ScreenGui,
+	_canvas: Frame,
+	_arrowHolder: Frame,
+	_segments: { Segment },
+	_lineFrames: { Frame },
+	_isOpen: boolean,
+	_zoom: number, -- pixels per stud
+	_connections: { RBXScriptConnection },
+	_destroyed: boolean,
+	_collectArenaSegments: (self: InternalAutomap) -> (),
+	_ensureLinePool: (self: InternalAutomap, count: number) -> (),
+	_render: (self: InternalAutomap) -> (),
+}
+
+local DoomAutomap = {}
+DoomAutomap.__index = DoomAutomap
+
+local WALL_COLOR = Color3.fromRGB(220, 38, 38) -- Classic DOOM II red solid wall
+local ELEVATION_COLOR = Color3.fromRGB(214, 178, 56) -- Classic DOOM II yellow floor-height change
+local PLAYER_ARROW_COLOR = Color3.fromRGB(255, 255, 255)
+
+local MIN_ZOOM = 2.0
+local MAX_ZOOM = 14.0
+local DEFAULT_ZOOM = 5.0
+
+local function makeArrowSegment(parent: Frame, x1: number, y1: number, x2: number, y2: number)
+	local dx = x2 - x1
+	local dy = y2 - y1
+	local len = math.sqrt(dx * dx + dy * dy)
+	local midX = (x1 + x2) * 0.5
+	local midY = (y1 + y2) * 0.5
+
+	local line = Instance.new("Frame")
+	line.AnchorPoint = Vector2.new(0.5, 0.5)
+	line.Position = UDim2.new(0.5, midX, 0.5, midY)
+	line.Size = UDim2.fromOffset(math.max(1, math.floor(len + 0.5)), 2)
+	line.Rotation = math.deg(math.atan2(dy, dx))
+	line.BackgroundColor3 = PLAYER_ARROW_COLOR
+	line.BorderSizePixel = 0
+	line.Parent = parent
+end
+
+function DoomAutomap.new(getRootPart: () -> BasePart?, getYaw: () -> number): Automap
+	local localPlayer = Players.LocalPlayer
+	local playerGui = localPlayer:WaitForChild("PlayerGui")
+
+	local gui = Instance.new("ScreenGui")
+	gui.Name = "DoomAutomap"
+	gui.ResetOnSpawn = false
+	gui.IgnoreGuiInset = true
+	gui.DisplayOrder = 80
+	gui.Enabled = false
+	gui.Parent = playerGui
+
+	local backdrop = Instance.new("Frame")
+	backdrop.Name = "Backdrop"
+	backdrop.Size = UDim2.fromScale(1, 1)
+	backdrop.BackgroundColor3 = Color3.fromRGB(0, 0, 0)
+	backdrop.BackgroundTransparency = 0.08
+	backdrop.BorderSizePixel = 0
+	backdrop.Parent = gui
+
+	local canvas = Instance.new("Frame")
+	canvas.Name = "VectorCanvas"
+	canvas.Size = UDim2.fromScale(1, 1)
+	canvas.BackgroundTransparency = 1
+	canvas.ClipsDescendants = true
+	canvas.Parent = backdrop
+
+	-- Classic DOOM II white player arrow (pointing up = -Z when yaw = 0).
+	local arrowHolder = Instance.new("Frame")
+	arrowHolder.Name = "PlayerArrow"
+	arrowHolder.AnchorPoint = Vector2.new(0.5, 0.5)
+	arrowHolder.Position = UDim2.fromScale(0.5, 0.5)
+	arrowHolder.Size = UDim2.fromOffset(24, 24)
+	arrowHolder.BackgroundTransparency = 1
+	arrowHolder.ZIndex = 10
+	arrowHolder.Parent = backdrop
+
+	makeArrowSegment(arrowHolder, 0, -10, 0, 10) -- spine
+	makeArrowSegment(arrowHolder, 0, -10, -6, -3) -- left head
+	makeArrowSegment(arrowHolder, 0, -10, 6, -3) -- right head
+	makeArrowSegment(arrowHolder, -4, 10, 0, 6) -- left fletching
+	makeArrowSegment(arrowHolder, 4, 10, 0, 6) -- right fletching
+
+	local title = Instance.new("TextLabel")
+	title.Name = "MapTitle"
+	title.AnchorPoint = Vector2.new(0, 1)
+	title.Position = UDim2.new(0, 18, 1, -18)
+	title.Size = UDim2.fromOffset(420, 24)
+	title.BackgroundTransparency = 1
+	title.Font = Enum.Font.Code
+	title.TextSize = 18
+	title.TextColor3 = Color3.fromRGB(220, 38, 38)
+	title.TextXAlignment = Enum.TextXAlignment.Left
+	title.Text = "MAP01: PARKOUR TEST ARENA  [` close | Scroll zoom]"
+	title.ZIndex = 10
+	title.Parent = backdrop
+
+	local self = (
+		setmetatable({
+			_getRootPart = getRootPart,
+			_getYaw = getYaw,
+			_gui = gui,
+			_canvas = canvas,
+			_arrowHolder = arrowHolder,
+			_segments = {},
+			_lineFrames = {},
+			_isOpen = false,
+			_zoom = DEFAULT_ZOOM,
+			_connections = {},
+			_destroyed = false,
+		}, DoomAutomap) :: any
+	) :: InternalAutomap
+
+	self:_collectArenaSegments()
+
+	table.insert(
+		self._connections,
+		UserInputService.InputBegan:Connect(function(input: InputObject, gameProcessed: boolean)
+			if gameProcessed or UserInputService:GetFocusedTextBox() ~= nil then
+				return
+			end
+
+			if input.KeyCode == Enum.KeyCode.Backquote then
+				self:SetOpen(not self._isOpen)
+			elseif self._isOpen then
+				if
+					input.KeyCode == Enum.KeyCode.Equals
+					or input.KeyCode == Enum.KeyCode.KeypadPlus
+				then
+					self._zoom = math.clamp(self._zoom * 1.2, MIN_ZOOM, MAX_ZOOM)
+				elseif
+					input.KeyCode == Enum.KeyCode.Minus
+					or input.KeyCode == Enum.KeyCode.KeypadMinus
+				then
+					self._zoom = math.clamp(self._zoom / 1.2, MIN_ZOOM, MAX_ZOOM)
+				end
+			end
+		end)
+	)
+
+	table.insert(
+		self._connections,
+		UserInputService.InputChanged:Connect(function(input: InputObject)
+			if not self._isOpen then
+				return
+			end
+			if input.UserInputType == Enum.UserInputType.MouseWheel then
+				local factor = if input.Position.Z > 0 then 1.15 else (1 / 1.15)
+				self._zoom = math.clamp(self._zoom * factor, MIN_ZOOM, MAX_ZOOM)
+			end
+		end)
+	)
+
+	table.insert(
+		self._connections,
+		RunService.RenderStepped:Connect(function()
+			if self._isOpen then
+				self:_render()
+			end
+		end)
+	)
+
+	return self
+end
+
+function DoomAutomap._collectArenaSegments(self: InternalAutomap)
+	table.clear(self._segments)
+
+	local arena = workspace:FindFirstChild("DoomlikeTestArena")
+	if not arena then
+		return
+	end
+
+	for _, child in arena:GetDescendants() do
+		if
+			child:IsA("BasePart")
+			and child.CanCollide
+			and child.Name ~= "Floor"
+			and child.Name ~= "ArenaSpawn"
+		then
+			local halfX = child.Size.X * 0.5
+			local halfZ = child.Size.Z * 0.5
+			local cf = child.CFrame
+
+			local c1 = cf:PointToWorldSpace(Vector3.new(-halfX, 0, -halfZ))
+			local c2 = cf:PointToWorldSpace(Vector3.new(halfX, 0, -halfZ))
+			local c3 = cf:PointToWorldSpace(Vector3.new(halfX, 0, halfZ))
+			local c4 = cf:PointToWorldSpace(Vector3.new(-halfX, 0, halfZ))
+
+			-- Tall obstacles -> red walls; low steps/pads/ramps -> yellow elevation lines.
+			local color = if child.Size.Y >= 8 then WALL_COLOR else ELEVATION_COLOR
+
+			table.insert(
+				self._segments,
+				{ x1 = c1.X, z1 = c1.Z, x2 = c2.X, z2 = c2.Z, color = color }
+			)
+			table.insert(
+				self._segments,
+				{ x1 = c2.X, z1 = c2.Z, x2 = c3.X, z2 = c3.Z, color = color }
+			)
+			table.insert(
+				self._segments,
+				{ x1 = c3.X, z1 = c3.Z, x2 = c4.X, z2 = c4.Z, color = color }
+			)
+			table.insert(
+				self._segments,
+				{ x1 = c4.X, z1 = c4.Z, x2 = c1.X, z2 = c1.Z, color = color }
+			)
+		end
+	end
+end
+
+function DoomAutomap._ensureLinePool(self: InternalAutomap, count: number)
+	while #self._lineFrames < count do
+		local line = Instance.new("Frame")
+		line.AnchorPoint = Vector2.new(0.5, 0.5)
+		line.BorderSizePixel = 0
+		line.Visible = false
+		line.Parent = self._canvas
+		table.insert(self._lineFrames, line)
+	end
+end
+
+function DoomAutomap._render(self: InternalAutomap)
+	local rootPart = self._getRootPart()
+	if not rootPart then
+		return
+	end
+
+	if #self._segments == 0 then
+		self:_collectArenaSegments()
+	end
+
+	local playerPos = rootPart.Position
+	local yaw = self._getYaw()
+	-- Roblox +yaw turns left (CCW); screen rotation +deg turns CW, so negate yaw.
+	self._arrowHolder.Rotation = -math.deg(yaw)
+
+	local absSize = self._canvas.AbsoluteSize
+	local centerX = absSize.X * 0.5
+	local centerY = absSize.Y * 0.5
+	local zoom = self._zoom
+
+	self:_ensureLinePool(#self._segments)
+
+	for i, seg in self._segments do
+		local line = self._lineFrames[i]
+		local sx1 = centerX + (seg.x1 - playerPos.X) * zoom
+		local sy1 = centerY + (seg.z1 - playerPos.Z) * zoom
+		local sx2 = centerX + (seg.x2 - playerPos.X) * zoom
+		local sy2 = centerY + (seg.z2 - playerPos.Z) * zoom
+
+		local dx = sx2 - sx1
+		local dy = sy2 - sy1
+		local len = math.sqrt(dx * dx + dy * dy)
+
+		if len < 1 then
+			line.Visible = false
+		else
+			line.Visible = true
+			line.Position = UDim2.fromOffset((sx1 + sx2) * 0.5, (sy1 + sy2) * 0.5)
+			line.Size = UDim2.fromOffset(math.ceil(len), 2)
+			line.Rotation = math.deg(math.atan2(dy, dx))
+			line.BackgroundColor3 = seg.color
+		end
+	end
+
+	for i = #self._segments + 1, #self._lineFrames do
+		self._lineFrames[i].Visible = false
+	end
+end
+
+function DoomAutomap.SetOpen(self: InternalAutomap, open: boolean)
+	self._isOpen = open
+	self._gui.Enabled = open
+	if open then
+		if #self._segments == 0 then
+			self:_collectArenaSegments()
+		end
+		self:_render()
+	end
+end
+
+function DoomAutomap.IsOpen(self: InternalAutomap): boolean
+	return self._isOpen
+end
+
+function DoomAutomap.Destroy(self: InternalAutomap)
+	if self._destroyed then
+		return
+	end
+	self._destroyed = true
+
+	for _, conn in self._connections do
+		conn:Disconnect()
+	end
+	table.clear(self._connections)
+
+	self._gui:Destroy()
+end
+
+return DoomAutomap
