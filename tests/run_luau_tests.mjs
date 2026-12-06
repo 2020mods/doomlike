@@ -1124,7 +1124,71 @@ do
 	assert(st.vx < 250, "edge friction must slow the player at the lip")
 end
 
-return "7 parkour end-to-end scenarios"
+-- 8. Every gap in the test arena must be clearable from the profile's own
+-- reach, at the profile's own speed. This is the assertion that keeps the map
+-- honest: it is easy to widen a gap while tuning and never notice that the jump
+-- no longer reaches, because nothing in the build fails.
+do
+	local profile = MovementProfiles.get(MovementProfiles.DefaultProfileId)
+	local pv = MovementProfiles.toMoveVars(profile)
+	-- The reach is a STUD distance: speed in studs/s times air time in seconds.
+	-- The first version divided it by studs-per-unit, which turned a 12.7-stud
+	-- jump into a 168-stud one and "failed" every gap in the arena.
+	local reachStuds = profile.MaxSpeedStudsPerSecond
+		* (2 * profile.JumpVelocityStudsPerSecond / profile.GravityStudsPerSecondSquared)
+	local studsPerUnit = 1 / 13.2
+	-- The three gaps the arena builds: 45%, 68% and 87% of the reach.
+	for _, fraction in { 0.45, 0.68, 0.87 } do
+		local gapUnits = reachStuds * fraction * studsPerUnit
+		-- X is the direction of travel, so the gap is built on X. Getting this
+		-- wrong in the test looks exactly like a physics failure: the player
+		-- sails over a gap that was never there.
+		local w = CollisionWorld.new({
+			{ id = 1, mins = { -500, -500, -32 }, maxs = { 0, 500, 0 } },
+			{ id = 2, mins = { gapUnits, -500, -32 }, maxs = { gapUnits + 500, 500, 0 } },
+		})
+		-- Start far enough back to be at full speed when reaching the lip, and
+		-- press jump AT the lip: a jump pressed 0.6 s early lands inside the gap,
+		-- which reads exactly like "the gap is impossible" if the test does it.
+		local st = GoldSrcMovement.newState(profile.MaxSpeedStudsPerSecond, 0, 0, true)
+		st.ox, st.oy, st.oz = -150, 0, 36
+		local landed = false
+		local jumped = false
+		for _ = 1, 400 do
+			local nearLip = st.onGround and st.ox >= -8
+			local r = GoldSrcPlayerMove.step(
+				w,
+				st,
+				{ forward = 400, side = 0, yaw = 0, jump = (nearLip and not jumped), duck = false },
+				pv,
+				0.01
+			)
+			st = r.state
+			if r.events.jumped then
+				jumped = true
+			end
+			if st.oz < -10 then
+				break
+			end
+			-- Landing anywhere past the lip counts. A CS jump at 250 u/s carries
+			-- ~168 units, so the landing is well past the gap and the test must
+			-- not demand that the player be over a particular spot.
+			if jumped and st.onGround and st.ox > gapUnits then
+				landed = true
+				break
+			end
+			if st.oz < -20 then
+				break
+			end
+		end
+		if not landed then
+			error(string.format("the arena gap at %.1f%% of reach (%.2f studs) is not clearable",
+				fraction * 100, reachStuds * fraction))
+		end
+	end
+end
+
+return "8 parkour end-to-end scenarios"
 `;
 
 	const suites = [

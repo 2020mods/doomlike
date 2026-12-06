@@ -27,10 +27,10 @@ local MovementProfiles = require(
 local ACTIVE = MovementProfiles.get(MovementProfiles.DefaultProfileId)
 local STUDS_PER_UNIT = MovementConfig.StudsPerMapUnit
 local RUN_SPEED_STUDS = ACTIVE.MaxSpeedStudsPerSecond
-local JUMP_APEX_STUDS = ACTIVE.JumpVelocityStudsPerSecond * ACTIVE.JumpVelocityStudsPerSecond
+local JUMP_APEX_STUDS = ACTIVE.JumpVelocityStudsPerSecond
+	* ACTIVE.JumpVelocityStudsPerSecond
 	/ (2 * ACTIVE.GravityStudsPerSecondSquared)
-local AIR_TIME_SECONDS = 2 * ACTIVE.JumpVelocityStudsPerSecond
-	/ ACTIVE.GravityStudsPerSecondSquared
+local AIR_TIME_SECONDS = 2 * ACTIVE.JumpVelocityStudsPerSecond / ACTIVE.GravityStudsPerSecondSquared
 -- Flat reach of a full-speed jump. In CS 1.6 that is 250 u/s * 0.671 s = 168
 -- units = 12.7 studs, NOT the 20.8 studs of the old DOOM-derived tuning.
 local JUMP_REACH_STUDS = RUN_SPEED_STUDS * AIR_TIME_SECONDS

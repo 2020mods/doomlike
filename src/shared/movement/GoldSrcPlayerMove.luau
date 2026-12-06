@@ -462,11 +462,21 @@ function GoldSrcPlayerMove.step(
 		velocity = air.velocity
 
 		-- PM_CategorizePosition after the move: landing.
+		--
+		-- The snapped position must be written back, exactly as the engine does
+		-- (`VectorCopy(trace.endpos, pmove->origin)`, the one-pixel drop). Without
+		-- it the player is marked onGround while their origin still hangs in the
+		-- air above the surface, PM_WalkMove's ground branch then runs a slide
+		-- move from mid-air, and a normal landing looks like sinking.
 		state.ox, state.oy, state.oz = origin[1], origin[2], origin[3]
-		local nowGrounded = GoldSrcPlayerMove.categorize(world, state)
-		if nowGrounded and not state.onGround then
-			events.landed = true
-			events.fallSpeed = -state.vz
+		local nowGrounded, snapped = GoldSrcPlayerMove.categorize(world, state)
+		if nowGrounded then
+			origin[1], origin[2], origin[3] = snapped[1], snapped[2], snapped[3]
+			state.ox, state.oy, state.oz = snapped[1], snapped[2], snapped[3]
+			if not state.onGround then
+				events.landed = true
+				events.fallSpeed = -state.vz
+			end
 		end
 		state.onGround = nowGrounded
 	end
