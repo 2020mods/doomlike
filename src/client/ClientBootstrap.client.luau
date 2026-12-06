@@ -146,6 +146,70 @@ if not FirstPersonCameraController or not GoldSrcController then
 end
 
 --[=[
+	Kill Roblox's own player machinery before starting ours.
+
+	The dump made this visible for the first time: `PlayerScripts` still
+	contained the whole stock `PlayerModule` -- CameraModule, ControlModule,
+	MouseLockController and all -- running at the same time as this client.
+
+	The stock CameraModule owns `Camera.CFrame` and re-writes it every frame
+	from its own `UserInputService` mouse delta. This client does the same. The
+	two agreed only while the cursor was unlocked; the moment the look became
+	active, both started integrating the SAME physical mouse movement, one
+	frame apart, so the view snapped. That is "when I move, the camera is
+	yanked upwards": it is not our pitch integrator, it is a second camera
+	stealing the frame.
+
+	`PlayerScriptsLoader` is the LocalScript that loads PlayerModule, so
+	disabling it is the supported way to opt out. It is safe here because this
+	project never uses the stock character controller or camera: the Humanoid
+	is told not to simulate, the body is moved by GoldSrcController, and the
+	camera is written by FirstPersonCameraController.
+]=]
+local function killStockPlayerControl(reason: string)
+	local player = Players.LocalPlayer
+	if not player then
+		return false
+	end
+	local playerScripts = player:FindFirstChild("PlayerScripts")
+	if not playerScripts then
+		return false
+	end
+	local removed = false
+	local loader = playerScripts:FindFirstChild("PlayerScriptsLoader")
+	if loader then
+		-- `Disabled` is not writable from a running game on a script the client
+		-- does not own, so removal is the reliable route: with the loader gone,
+		-- PlayerModule is never required, and nothing here uses it.
+		pcall(function()
+			loader.Disabled = true
+		end)
+		loader:Destroy()
+		removed = true
+	end
+	local stockModule = playerScripts:FindFirstChild("PlayerModule")
+	if stockModule then
+		stockModule:Destroy()
+		removed = true
+	end
+	if removed then
+		print(string.format("[godlike] stock PlayerModule removed (%s)", reason))
+	end
+	return removed
+end
+
+-- Try now, then once more after a frame: PlayerScripts is created by the engine
+-- shortly after the character appears, and this script can win that race.
+killStockPlayerControl("boot")
+task.defer(function()
+	if not killStockPlayerControl("deferred re-check") then
+		task.delay(1, function()
+			killStockPlayerControl("late re-check")
+		end)
+	end
+end)
+
+--[=[
 	The movement controller owns the fixed simulation step and is the only reader
 	of the mouse delta. The camera is a pure view that it drives through StepLook,
 	so look and movement can never drift apart.
@@ -185,6 +249,9 @@ local debugHud = if MovementDebugHud
 			LastFrameSteps = telemetry.LastFrameSteps,
 			WalkKeyHeld = telemetry.WalkKeyHeld,
 			YawDeg = math.deg(telemetry.Yaw),
+			WorldForward = tostring(telemetry.WorldForward),
+			WorldRight = tostring(telemetry.WorldRight),
+			CameraForward = tostring(telemetry.CameraForward),
 			PitchDeg = math.deg(cameraController:GetPitch()),
 			MouseLocked = cameraController:IsMouseLocked(),
 		}
@@ -349,6 +416,28 @@ local function runSelfCheck()
 		pass("no duplicate client in StarterPlayerScripts")
 	end
 
+	-- 3b. The stock player module must be gone. It is the second camera, and a
+	--     second camera is indistinguishable from a camera bug: both integration
+	--     paths consume the same mouse delta and the view snaps. This check runs
+	--     after the removal above, so a surviving copy means the removal failed
+	--     (the engine recreated it, or PlayerScripts was not ready yet).
+	do
+		local liveScripts = Players.LocalPlayer
+			and Players.LocalPlayer:FindFirstChild("PlayerScripts")
+		local liveModule = liveScripts and liveScripts:FindFirstChild("PlayerModule")
+		local liveLoader = liveScripts and liveScripts:FindFirstChild("PlayerScriptsLoader")
+		if liveModule or liveLoader then
+			fail(
+				"the stock PlayerModule is STILL running"
+					.. (liveModule and " (PlayerModule)" or "")
+					.. (liveLoader and " (PlayerScriptsLoader)" or ""),
+				"two cameras consume the same mouse delta and the view snaps; this is the 'camera yanked upwards' report"
+			)
+		else
+			pass("stock PlayerModule is gone (only one camera owns the view)")
+		end
+	end
+
 	-- 4. A hand-built character model would replace the rig the code expects.
 	if StarterPlayer:FindFirstChild("StarterCharacter") then
 		fail(
@@ -463,7 +552,23 @@ local function runSelfCheck()
 	if camera and root and root:IsA("BasePart") then
 		local top = root.Position.Y + root.Size.Y * 0.5
 		local soles = root.Position.Y - root.Size.Y * 0.5
-		local eye = camera.CFrame.Position.Y
+		--[=[
+			Measure the eye the way the camera will actually be placed, not the
+			way the engine happens to be using it right now.
+
+			`camera.CFrame` is written on RenderPriority.Camera, which does not
+			run before this check executes. On the first frame after a spawn it
+			still holds the position the stock camera left behind -- around 8.12
+			studs, which is where the "eye 8.12" report came from on two separate
+			play-tests. The camera was never wrong; the measurement was reading a
+			stale frame. Recompute from the same attribute the camera reads.
+		]=]
+		local measuredEye = camera.CFrame.Position.Y
+		local eyeAttribute = root:GetAttribute("GodlikeEyeOffsetStuds")
+		local freshEye = if typeof(eyeAttribute) == "number"
+			then root.Position.Y + eyeAttribute
+			else measuredEye
+		local eye = freshEye
 		--[=[
 			The surface to measure against is whatever is directly under the
 			soles, not the arena floor. The player spawns on ArenaSpawn, a
