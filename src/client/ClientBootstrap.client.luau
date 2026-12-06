@@ -429,11 +429,23 @@ local function runSelfCheck()
 		local top = root.Position.Y + root.Size.Y * 0.5
 		local soles = root.Position.Y - root.Size.Y * 0.5
 		local eye = camera.CFrame.Position.Y
-		local arenaFloor = workspace:FindFirstChild("GodlikeTestArena")
-		local floorCandidate = arenaFloor and arenaFloor:FindFirstChild("Floor")
-		local floorTop = if floorCandidate and floorCandidate:IsA("BasePart")
-			then floorCandidate.Position.Y + floorCandidate.Size.Y * 0.5
-			else nil
+		--[=[
+			The surface to measure against is whatever is directly under the
+			soles, not the arena floor. The player spawns on ArenaSpawn, a
+			1-stud plate, so a perfectly seated body reports "hovering 0.95
+			above the floor" -- which is true and means nothing. Ray down from
+			the body centre and use what is actually there.
+		]=]
+		local floorTop: number? = nil
+		local params = RaycastParams.new()
+		params.FilterType = Enum.RaycastFilterType.Exclude
+		params.FilterDescendantsInstances = { char }
+		params.IgnoreWater = true
+		local hit =
+			workspace:Raycast(root.Position, Vector3.new(0, -(root.Size.Y * 0.5 + 8), 0), params)
+		if hit then
+			floorTop = hit.Position.Y
+		end
 		local hover = if floorTop then soles - floorTop else nil
 		local detail = string.format(
 			"eye %.2f, body centre %.2f, top %.2f, soles %.2f%s",

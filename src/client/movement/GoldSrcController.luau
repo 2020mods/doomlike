@@ -728,11 +728,28 @@ function GoldSrcController._onPreSimulation(self: InternalMovementController, fr
 	self._jumpHeld = snapshot.jumpHeld
 	self._duckHeld = snapshot.duckHeld
 
-	-- Accumulate the frame's mouse delta so nothing is lost on frames that run
-	-- zero steps (for example when the renderer is faster than 120 Hz).
-	if not snapshot.textBoxFocused then
+	--[=[
+		Accumulate the frame's mouse delta so nothing is lost on frames that run
+		zero steps (for example when the renderer is faster than 120 Hz).
+
+		Only while the look is actually active. With the cursor free,
+		UserInputService:GetMouseDelta() reports the pointer travelling across
+		the window, and that is not an aiming input: the camera's own StepLook
+		drops those frames, but this accumulator did not, so the deltas piled
+		up and were spent in one burst the moment the cursor was recaptured.
+		That is how the second play-test ended up staring at the floor with
+		pitch at -80.8 degrees without touching the mouse.
+
+		The look sink owns the definition of "active"; asking it keeps the two
+		in step instead of duplicating the window/focus/alive rules here.
+	]=]
+	local lookActive = self._lookSink == nil or self._lookSink:IsLookActive()
+	if not snapshot.textBoxFocused and lookActive then
 		self._pendingMouseX += UserInputService:GetMouseDelta().X
 		self._pendingMouseY += UserInputService:GetMouseDelta().Y
+	else
+		self._pendingMouseX = 0
+		self._pendingMouseY = 0
 	end
 
 	local ticks, remainder =
