@@ -1112,6 +1112,95 @@ do
 	assert(after.ducked, "standing up inside a 36-unit duct must be refused")
 end
 
+-- 6b. A body that has sunk a fraction of a unit into the floor is still ON the
+-- floor. This is not a corner case: Roblox always rests a collidable part a
+-- hair inside the part under it, so before this was fixed the player was
+-- reported airborne for the whole session -- PM_AirMove's accelerate 10
+-- replaced the ground's accelerate 5 plus friction, which is why the first
+-- play-test could not walk.
+do
+	local floor = CollisionWorld.new({ { id = 1, mins = { -4000, -4000, -32 }, maxs = { 4000, 4000, 0 } } })
+	for _, sink in ipairs({ 0.001, 0.01, 0.1, 0.5 }) do
+		local st = newState()
+		st.oz = 36 - sink
+		local ground, snapped = GoldSrcPlayerMove.categorize(floor, st)
+		assert(ground, string.format("a hull sunk %.3f u into the floor must still be grounded", sink))
+		assertNear(snapped[3], st.oz, 1e-6, "a sunk hull must not be moved by categorize")
+	end
+	-- ... and it must actually accelerate at the GROUND rate, not the air rate.
+	local st = newState()
+	st.oz = 35.99
+	local x0 = st.ox
+	for _ = 1, 40 do
+		st = GoldSrcPlayerMove.step(floor, st, cmdW, vars, 0.01).state
+	end
+	assert(st.onGround, "a sunk hull must stay grounded while walking")
+	assertNear(speedOf(st), 249.3, 1.5, "a sunk hull must reach ground speed, not crawl at air speed")
+	assert(st.ox - x0 > 60, "a sunk hull must travel, not stall")
+end
+
+-- 6c. Releasing duck must stand the player back up even when the body rests
+-- inside the floor. The engine's PM_UnDuck walks the standing hull upward
+-- looking for a clear spot instead of refusing outright.
+do
+	local open = CollisionWorld.new({ { id = 1, mins = { -4000, -4000, -32 }, maxs = { 4000, 4000, 0 } } })
+	local duckCmd = { forward = 0, side = 0, yaw = 0, jump = false, duck = true }
+	local standCmd = { forward = 0, side = 0, yaw = 0, jump = false, duck = false }
+	for _, sink in ipairs({ 0.0, 0.02, 0.2 }) do
+		-- Enter the duck the way play does: stand, hold duck, let PM_Duck run.
+		-- Hand-writing "ducked AND inDuck" is not a state the engine can reach
+		-- (a ducked player has finished the transition) and it double-drops the
+		-- origin by 18.
+		local st = newState()
+		st.oz = 36 - sink
+		for _ = 1, 60 do
+			st = GoldSrcPlayerMove.step(open, st, duckCmd, vars, 0.01).state
+		end
+		assert(st.ducked, "the player must be crouched before the release is tested")
+		st = GoldSrcPlayerMove.step(open, st, standCmd, vars, 0.01).state
+		assert(not st.ducked, string.format("releasing duck while sunk %.2f u must stand the player up", sink))
+		-- The first step after unduck is allowed to sit a little high: the
+		-- standing hull was placed clear of the floor by the unstick. Gravity
+		-- settles it in a few frames, so check the resting height, not the
+		-- instantaneous one.
+		for _ = 1, 30 do
+			st = GoldSrcPlayerMove.step(open, st, standCmd, vars, 0.01).state
+		end
+		assertNear(st.oz, 36, 0.1, string.format("standing back up (sunk %.2f) must settle at the standing centre", sink))
+		assert(st.onGround, "the player must be grounded after standing back up")
+	end
+	-- A ceiling must still refuse: the duct test above covers the low case, and
+	-- this is the same body with a roof one unit too low for standing.
+	local lowRoof = CollisionWorld.new({
+		{ id = 1, mins = { -4000, -4000, -32 }, maxs = { 4000, 4000, 0 } },
+		{ id = 2, mins = { -4000, -4000, 70 }, maxs = { 4000, 4000, 200 } },
+	})
+	local st = newState()
+	st.oz = 36
+	for _ = 1, 60 do
+		st = GoldSrcPlayerMove.step(lowRoof, st, duckCmd, vars, 0.01).state
+	end
+	local after = GoldSrcPlayerMove.step(lowRoof, st, standCmd, vars, 0.01).state
+	assert(after.ducked, "a 70-unit ceiling must still refuse to let the player stand")
+end
+
+-- 6d. A fresh spawn is dropped onto the floor. The character lands in the
+-- arena a few studs up; without settling it the core reports onGround and
+-- never moves (no input means no gravity and no walk), so the body hangs in
+-- the air and the camera sits above its own head.
+do
+	local open = CollisionWorld.new({ { id = 1, mins = { -4000, -4000, -32 }, maxs = { 4000, 4000, 0 } } })
+	local dropped = GoldSrcPlayerMove.settleToGround(open, { 0, 0, 36 + 4 * 13.2 }, GoldSrcPlayerMove.STAND_HULL, 200)
+	assertNear(dropped[3], 36, 0.05, "a spawn 4 studs up must settle onto the floor")
+	-- A hull already resting must not be moved.
+	local resting = GoldSrcPlayerMove.settleToGround(open, { 0, 0, 36 }, GoldSrcPlayerMove.STAND_HULL, 200)
+	assertNear(resting[3], 36, 0.05, "a resting hull must not be moved by settling")
+	-- Nothing below: the hull must stay where it is, not fall to the void.
+	local empty = CollisionWorld.new({})
+	local floating = GoldSrcPlayerMove.settleToGround(empty, { 0, 0, 100 }, GoldSrcPlayerMove.STAND_HULL, 200)
+	assertNear(floating[3], 100, 1e-6, "a hull with no floor below must not be moved")
+end
+
 -- 7. Edge friction: a player who sprints off a ledge is slowed before leaving
 -- the lip, so a 16-unit-wide platform is not a launch pad. This is the
 -- groundAhead probe multiplied by sv_edgefriction.

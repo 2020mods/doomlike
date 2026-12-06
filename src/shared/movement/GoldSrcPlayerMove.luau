@@ -161,8 +161,51 @@ function GoldSrcPlayerMove.categorize(
 	if trace.fraction == 1 then
 		return false, origin
 	end
-	-- Grounded; snap down to the surface.
+	--[=[
+		The engine drops the player onto the surface ONLY when the trace was
+		clean:
+
+			if (waterlevel < 2 && !tr.startsolid && !tr.allsolid)
+				VectorCopy(tr.endpos, pmove->origin);
+
+		A hull that starts inside the floor keeps its origin. Copying endpos
+		instead would push the body up out of the floor every single frame it
+		rested, which is how the body ended up hovering about two studs above
+		the arena in the second play-test. Depenetration belongs to the move,
+		not to the ground test.
+	]=]
+	if trace.startSolid or trace.allSolid then
+		return true, origin
+	end
 	return true, trace.endPos
+end
+
+--[=[
+	Settles a freshly attached hull onto the floor beneath it.
+
+	Roblox hands us whatever position the character spawned at, which in an
+	arena is a few studs above the floor. From there the core is happy to
+	report onGround and never move: standing still with no input, gravity is
+	skipped (`if onground velocity[2] = 0`) and PM_WalkMove has no wish
+	direction, so the body stays exactly where it was put -- about two studs in
+	the air, which is what the second play-test saw. The engine never has this
+	problem because a player always falls into contact through SV_Physics.
+
+	This runs the same down-trace PM_CatagorizePosition does, but with a real
+	distance, and returns the origin to start from.
+]=]
+function GoldSrcPlayerMove.settleToGround(
+	world: any,
+	originIn: { number },
+	hull: any,
+	maxDrop: number
+): { number }
+	local down = { originIn[1], originIn[2], originIn[3] - (maxDrop or 200) }
+	local trace = CollisionWorld.trace(world, originIn, down, hull)
+	if trace.startSolid or trace.allSolid or trace.fraction == 1 then
+		return { originIn[1], originIn[2], originIn[3] }
+	end
+	return { trace.endPos[1], trace.endPos[2], trace.endPos[3] }
 end
 
 --[=[
@@ -249,9 +292,38 @@ function GoldSrcPlayerMove.step(
 	-- Hardcoding `true` here let a crouched player pop upright inside a duct and
 	-- get shoved out through the roof.
 	local canStand = true
+	local standLift = 0
 	if state.ducked and not cmd.duck then
 		local standOrigin = { state.ox, state.oy, state.oz + GoldSrcMovement.DUCK_ORIGIN_DROP }
 		canStand = CollisionWorld.hullFits(world, standOrigin, STAND_HULL)
+		if not canStand then
+			--[=[
+				PM_UnDuck's unstick. The engine does not simply refuse to
+				stand: when the standing hull starts inside something it walks
+				it upward looking for a clear spot, and only stays ducked when
+				even that fails.
+
+				This is the case that made the first play-test feel broken --
+				a crouched body resting on the floor is always a hair inside
+				it, the raised hull therefore starts solid, and the player was
+				locked crouched until they fell off the map.
+
+				A ceiling still refuses: the lift below a low roof keeps
+				starting solid, so `canStand` stays false.
+			]=]
+			for _, lift in ipairs({ 1, 2, 4, 8, 16, 18 }) do
+				local lifted = {
+					state.ox,
+					state.oy,
+					state.oz + GoldSrcMovement.DUCK_ORIGIN_DROP + lift,
+				}
+				if CollisionWorld.hullFits(world, lifted, STAND_HULL) then
+					canStand = true
+					standLift = lift
+					break
+				end
+			end
+		end
 	end
 	local duckState, mult, originDelta = GoldSrcMovement.duckStep(
 		state,
@@ -266,6 +338,9 @@ function GoldSrcPlayerMove.step(
 	if originDelta ~= 0 then
 		-- PM_Duck / PM_UnDuck move the origin, not the hull: the feet stay put.
 		state.oz += originDelta
+		-- ... except when the engine had to unstick the standing hull, in which
+		-- case the origin also rises by the lift that found a clear spot.
+		state.oz += standLift
 		events.duckChanged = true
 	end
 
