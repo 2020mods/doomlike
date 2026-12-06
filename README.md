@@ -18,7 +18,9 @@ Two engine-level facts explain every movement complaint this project received:
 
 `R6BodyCollider` remains as the fallback path and is force-disabled whenever the one-part body is active (two colliders on one character fight).
 
-See **[docs/PHYSICS_FIX_GUIDE.md](docs/PHYSICS_FIX_GUIDE.md)** for the full Studio setup, the ordered verification list, and the symptom→cause table.
+**Start here:** **[docs/WHAT_TO_DO_IN_STUDIO.md](docs/WHAT_TO_DO_IN_STUDIO.md)** — a click-by-click checklist (build the place, three property panels, then read the self-check block printed in Output). Nothing needs to be built by hand; the body, the arena and the controller all come from code.
+
+The longer reference, with the theory and a symptom→cause table, is **[docs/PHYSICS_FIX_GUIDE.md](docs/PHYSICS_FIX_GUIDE.md)**.
 
 ### Gravity is owned by the project, and set on the client too
 
