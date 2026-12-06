@@ -47,8 +47,22 @@ local ScaleConfig = {
 	PlayerRunSpeedMapUnitsPerTick = 50 / 3,
 	PlayerWalkSpeedMapUnitsPerTick = 25 / 3,
 
-	-- Quake reference (Quake units are NOT map units; listed for comparison only).
-	QuakeSvMaxSpeedUnitsPerSecond = 320,
+	--[=[
+		Quake reference. Quake units are NOT map units, and Quake's 320 u/s run
+		speed is much slower than DOOM's ~583 mu/s. Rather than mixing the two
+		unit systems at face value, the project maps Quake's reference wish speed
+		(sv_maxspeed = 320 u/s) onto THIS project's DOOM ground run speed, so every
+		relative Quake constant keeps its original ratio:
+
+		    air addspeed cap  30 / 320 = 9.375% of run speed
+		    airaccelerate     10 (dimensionless per second)
+
+		That keeps air-strafing exactly as strong relative to ground speed as it
+		is in Quake/Source, which is the whole point of the hybrid.
+	]=]
+	QuakeReferenceWishSpeedUnitsPerSecond = 320,
+	QuakeDefaultAirAccelerate = 10,
+	QuakeDefaultAirAddSpeedCapUnits = 30,
 
 	-- Frequently used original ranges, in map units.
 	MissileRangeMapUnits = 32 * 64, -- MISSILERANGE
@@ -59,6 +73,10 @@ local ScaleConfig = {
 	GibHealthFraction = 1, -- gibbed when health < -spawnhealth
 }
 
+-- Quake units per Roblox stud, chosen so 320 Quake u/s == the DOOM run speed.
+ScaleConfig.QuakeUnitsPerStud = 320
+	/ (ScaleConfig.PlayerRunSpeedMapUnitsPerTick * TICRATE * ScaleConfig.StudsPerMapUnit)
+
 -- Derived Roblox-facing values, computed once so nothing drifts.
 ScaleConfig.Derived = {
 	PlayerRunSpeedStudsPerSecond = ScaleConfig.PlayerRunSpeedMapUnitsPerTick
@@ -67,11 +85,18 @@ ScaleConfig.Derived = {
 	PlayerWalkSpeedStudsPerSecond = ScaleConfig.PlayerWalkSpeedMapUnitsPerTick
 		* TICRATE
 		* ScaleConfig.StudsPerMapUnit,
-	QuakeSvMaxSpeedStudsPerSecond = ScaleConfig.QuakeSvMaxSpeedUnitsPerSecond
+	-- Only meaningful if you *were* to read Quake units as map units; the real
+	-- conversion used by the project is QuakeWishSpeedStudsPerSecond below.
+	QuakeSvMaxSpeedStudsIfUnitsWereMapUnits = ScaleConfig.QuakeReferenceWishSpeedUnitsPerSecond
 		* ScaleConfig.StudsPerMapUnit,
 	MissileRangeStuds = ScaleConfig.MissileRangeMapUnits * ScaleConfig.StudsPerMapUnit,
 	MeleeRangeStuds = ScaleConfig.MeleeRangeMapUnits * ScaleConfig.StudsPerMapUnit,
 	BarrelBlastRadiusStuds = ScaleConfig.BarrelBlastRadiusMapUnits * ScaleConfig.StudsPerMapUnit,
+	-- Quake constants expressed in studs, derived from the ratio above.
+	QuakeWishSpeedStudsPerSecond = ScaleConfig.QuakeReferenceWishSpeedUnitsPerSecond
+		/ ScaleConfig.QuakeUnitsPerStud,
+	QuakeAirAddSpeedCapStudsPerSecond = ScaleConfig.QuakeDefaultAirAddSpeedCapUnits
+		/ ScaleConfig.QuakeUnitsPerStud,
 }
 
 export type ScaleConfigType = typeof(ScaleConfig)
@@ -95,6 +120,16 @@ end
 
 function ScaleConfig.studsPerSecondToUnitsPerSecond(studsPerSecond: number): number
 	return studsPerSecond * ScaleConfig.MapUnitsPerStud
+end
+
+-- Quake units/second -> studs/second (see QuakeUnitsPerStud).
+function ScaleConfig.quakeSpeedToStudsPerSecond(unitsPerSecond: number): number
+	return unitsPerSecond / ScaleConfig.QuakeUnitsPerStud
+end
+
+-- Quake units -> studs for lengths.
+function ScaleConfig.quakeUnitsToStuds(quakeUnits: number): number
+	return quakeUnits / ScaleConfig.QuakeUnitsPerStud
 end
 
 function ScaleConfig.ticsToSeconds(tics: number): number

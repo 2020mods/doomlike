@@ -1,6 +1,24 @@
 --!strict
 
-local Players = game:GetService("Players")
+--[=[
+	First-person free-look camera (spec 3.2).
+
+	Responsibility split: this module never reads the mouse. The fixed-step
+	movement loop owns mouse sampling and calls `StepLook` with an equal slice of
+	the frame's delta per simulation step, so look and movement stay in lockstep
+	(spec 3.4). The camera only stores yaw/pitch and draws them every render
+	frame, which gives the responsive, zero-latency feel the specification asks
+	for.
+
+	Hard guarantees:
+	  * `CameraType = Scriptable`, `MouseBehavior = LockCenter` while playing.
+	  * Exactly yaw then pitch: zero roll, always.
+	  * Pitch clamped to [-85, +85] degrees.
+	  * Mouse lock is released on window blur, TextBox focus, Alt-hold, and death,
+	    and restored automatically afterwards.
+	  * View bobbing is optional and disabled by default.
+]=]
+
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
@@ -22,15 +40,18 @@ local RENDER_STEP_NAME = "DoomlikeFirstPersonCamera"
 export type CameraController = {
 	AttachCharacter: (self: CameraController, character: Model) -> (),
 	DetachCharacter: (self: CameraController) -> (),
+	-- Called once per fixed simulation step with that step's slice of the mouse delta.
+	StepLook: (self: CameraController, deltaX: number, deltaY: number) -> (),
 	GetYaw: (self: CameraController) -> number,
 	GetPitch: (self: CameraController) -> number,
+	SetYaw: (self: CameraController, yaw: number) -> (),
 	IsMouseLocked: (self: CameraController) -> boolean,
+	IsLookActive: (self: CameraController) -> boolean,
 	SetMovementState: (self: CameraController, horizontalSpeed: number, isGrounded: boolean) -> (),
 	Destroy: (self: CameraController) -> (),
 }
 
 type InternalCameraController = CameraController & {
-	_player: Player,
 	_character: Model?,
 	_rootPart: BasePart?,
 	_humanoid: Humanoid?,
@@ -61,7 +82,6 @@ FirstPersonCameraController.__index = FirstPersonCameraController
 function FirstPersonCameraController.new(): CameraController
 	local self = (
 		setmetatable({
-			_player = Players.LocalPlayer,
 			_character = nil,
 			_rootPart = nil,
 			_humanoid = nil,
@@ -197,7 +217,7 @@ function FirstPersonCameraController.AttachCharacter(
 	self._isAlive = humanoid.Health > 0
 	self._bobPhase = 0
 
-	-- Align initial yaw with the spawned character facing direction; reset pitch to level.
+	-- Align the initial yaw with the spawn facing direction; reset pitch to level.
 	local _, initialYaw, _ = rootPart.CFrame:ToOrientation()
 	self._yaw = DoomMovementMath.wrapAngleRadians(initialYaw)
 	self._pitch = 0
@@ -247,12 +267,56 @@ function FirstPersonCameraController.DetachCharacter(self: InternalCameraControl
 	self:_updateMouseLock()
 end
 
+--[=[
+	Consumes one fixed step's share of the frame's mouse delta. Called by the
+	movement controller, never by the render loop, so the delta is read exactly
+	once per frame and applied exactly once per step.
+]=]
+function FirstPersonCameraController.StepLook(
+	self: InternalCameraController,
+	deltaX: number,
+	deltaY: number
+)
+	if not self:IsLookActive() then
+		return
+	end
+
+	self._yaw, self._pitch = DoomMovementMath.applyMouseLook(
+		self._yaw,
+		self._pitch,
+		deltaX,
+		deltaY,
+		CameraConfig.SensitivityX,
+		CameraConfig.SensitivityY,
+		CameraConfig.InvertY,
+		CameraConfig.MinPitchDeg,
+		CameraConfig.MaxPitchDeg
+	)
+end
+
 function FirstPersonCameraController.GetYaw(self: InternalCameraController): number
 	return self._yaw
 end
 
 function FirstPersonCameraController.GetPitch(self: InternalCameraController): number
 	return self._pitch
+end
+
+function FirstPersonCameraController.SetYaw(self: InternalCameraController, yaw: number)
+	self._yaw = DoomMovementMath.wrapAngleRadians(yaw)
+end
+
+--[=[
+	True when the player is allowed to look around: locked cursor, focused
+	window, no TextBox, and a live character. `getYaw` stays available otherwise so
+	the character keeps its facing while a menu is open.
+]=]
+function FirstPersonCameraController.IsLookActive(self: InternalCameraController): boolean
+	return self._windowFocused
+		and not self._textBoxFocused
+		and not self._uiUnlockHeld
+		and self._isAlive
+		and not self._destroyed
 end
 
 function FirstPersonCameraController.IsMouseLocked(self: InternalCameraController): boolean
@@ -282,36 +346,15 @@ function FirstPersonCameraController._onRenderStep(self: InternalCameraControlle
 		camera.FieldOfView = CameraConfig.FieldOfView
 	end
 
-	-- Re-enforce lock if Roblox UI or engine momentarily reset it while gameplay is active.
-	local shouldLock = self._windowFocused
-		and not self._textBoxFocused
-		and not self._uiUnlockHeld
-		and self._isAlive
-	if shouldLock and UserInputService.MouseBehavior ~= Enum.MouseBehavior.LockCenter then
+	-- Re-enforce the lock if the engine or Roblox UI momentarily reset it.
+	if self:IsLookActive() and UserInputService.MouseBehavior ~= Enum.MouseBehavior.LockCenter then
 		UserInputService.MouseBehavior = Enum.MouseBehavior.LockCenter
 		UserInputService.MouseIconEnabled = false
 	end
 
-	if shouldLock then
-		local delta = UserInputService:GetMouseDelta()
-		if delta.X ~= 0 or delta.Y ~= 0 then
-			self._yaw, self._pitch = DoomMovementMath.applyMouseLook(
-				self._yaw,
-				self._pitch,
-				delta.X,
-				delta.Y,
-				CameraConfig.SensitivityX,
-				CameraConfig.SensitivityY,
-				CameraConfig.InvertY,
-				CameraConfig.MinPitchDeg,
-				CameraConfig.MaxPitchDeg
-			)
-		end
-	end
-
 	local eyePosition = rootPart.Position + Vector3.new(0, CameraConfig.EyeHeightOffset, 0)
 
-	-- Optional view bobbing (disabled by default so raw movement is unobscured).
+	-- Optional view bobbing (disabled by default so raw movement stays readable).
 	if CameraConfig.ViewBobEnabled and self._isGrounded and self._horizontalSpeed > 1 then
 		self._bobPhase += dt * CameraConfig.ViewBobFrequency
 		local bobY = math.sin(self._bobPhase * 2) * CameraConfig.ViewBobAmplitudeY

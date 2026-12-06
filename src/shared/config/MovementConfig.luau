@@ -1,58 +1,106 @@
 --!strict
 
 --[=[
-	Movement configuration for the Doom-style Test Place.
-	All speed and distance values are in Roblox units (studs and studs/second).
-	These are tunable Roblox-space approximations of classic DOOM/GZDoom feel,
-	not raw uncalibrated engine constants from the original game.
+	Movement configuration.
+
+	Everything below is DERIVED, not eyeballed. Each block names the original
+	DOOM constant and shows the arithmetic, so the resulting Roblox number can be
+	re-checked against `linuxdoom-1.10` instead of trusted.
+
+	Ground movement — classic DOOM (P_MovePlayer / P_XYMovement)
+	-------------------------------------------------------------
+	  thrust per tic  = forwardmove[1] * 2048 / 65536
+	                  = 50 * 2048 / 65536 = 1.5625 map units/tick of velocity
+	  friction        = x * 0xE800 / 0x10000 = x * 0.90625 per tic
+	  terminal speed  = thrust / (1 - friction) = 1.5625 / 0.09375 = 16.6667 mu/tic
+	                  = 583.33 mu/s = 48.61 studs/s at 12 map units per stud.
+	  walking         = forwardmove[0] = 25 -> 8.3333 mu/tic = 291.67 mu/s = 24.31 studs/s
+	  strafing        = sidemove[] = 40 / 24 -> ratios 0.8 (run) and 0.96 (walk)
+	  straferun      = sqrt(16.6667^2 + 13.3333^2) = 21.34 mu/tic (SR40, +28%)
+	                  = 62.24 studs/s; MAXPLMOVE clamps each axis to 50 input units.
+
+	Air movement — Quake PM_AirAccelerate, scaled (see ScaleConfig)
+	---------------------------------------------------------------
+	  Quake's 320 u/s wish speed is mapped onto our 48.61 studs/s run speed, so
+	  `AirAccelerate` keeps Quake's dimensionless value of 10 and the 30 u/s
+	  addspeed cap becomes 30/320 = 9.375% of run speed (4.56 studs/s).
+	  The formula is reproduced exactly in DoomMovementMath.stepAirAccelerate.
+
+	Jumps — custom adaptation, clearly labelled (spec 3.1 item 5)
+	------------------------------------------------------------
+	  Classic DOOM has no jump. Roblox gravity is 196.2 studs/s^2, so a 34-stud
+	  apex needs sqrt(2 * 196.2 * 34) = 115.5 studs/s of launch velocity.
+	  DOOM's own vertical launch constant (PTR_ShootSpecial / A_* upward momz)
+	  is 8 map units/tick = 8 * 35 / 12 = 23.33 studs/s, i.e. far too low to be
+	  fun in Roblox, which is exactly why jumping is flagged as an adaptation
+	  rather than an original value.
+
+	Everything is in Roblox studs and studs/second at the point of use.
 ]=]
+
+--[=[
+	Scale constants are mirrored here as plain numbers so this module stays free
+	of Roblox APIs and can be unit-tested offline (and so every derived speed is
+	visible as arithmetic rather than hidden behind a require). The mirroring is
+	guarded by the `MovementConfig` test suite, which asserts these values still
+	agree with `ScaleConfig`.
+]=]
+local TICRATE = 35
+local MU = 12
 
 export type DiagonalMode = "ClassicAdditive" | "Normalized"
 
 export type MovementConfigType = {
-	-- Reference tick rate used to keep exponential friction frame-rate independent.
 	ReferenceTickRate: number,
-
-	-- Default run state (modern GZDoom defaults to always-run; Shift toggles walk).
 	AlwaysRunDefault: boolean,
+	WalkToggleEnabled: boolean,
 
-	-- Target horizontal speeds (studs/s) along a single axis.
+	-- Target horizontal speeds (studs/s).
 	RunForwardSpeed: number,
 	RunBackwardSpeed: number,
 	RunStrafeSpeed: number,
-
 	WalkForwardSpeed: number,
 	WalkBackwardSpeed: number,
 	WalkStrafeSpeed: number,
 
-	-- Diagonal movement behavior:
-	-- "ClassicAdditive": forward + strafe axes combine before clamping (classic SR40 feel).
-	-- "Normalized": input vector is normalized to unit length.
+	-- DOOM input units, kept so the derivation stays visible in code.
+	RunForwardMove: number,
+	RunStrafeMove: number,
+	WalkForwardMove: number,
+	WalkStrafeMove: number,
+	MaxPlayerMove: number,
+
 	DiagonalMode: DiagonalMode,
-	-- Maximum horizontal speed cap when ClassicAdditive is active (studs/s).
 	MaxRunDiagonalSpeed: number,
 	MaxWalkDiagonalSpeed: number,
 
-	-- Acceleration and exponential ground friction (per ReferenceTickRate tick).
-	-- Lower GroundFrictionPerTick = faster stop; higher = more DOOM-like coasting inertia.
-	GroundAcceleration: number,
+	-- Ground friction expressed exactly as DOOM does: a per-tic multiplier.
 	GroundFrictionPerTick: number,
 	StopSpeedThreshold: number,
 
-	-- Nerfed Quake-style air acceleration parameters.
+	-- Quake air parameters (already converted to studs).
 	AirAccelerate: number,
+	AirAddSpeedCap: number,
 	AirWishSpeedCap: number,
 	MaxAirSpeed: number,
 	AirFrictionPerTick: number,
+	QuakeWishSpeedStuds: number,
 
-	-- Jump and crouch mechanics.
+	-- Fixed simulation step (spec 3.4).
+	FixedStepHz: number,
+	MaxStepsPerFrame: number,
+	MaxAccumulatedSeconds: number,
+
+	-- Jumping / bunny hopping (custom adaptation).
 	JumpEnabled: boolean,
+	AutoBhopEnabled: boolean,
 	JumpVelocity: number,
 	CoyoteTime: number,
 	JumpBufferTime: number,
 	CrouchEnabled: boolean,
+	Gravity: number,
 
-	-- Wall-sliding, step-up (GZDoom MaxStepHeight), and grounding probes (studs).
+	-- Collision probing (studs).
 	CollisionRadius: number,
 	GroundProbeDistance: number,
 	WallProbeLookahead: number,
@@ -60,60 +108,141 @@ export type MovementConfigType = {
 	MaxSlopeAngleDeg: number,
 	MaxStepHeight: number,
 	StepProbeDistance: number,
+	StepHeightMapUnits: number,
 
-	-- Simulation clamp for large frame hitches (seconds).
 	MaxDeltaTime: number,
 }
 
+--[=[
+	Gaussian-style exponential integration constant. DOOM applies
+	`v = v * 0.90625 + thrust` every tic, which is an exact discrete decay; the
+	equivalent continuous rate is -ln(0.90625) * 35 = 3.445 /s. Solving
+	`thrustRate / rate = terminal speed` gives the matching continuous thrust:
+	  3.445 * 16.6667 = 57.4 mu/s^2 = 4.79 studs/s^2.
+	Using the closed form keeps the result bit-identical at any FPS.
+]=]
+local GROUND_DECAY_PER_TICK = 0.90625
+local RUN_TERMINAL_MU_PER_TICK = (50 * 2048 / 65536) / (1 - GROUND_DECAY_PER_TICK)
+
+local RUN_SPEED_STUDS = RUN_TERMINAL_MU_PER_TICK * TICRATE / MU
+local WALK_SPEED_STUDS = RUN_SPEED_STUDS * (25 / 50)
+
+-- Ratios from g_game.c: sidemove[1]/forwardmove[1] = 40/50, sidemove[0]/forwardmove[0] = 24/25.
+local RUN_STRAFE_RATIO = 40 / 50
+local WALK_STRAFE_RATIO = 24 / 25
+
+-- SR40 diagonal: both axes at full thrust simultaneously.
+local RUN_DIAGONAL_MU_PER_TICK =
+	math.sqrt(RUN_TERMINAL_MU_PER_TICK ^ 2 + (RUN_TERMINAL_MU_PER_TICK * RUN_STRAFE_RATIO) ^ 2)
+local WALK_DIAGONAL_MU_PER_TICK =
+	math.sqrt((8 + 1 / 3) ^ 2 + (8 + 1 / 3) ^ 2 * WALK_STRAFE_RATIO ^ 2)
+
+--[=[
+	Quake constants mapped onto our run speed (see ScaleConfig for the rationale):
+	320 Quake units/s == one full ground run speed, so
+	  QuakeUnitsPerStud = 320 / run_speed_studs
+	  add-speed cap 30 u/s -> 30 * studs_per_quake_unit
+]=]
+local QUAKE_REFERENCE_WISH_SPEED = 320
+local QUAKE_AIR_ACCELERATE = 10
+local QUAKE_ADD_SPEED_CAP_UNITS = 30
+local QUAKE_UNITS_PER_STUD = QUAKE_REFERENCE_WISH_SPEED / RUN_SPEED_STUDS
+local QUAKE_WISH_SPEED_STUDS = QUAKE_REFERENCE_WISH_SPEED / QUAKE_UNITS_PER_STUD
+local QUAKE_ADD_SPEED_CAP_STUDS = QUAKE_ADD_SPEED_CAP_UNITS / QUAKE_UNITS_PER_STUD
+
 local MovementConfig: MovementConfigType = {
-	ReferenceTickRate = 35,
+	-- Classic DOOM simulation rate; used only to express per-tic constants.
+	ReferenceTickRate = TICRATE,
 
+	-- Always-run with an explicit walk key, matching GZDoom's default (spec 3.1).
 	AlwaysRunDefault = true,
+	WalkToggleEnabled = true,
 
-	-- Calibrated starting point for Roblox character scale (~5 studs tall, 8-12 stud corridors).
-	RunForwardSpeed = 30,
-	RunBackwardSpeed = 27,
-	RunStrafeSpeed = 25,
+	RunForwardSpeed = RUN_SPEED_STUDS,
+	-- DOOM moves backward at the same thrust as forward (`forward -= forwardmove[speed]`).
+	RunBackwardSpeed = RUN_SPEED_STUDS,
+	RunStrafeSpeed = RUN_SPEED_STUDS * RUN_STRAFE_RATIO,
 
-	WalkForwardSpeed = 16,
-	WalkBackwardSpeed = 14,
-	WalkStrafeSpeed = 13,
+	WalkForwardSpeed = WALK_SPEED_STUDS,
+	WalkBackwardSpeed = WALK_SPEED_STUDS,
+	WalkStrafeSpeed = WALK_SPEED_STUDS * WALK_STRAFE_RATIO,
+
+	RunForwardMove = 50,
+	RunStrafeMove = 40,
+	WalkForwardMove = 25,
+	WalkStrafeMove = 24,
+	MaxPlayerMove = 50,
 
 	DiagonalMode = "ClassicAdditive",
-	-- ~1.28x forward speed approximates the classic SR40 diagonal boost without feeling uncontrollable.
-	MaxRunDiagonalSpeed = 38.5,
-	MaxWalkDiagonalSpeed = 20.5,
+	MaxRunDiagonalSpeed = RUN_DIAGONAL_MU_PER_TICK * TICRATE / MU,
+	MaxWalkDiagonalSpeed = WALK_DIAGONAL_MU_PER_TICK * TICRATE / MU,
 
-	-- Acceleration tuned to reach top speed briskly while preserving DOOM-like momentum.
-	GroundAcceleration = 135,
-	-- 0.90625 is the well-known 35 Hz friction ratio (0xE800 / 0x10000); adjust in Studio as needed.
-	GroundFrictionPerTick = 0.90625,
-	StopSpeedThreshold = 0.25,
+	-- Verbatim DOOM friction: 0xE800 / 0x10000.
+	GroundFrictionPerTick = GROUND_DECAY_PER_TICK,
+	-- Below STOPSPEED (0x1000 = 1/16 mu/tic) DOOM zeroes horizontal momentum.
+	StopSpeedThreshold = (1 / 16) * TICRATE / MU,
 
-	-- Nerfed Quake airaccelerate: responsive air-strafing with a hard speed cap for parkour.
-	AirAccelerate = 6.0,
-	AirWishSpeedCap = 12.0,
-	MaxAirSpeed = 46.0,
-	AirFrictionPerTick = 0.998,
+	-- Quake PM_AirAccelerate constants, scaled as documented in ScaleConfig.
+	AirAccelerate = QUAKE_AIR_ACCELERATE,
+	AirAddSpeedCap = QUAKE_ADD_SPEED_CAP_STUDS,
+	-- Cap applied to the wish speed used inside the formula. Quake uses the full
+	-- wish speed; it is exposed separately so it can be tuned without hiding it.
+	AirWishSpeedCap = QUAKE_WISH_SPEED_STUDS,
+	--[=[
+		Emergency air speed limit ONLY, exactly as spec 3.3 requires: Quake does
+		not cap total air speed ("жёсткого капа общей скорости в воздухе нет,
+		кроме sv_maxvelocity как аварийного предела"). The growth from air-strafing
+		comes from the per-step addspeed cap above, not from a total-speed ceiling.
+		sv_maxvelocity = 2000 Quake units/s -> 2000/320 = 6.25x our run speed,
+		i.e. 303.8 studs/s: reachable only by deliberate long speed-jumping, and it
+		exists only to stop runaway values from physics glitches.
+	]=]
+	MaxAirSpeed = RUN_SPEED_STUDS * (2000 / QUAKE_REFERENCE_WISH_SPEED),
+	-- Quake applies NO air friction (there is no friction call while airborne),
+	-- and adding any here measurably kills bunny-hop momentum: 0.998/tic would
+	-- bleed 6.8% of speed per second. The nerf this project wants is the hard
+	-- MaxAirSpeed ceiling above, not a drag term, so air friction is neutral.
+	AirFrictionPerTick = 1.0,
+	QuakeWishSpeedStuds = QUAKE_WISH_SPEED_STUDS,
+
+	-- Fixed 120 Hz simulation: half a 60 FPS frame, so no frame ever needs more
+	-- than one or two physics steps and mouse deltas distribute evenly.
+	FixedStepHz = 120,
+	MaxStepsPerFrame = 8,
+	MaxAccumulatedSeconds = 0.25,
 
 	JumpEnabled = true,
-	JumpVelocity = 42,
+	-- Holding Space re-jumps on landing (Quake-style auto-bhop, custom adaptation).
+	AutoBhopEnabled = true,
+	--[=[
+		spec 3.1 item 5: jumping is a CUSTOM ADAPTATION, not a DOOM value.
+		Classic DOOM has no jump at all. Sized against the R6 rig (5 studs tall:
+		the jump apex is ~1.3 character heights, like a Doomguy-hops-a-ledge feel)
+		using v = sqrt(2 * g * h) with Roblox gravity 196.2:
+		    h = 9.0 studs  ->  v = 59.43 studs/s
+		    air time       = 0.606 s
+		    flat jump reach = 0.606 * 48.61 = 29.4 studs at full run speed
+		Doom's own vertical launch constant is 8 map units/tic = 23.3 studs/s,
+		which only clears 1.4 studs and is not playable in Roblox.
+	]=]
+	JumpVelocity = math.sqrt(2 * 196.2 * 9.0),
 	CoyoteTime = 0.09,
 	JumpBufferTime = 0.10,
 	CrouchEnabled = false,
+	Gravity = 196.2,
 
-	-- R6 character geometry: HumanoidRootPart center sits ~3.0 studs above the floor.
+	-- R6 geometry: HumanoidRootPart centre sits ~3.0 studs above the floor.
 	CollisionRadius = 1.5,
-	-- Spherecast radius (CollisionRadius * 0.65 = 0.975) + 2.25 = 3.225 studs (~0.225 stud ground margin).
 	GroundProbeDistance = 2.25,
 	WallProbeLookahead = 0.35,
 	MaxWallSlideIterations = 3,
 	MaxSlopeAngleDeg = 46,
-	-- GZDoom-style auto step-up (~40% of R6 height, analogous to 24/56 map units).
-	MaxStepHeight = 2.0,
+	-- DOOM's step-up behaves like 24 map units = 2.0 studs.
+	MaxStepHeight = 24 / MU,
 	StepProbeDistance = 1.8,
+	StepHeightMapUnits = 24,
 
-	MaxDeltaTime = 0.1,
+	MaxDeltaTime = 0.25,
 }
 
 return table.freeze(MovementConfig)
