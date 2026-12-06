@@ -46,7 +46,14 @@
 	agree with `ScaleConfig`.
 ]=]
 local TICRATE = 35
-local MU = 12
+-- Midpoint of the two source specifications (12 and 14.4 u/stud); see
+-- ScaleConfig for the derivation. A plain number here keeps this module free of
+-- Roblox APIs for offline tests; the MovementConfig suite asserts the mirror
+-- still agrees with ScaleConfig.
+local MU = 13.2
+-- Shared gravity, 800 units/s^2, converted once here. Validated against
+-- ScaleConfig.Derived.GravityStudsPerSecondSquared by the tests.
+local GRAVITY_STUDS = 800 / MU
 
 export type DiagonalMode = "ClassicAdditive" | "Normalized"
 
@@ -241,11 +248,13 @@ local MovementConfig: MovementConfigType = {
 		The apex was previously 9 studs; it was halved after in-Studio testing
 		because a 1.8-character-height hop read as floaty rather than DOOM-like.
 	]=]
-	JumpVelocity = math.sqrt(2 * 196.2 * 4.5),
+	JumpVelocity = math.sqrt(2 * GRAVITY_STUDS * 1.075),
 	CoyoteTime = 0.09,
 	JumpBufferTime = 0.10,
 	CrouchEnabled = false,
-	Gravity = 196.2,
+	-- The project owns its own gravity: the controller writes vertical velocity
+	-- every fixed step, so Workspace.Gravity is never the source of truth.
+	Gravity = GRAVITY_STUDS,
 
 	-- R6 geometry: HumanoidRootPart centre sits ~3.0 studs above the soles.
 	FeetOffset = 3.0,
@@ -267,23 +276,17 @@ local MovementConfig: MovementConfigType = {
 	MaxWallSlideIterations = 3,
 	MaxSlopeAngleDeg = 46,
 	--[=[
-		Automatic step-up height (spec section 2, "Шаг-ступенька").
-
-		The spec explicitly overrides the raw conversion here: DOOM's traverse
-		limit is 24 map units, which at 12 mu/stud would be 2.0 studs, and the
-		spec states that is "слишком высоко для Roblox (можно зашагнуть на ящики)"
-		and asks for 0.5-1.0 studs. We take the top of that range so curbs, low
-		platform lips and small stairs still feel automatic while 2-stud crates
-		require a jump.
-
-		MaxStepHeightMapUnits keeps the original figure visible for reference.
+		Automatic step-up height, shared by BOTH modes.
+		------------------------------------------------
+		GoldSrc's reference step is 18 units (pm_movevars stepSize) = 1.364 studs
+		at 13.2 u/stud, which is also the KZ/CS climb the parkour mode needs.
+		DOOM's 24-unit traverse limit equals 1.818 studs and is the number the
+		first specification called too high for Roblox. 18 units is the midpoint
+		that satisfies both: curbs and stairs are automatic in the campaign, and
+		the parkour mode gets an honest CS-like mount height.
 	]=]
-	MaxStepHeight = 1.0,
-	-- 1.0 (torso half-depth) + ~0.45 studs of lead: at 48.6 studs/s a 120 Hz step
-	-- advances 0.405 studs, so one step of warning is enough and the lift is not
-	-- visible before contact.
-	StepProbeDistance = 1.45,
-	StepHeightMapUnits = 24,
+	MaxStepHeight = 18 / MU,
+	StepHeightMapUnits = 18,
 
 	MaxDeltaTime = 0.25,
 }

@@ -2,12 +2,19 @@
 
 --[=[
 	Procedural minimal test arena for calibrating Doom-style movement and camera feel:
-	- Open flat yard with 8-stud reference floor strips
+	- Open flat yard with reference floor strips
 	- Narrow (6-stud), medium (8-stud), and wide (12-stud) corridors
 	- 90-degree and 45-degree walls for wall-sliding and corner-clipping checks
 	- Strafe pillars
 	- Elevated ledge + ramp for testing step-offs and air control
 ]=]
+
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local MovementConfig = require(
+	ReplicatedStorage:WaitForChild("DoomlikeShared")
+		:WaitForChild("config")
+		:WaitForChild("MovementConfig")
+)
 
 local ARENA_FOLDER_NAME = "DoomlikeTestArena"
 
@@ -119,23 +126,26 @@ makePart(
 )
 
 --[=[
-	Auto step-up course (South-Center), built to the spec's step-height rule.
+	Auto step-up course (South-Center), built to the shared step-height rule.
 
-	MovementConfig.MaxStepHeight is 1.0 stud (spec section 2 asks for 0.5-1.0 and
-	explicitly rejects 2.0). So:
+	MovementConfig.MaxStepHeight is the GoldSrc reference: 18 units = 1.364 studs
+	at the project scale of 13.2 units/stud. Both modes share it, so the course
+	exercises the campaign's auto-step and the parkour mode's CS climb at once.
 
-	  * StepStair 1..6 are a real staircase with 1.0-stud risers and 1.0-stud treads.
-	    These MUST be walked up without jumping, and must also be walked DOWN
-	    without going airborne (that is what the step-down snap is for).
-	  * StepTest_HalfRiser is a 0.5-stud lip: it exercises the low end of the range
-	    and specifically guards the regression where the old probe (0.6 studs above
-	    the feet) flew straight over anything shorter than 0.6.
-	  * StepTest_OverHeight1 / 2 are 1.5 and 2.0 studs: these must NOT be climbed
+	  * StepStair 1..6 are a real staircase with 1.364-stud risers and 1.2-stud
+	    treads. These MUST be walked up without jumping, and must also be walked
+	    DOWN without going airborne (that is what the step-down snap is for).
+	  * StepTest_HalfRiser is a 0.5-stud lip: it guards the regression where the
+	    old probe (0.6 studs above the feet) flew straight over short steps.
+	  * StepTest_OverHeight1 / 2 are 1.6 and 2.0 studs: these must NOT be climbed
 	    automatically, proving the limit is real.
+
+	The riser is derived from MovementConfig so a scale change cannot make the
+	course disagree with the physics.
 ]=]
 local stepColor = Color3.fromRGB(132, 122, 92)
-local STAIR_STEP_HEIGHT = 1.0
-local STAIR_TREAD_DEPTH = 1.0
+local STAIR_STEP_HEIGHT = MovementConfig.MaxStepHeight
+local STAIR_TREAD_DEPTH = 1.2
 local STAIR_WIDTH = 12
 local STAIR_COUNT = 6
 local STAIR_ORIGIN_X = -8
@@ -160,7 +170,7 @@ makePart(
 )
 
 -- Over-height platforms: must require a jump, proving the limit works.
-makePart("StepTest_OverHeight1", Vector3.new(12, 1.5, 6), CFrame.new(-8, 0.75, 63), stepColor)
+makePart("StepTest_OverHeight1", Vector3.new(12, 1.6, 6), CFrame.new(-8, 0.8, 63), stepColor)
 makePart("StepTest_OverHeight2", Vector3.new(12, 2.0, 8), CFrame.new(-8, 1.0, 72), stepColor)
 
 --[=[
@@ -179,7 +189,10 @@ local parkourColor = Color3.fromRGB(82, 112, 148)
 -- clearable from the derived jump reach in MovementConfig.
 -- Sized from the halved jump: flat reach is ~20.8 studs, so 6/10/14 are
 -- 29% / 48% / 67% of it: easy, committed, and the maximum with clean margin.
-local GAP_SERIES = { 6, 10, 14 } -- studs between pad edges
+-- Campaign jump reach is ~16.6 studs at the project scale, so 5/8/11 stays at
+-- 30% / 48% / 66% of it -- the same progression the course had before the scale
+-- change, re-derived rather than copied.
+local GAP_SERIES = { 5, 8, 11 } -- studs between pad edges
 local PAD_LENGTH = 10
 local PAD_X = -72
 local PAD_Z_START = 16
@@ -208,6 +221,41 @@ local strafeJumpColor = Color3.fromRGB(142, 96, 134)
 makePart("StrafeJumpStart", Vector3.new(12, 5, 12), CFrame.new(0, 2.5, -52), strafeJumpColor)
 makePart("StrafeJumpBlocker", Vector3.new(2, 12, 12), CFrame.new(8, 6, -64), wallColor)
 makePart("StrafeJumpLanding", Vector3.new(14, 5, 14), CFrame.new(18, 2.5, -72), strafeJumpColor)
+
+--[=[
+	CS-flavoured parkour course (North-East), for the GoldSrc profile.
+
+	Everything here is sized from the CS profile, not from the campaign numbers:
+	  * Bhop lane      -- flat pads with 2.5-stud gaps, to practise timed hops.
+	  * Crouch ledge   -- a 2.2-stud ceiling over a 1-stud crawl: a standing hull
+	                      cannot pass, a ducked one can (GoldSrc duck hull 36 u).
+	  * Surf ramp      -- 45-degree ramp, for the profile that enables surf.
+]=]
+local csColor = Color3.fromRGB(96, 104, 132)
+local CS_ORIGIN = Vector3.new(52, 0, -52)
+
+for index = 0, 4 do
+	makePart(
+		"BhopPad_" .. tostring(index + 1),
+		Vector3.new(10, 2, 10),
+		CFrame.new(CS_ORIGIN.X, 1, CS_ORIGIN.Z - index * 12.5),
+		csColor
+	)
+end
+
+-- Crouch tunnel: 6 long, 2.2 high, 5 wide.
+makePart("CrouchTunnelFloor", Vector3.new(5, 1, 6), CFrame.new(-52, 0.5, -52), csColor)
+makePart("CrouchTunnelCeiling", Vector3.new(5, 1, 6), CFrame.new(-52, 3.2, -52), csColor)
+makePart("CrouchTunnelLeft", Vector3.new(1, 4, 6), CFrame.new(-55.5, 2, -52), csColor)
+makePart("CrouchTunnelRight", Vector3.new(1, 4, 6), CFrame.new(-48.5, 2, -52), csColor)
+
+-- Surf ramp: 45 degrees, 24 wide, 16 slope length.
+makePart(
+	"SurfRamp",
+	Vector3.new(24, 1, 16),
+	CFrame.new(0, 6, -78) * CFrame.Angles(math.rad(45), 0, 0),
+	Color3.fromRGB(120, 96, 148)
+)
 
 -- SpawnLocation in the open center facing north (-Z).
 local spawn = Instance.new("SpawnLocation")
