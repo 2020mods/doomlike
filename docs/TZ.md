@@ -346,7 +346,7 @@ rootPart.CFrame / AssemblyLinearVelocity
 - пишет `rootPart.CFrame` и `AssemblyLinearVelocity`;
 - переводит Roblox-yaw в engine-yaw (`gs = roblox + π/2`).
 
-`Humanoid.EvaluateStateMachine = false`, `PlatformStand = true`, `WalkSpeed = 0`. Тело — один парт размером с хулл (`SinglePartBody`), потому что 6-партовый R6 цепляется за любую ступеньку.
+`Humanoid.EvaluateStateMachine = false`, `PlatformStand = true`, `WalkSpeed = 0`. Тело — один парт размером с хулл (`SinglePartBody`), потому что 6-партовый R6 цепляется за любую ступеньку. Позиция и все три компоненты скорости пишутся из результата `GoldSrcPlayerMove.step`; Roblox не интегрирует движение игрока. `CanCollide = true` остаётся намеренно — так игрок сталкивается с другими игроками, а мир резолвит ядро через `WorldCollisionAdapter`.
 
 ### 4.6 Сервер
 
@@ -432,6 +432,7 @@ rootPart.CFrame / AssemblyLinearVelocity
 | `MovementConfig` с десятками DOOM-полей | осталось 7 живых полей |
 | `R6Geometry` тесты | тестировали raycast-логику, которой больше нет |
 | Тело 32×32×56 для кампании | у обоих режимов хулл 32×32×72 |
+| `FixedStepHz`, `MaxStepHeight` в `MovementConfig` | удалены вместе с DOOM-полями; шаг теперь `GoldSrcPlayerMove`, частота — `SimulationRate` профиля |
 
 ---
 
