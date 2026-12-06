@@ -587,7 +587,16 @@ function GoldSrcController._simulateStep(
 	local result = GoldSrcPlayerMove.step(world, state, cmd, vars, dt)
 	state = result.state
 	self._engineState = state
-	self._hullHeightUnits = result.hullHeightUnits
+	-- The visual body follows the collision hull. The core already moved the
+	-- origin for the duck (it is the engine's own PM_Duck), so the body only has
+	-- to change height; moving it too would double the shift.
+	if result.hullHeightUnits ~= self._hullHeightUnits then
+		self._hullHeightUnits = result.hullHeightUnits
+		if self._singlePartBody then
+			self._feetOffset = result.hullHeightUnits * studsPerUnit * 0.5
+			self._singlePartBody:SetHeight(result.hullHeightUnits * studsPerUnit, self._feetOffset)
+		end
+	end
 	self._isGrounded = state.onGround
 	self._lastModel = if state.onGround then "GoldSrcGround" else "GoldSrcAir"
 
