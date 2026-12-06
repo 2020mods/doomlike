@@ -39,9 +39,9 @@ Every table below stores **original DOOM values** in DOOM units (map units, tics
 
 ### Server & tests
 
-- `src/server/world/TestArenaBuilder.server.luau` — Procedural parkour arena (corridors, 90°/45° walls, strafe pillars, ledge/ramp, step stairs, gap jumps).
+- `src/server/world/TestArenaBuilder.server.luau` — Procedural parkour arena (corridors, 90°/45° walls, strafe pillars, ledge/ramp, a six-riser 1-stud staircase, 0.5/1.5/2.0-stud step tests, and a 6/10/14-stud gap series).
 - `src/server/gameplay/PlaytimeTracker.server.luau` — Per-player session playtime replicated for the leaderboard.
-- `tests/run_luau_tests.mjs` — Offline Luau compile check for all of `src/`, plus 10 unit-test suites covering movement, scale, math utilities, weapons, enemies, pickups, difficulties, player constants, level data, and UI strings.
+- `tests/run_luau_tests.mjs` — Offline Luau compile check for all of `src/`, plus 11 unit-test suites covering movement, scale, math utilities, weapons, enemies, pickups, difficulties, player constants, level data, and UI strings.
 
 ## Movement model in one page
 
@@ -58,7 +58,9 @@ Every table below stores **original DOOM values** in DOOM units (map units, tics
 | Air accelerate | Quake dimensionless `10` | 10 |
 | Air friction | Quake has none while airborne | **1.0** (neutral) |
 | Emergency air limit | `sv_maxvelocity 2000 u/s ≡ 6.25× run` | 303.8 studs/s |
-| Jump | *custom adaptation*: `√(2·196.2·9)` for a 9-stud apex | **59.43 studs/s**, 0.606 s air, ~29.4 stud reach |
+| Jump | *custom adaptation*: `√(2·196.2·4.5)` for a 4.5-stud apex (0.9 character heights) | **42.02 studs/s**, 0.428 s air, ~20.8 stud reach |
+| Auto step-up | spec override of DOOM's 24 MU traverse limit (`0.5–1.0` studs) | **1.0 stud** walked, `1.5`/`2.0` need a jump |
+| Step-down snap | stairs descent, bounded by the same 1.0 stud | no airborne flicker per tread |
 
 The jump is explicitly a parkour adaptation — classic DOOM has no jump. DOOM's own
 vertical launch (8 map units/tic = 23.3 studs/s) clears only 1.4 studs and is unplayable
@@ -75,7 +77,8 @@ in Roblox.
 - Circle-jumping: 8 jumps grow speed monotonically (48.6 → 99.6 studs/s, **+105%**), matching the spirit of the Quake 250 → ~825 reference.
 - Air speed is **not** capped during normal play — only the `sv_maxvelocity` emergency limit far above gameplay speeds.
 - Wall slide at 45° keeps exactly `cos(45°)` of speed and never adds speed.
-- Jump apex (9 studs), air time (0.606 s) and flat reach (~29.4 studs) match `√(2gh)`; all three arena gaps (10/15/20 studs) are clearable with margin.
+- Jump apex (4.5 studs), air time (0.428 s) and flat reach (~20.8 studs) match `√(2gh)`; all three arena gaps (6/10/14 studs) are clearable, and the hardest still keeps 33% of the reach in reserve.
+- Step-up is checked as a height scan, not a sphere sweep: 0.5 and 1.0-stud risers are climbed, 1.5 and 2.0-stud steps and 12-stud walls are not, and flat ground never reports a micro-step. Scan resolution is finer than 0.15 studs.
 - Weapon damage ranges, pellet counts, tic-derived fire rates (`150 / 56.8 / 36.8 / 525 / 700 / 105` rpm), ammo caps, and pickup ammo match the source.
 - Enemy hit points, derived per-second speeds (`70 / 93.3 / 93.3 / 175` map units/s), pain chances, attack ranges, and drops match the source.
 - Pickup rules (refusal at full health/armor/ammo, backpack doubling to `400/100/100/600`, armor absorption `1/3` and `1/2`).
@@ -87,9 +90,11 @@ in Roblox.
 **Needs manual testing in Roblox Studio** (not yet observable offline):
 
 - Camera feel, mouse sensitivity, and FOV at various resolutions.
-- Step-up behaviour on the arena stairs, wall sliding in corners, and bunny-hop feel.
+- Walking up **and down** the 1-stud staircase (six risers) — no stutter, no airborne flicker per tread, no camera pop.
+- The 1.5 and 2.0-stud platforms must require a jump; the 0.5-stud lip and every 1-stud riser must be walked without one.
+- Wall sliding in corners and bunny-hop feel.
 - Whether the derived 48.61 studs/s reads as "DOOM speed" on screen (the number is correct; the *feel* needs a human).
-- Auto-bhop timing on an actual landing frame, and whether the 9-stud jump clears the 20-stud gap comfortably in practice.
+- Auto-bhop timing on an actual landing frame, and whether the 4.5-stud jump clears the 14-stud gap comfortably in practice.
 - `MovementDebugHud` readouts (Quake units/s, addspeed, accel, per-jump gain) against real gameplay.
 - Automap rendering fidelity and leaderboard layout on different screen sizes.
 - Everything that requires the not-yet-built combat, HUD, and level-geometry systems.

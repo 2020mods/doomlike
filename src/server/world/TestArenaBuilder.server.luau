@@ -118,28 +118,68 @@ makePart(
 	ledgeColor
 )
 
--- Parkour section: auto step-up stairs (1.0, 1.5, 2.0 stud increments) in South-Center.
+--[=[
+	Auto step-up course (South-Center), built to the spec's step-height rule.
+
+	MovementConfig.MaxStepHeight is 1.0 stud (spec section 2 asks for 0.5-1.0 and
+	explicitly rejects 2.0). So:
+
+	  * StepStair 1..6 are a real staircase with 1.0-stud risers and 1.0-stud treads.
+	    These MUST be walked up without jumping, and must also be walked DOWN
+	    without going airborne (that is what the step-down snap is for).
+	  * StepTest_HalfRiser is a 0.5-stud lip: it exercises the low end of the range
+	    and specifically guards the regression where the old probe (0.6 studs above
+	    the feet) flew straight over anything shorter than 0.6.
+	  * StepTest_OverHeight1 / 2 are 1.5 and 2.0 studs: these must NOT be climbed
+	    automatically, proving the limit is real.
+]=]
 local stepColor = Color3.fromRGB(132, 122, 92)
-makePart("StepTest_1", Vector3.new(12, 1.0, 6), CFrame.new(-8, 0.5, 46), stepColor)
-makePart("StepTest_2", Vector3.new(12, 2.5, 6), CFrame.new(-8, 1.25, 52), stepColor)
-makePart("StepTest_3", Vector3.new(12, 4.5, 8), CFrame.new(-8, 2.25, 59), stepColor)
+local STAIR_STEP_HEIGHT = 1.0
+local STAIR_TREAD_DEPTH = 1.0
+local STAIR_WIDTH = 12
+local STAIR_COUNT = 6
+local STAIR_ORIGIN_X = -8
+local STAIR_ORIGIN_Z = 44
+
+for index = 1, STAIR_COUNT do
+	local topHeight = index * STAIR_STEP_HEIGHT
+	makePart(
+		"StepStair_" .. tostring(index),
+		Vector3.new(STAIR_WIDTH, topHeight, STAIR_TREAD_DEPTH),
+		CFrame.new(STAIR_ORIGIN_X, topHeight / 2, STAIR_ORIGIN_Z + (index - 1) * STAIR_TREAD_DEPTH),
+		stepColor
+	)
+end
+
+-- Low lip: must be stepped onto automatically (0.5 studs).
+makePart(
+	"StepTest_HalfRiser",
+	Vector3.new(STAIR_WIDTH, 0.5, 6),
+	CFrame.new(-8, 0.25, 54),
+	stepColor
+)
+
+-- Over-height platforms: must require a jump, proving the limit works.
+makePart("StepTest_OverHeight1", Vector3.new(12, 1.5, 6), CFrame.new(-8, 0.75, 63), stepColor)
+makePart("StepTest_OverHeight2", Vector3.new(12, 2.0, 8), CFrame.new(-8, 1.0, 72), stepColor)
 
 --[=[
 	Parkour section: gap jumps along the West side.
 
 	Distances are derived from the movement config, not picked by eye:
 	  run speed      = MovementConfig.RunForwardSpeed (~48.61 studs/s)
-	  jump air time  = 2 * JumpVelocity / Gravity (~0.606 s)
-	  flat reach     = ~29.4 studs at full speed
+	  jump air time  = 2 * JumpVelocity / Gravity (~0.428 s)
+	  flat reach     = ~20.8 studs at full speed
 
-	So the gaps are 35% / 50% / 68% of the flat reach: easy, committed, and the
-	maximum that still clears with a clean run-up. Pad edges are what define the
-	gap, so positions are computed from the gap width rather than guessed.
+	Pad edges define the gap, so positions are computed from the gap width
+	rather than guessed.
 ]=]
 local parkourColor = Color3.fromRGB(82, 112, 148)
 -- Kept in sync with tests/run_luau_tests.mjs, which asserts every gap is
 -- clearable from the derived jump reach in MovementConfig.
-local GAP_SERIES = { 10, 15, 20 } -- studs between pad edges
+-- Sized from the halved jump: flat reach is ~20.8 studs, so 6/10/14 are
+-- 29% / 48% / 67% of it: easy, committed, and the maximum with clean margin.
+local GAP_SERIES = { 6, 10, 14 } -- studs between pad edges
 local PAD_LENGTH = 10
 local PAD_X = -72
 local PAD_Z_START = 16
