@@ -9,9 +9,16 @@ A standalone Roblox **R6** place with **two playable modes** that share one math
 
 Everything that differs between the modes lives in a **profile table** (`MovementProfiles`), never in `if mode == ...` branches inside the controller.
 
-### One collider, not six
+### One body part, and a disabled Humanoid
 
-Roblox's R6 body is six visible parts plus an invisible root, each `CanCollide = true`. The movement controller is kinematic — it writes position and velocity every fixed step — but the engine also simulates those parts, so the two fight and the symptoms are "step-up works wrong" and "the character sticks". `R6BodyCollider` disables collision on every visual part and creates a single hidden hull sized from the active profile (GoldSrc: 32×32×72 units = 2.42×2.42×5.45 studs). That is the same design Quake and GoldSrc use for the player.
+Two engine-level facts explain every movement complaint this project received:
+
+1. **`Humanoid.EvaluateStateMachine` must be `false`.** That single property turns off the Humanoid's own forces, its floor/ladder sensors, its automatic `CanCollide` edits and its state transitions, while keeping health, appearance, camera and input. Without it the Humanoid and the controller fight over the character every frame.
+2. **The body must be one part.** Six welded convex parts each collide separately: legs catch on step edges and limbs wedge in corners. Quake and GoldSrc use **one AABB hull**, so this project now does too — `SinglePartBody` replaces the R6 rig at spawn with a single `2.42 × 5.45 × 2.42` stud box (GoldSrc 32×72×32 units), which becomes the `HumanoidRootPart`. The old parts stay as non-colliding decoration.
+
+`R6BodyCollider` remains as the fallback path and is force-disabled whenever the one-part body is active (two colliders on one character fight).
+
+See **[docs/PHYSICS_FIX_GUIDE.md](docs/PHYSICS_FIX_GUIDE.md)** for the full Studio setup, the ordered verification list, and the symptom→cause table.
 
 ### Gravity is owned by the project, and set on the client too
 
