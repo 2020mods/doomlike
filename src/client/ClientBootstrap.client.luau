@@ -101,13 +101,17 @@ if not configFolder or not movementFolder then
 	return
 end
 
-local MovementConfig =
-	requireModule(configFolder, "MovementConfig", { "FixedStepHz", "MaxStepHeight" })
+local MovementConfig = requireModule(
+	configFolder,
+	"MovementConfig",
+	{ "Gravity", "MaxStepsPerFrame", "SinglePartBody" }
+)
 local MovementProfiles = requireModule(configFolder, "MovementProfiles", { "get", "validate" })
-local GoldSrcPlayerMove = requireModule(movementFolder, "GoldSrcPlayerMove", { "step", "init" })
-local CollisionWorld = requireModule(movementFolder, "CollisionWorld", { "new", "trace" })
-
-if not MovementConfig or not MovementProfiles or not GoldSrcPlayerMove or not CollisionWorld then
+-- The movement core itself is required by GoldSrcController, which also calls
+-- GoldSrcPlayerMove.init(CollisionWorld, GoldSrcMovement). Bootstrap only checks
+-- that the modules IT owns are present; requiring the core twice from two places
+-- meant a rename in the core aborted the client before the controller ran.
+if not MovementConfig or not MovementProfiles then
 	warn(
 		"[godlike] Client aborted because shared movement modules did not load. See the warnings above."
 	)

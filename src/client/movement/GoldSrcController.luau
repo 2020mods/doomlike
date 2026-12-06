@@ -13,8 +13,9 @@
 	  strafe acceleration independent of frame rate.
 	* The Humanoid stays alive (health, animations, state machine) but its
 	  locomotion is disabled: WalkSpeed = 0, AutoRotate = false, JumpPower = 0.
-	  Only horizontal velocity is written, so Roblox still owns gravity, slopes,
-	  and vertical collision response.
+	  Position and ALL THREE velocity components are written from the core's
+	  result: the core owns gravity, slopes and vertical collision response, and
+	  Roblox never integrates the player's own motion.
 	* Auto-bhop: while Space is held the jump buffer is refreshed every step, so
 	  the character re-jumps the instant it touches the ground (spec 3.1 item 5).
 	* Wall sliding and step-up run after the pure math step.

@@ -54,10 +54,10 @@ export type SinglePartBody = {
 	Apply: (self: SinglePartBody, character: Model, config: BodyConfig) -> BasePart?,
 	-- Duck / unduck: the GoldSrc hull is 72 tall standing and 36 crouched, and
 	-- the body part IS the collision hull, so it has to change with the state.
-	-- `centreAboveFeet` is how far the origin sits above the soles; the caller
-	-- keeps the soles where they are and moves the centre, exactly as
-	-- PM_Duck/PM_UnDuck do with the origin.
-	SetHeight: (self: SinglePartBody, height: number, centreAboveFeet: number) -> (),
+	-- Size only: the move core has already written the new origin (its own
+	-- PM_Duck), and the caller writes the CFrame immediately after this call.
+	-- Moving the centre here as well would apply the duck twice.
+	SetHeight: (self: SinglePartBody, height: number) -> (),
 	Restore: (self: SinglePartBody) -> (),
 	GetBody: (self: SinglePartBody) -> BasePart?,
 }

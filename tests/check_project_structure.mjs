@@ -313,6 +313,64 @@ for (const [moduleName, exportPrefix] of [["CollisionWorld", "CollisionWorld"], 
 	check(missing.length === 0, `${moduleName} members used in src/ are declared`, missing.slice(0, 6).join(", "));
 }
 
+// 14. `requireModule(container, "Name", { "a", "b" })` in the bootstrap names a
+//     module and the functions it expects by STRING, so neither the compiler nor
+//     guard 12 can see a renamed or deleted field. The bootstrap is the first
+//     thing to run, so a stale name there aborts the whole client at Play.
+const bootstrapPath = path.join(SRC, "client", "ClientBootstrap.client.luau");
+if (fs.existsSync(bootstrapPath)) {
+	const bootstrap = fs.readFileSync(bootstrapPath, "utf8");
+	const moduleIndex = new Map();
+	for (const dir of ["config", "movement"]) {
+		const full = path.join(SRC, "shared", dir);
+		if (!fs.existsSync(full)) {
+			continue;
+		}
+		for (const entry of fs.readdirSync(full)) {
+			if (entry.endsWith(".luau")) {
+				moduleIndex.set(entry.slice(0, -5), path.join(full, entry));
+			}
+		}
+	}
+	const clientDirs = ["camera", "movement", "ui"];
+	for (const dir of clientDirs) {
+		const full = path.join(SRC, "client", dir);
+		if (!fs.existsSync(full)) {
+			continue;
+		}
+		for (const entry of fs.readdirSync(full)) {
+			if (entry.endsWith(".luau")) {
+				moduleIndex.set(entry.slice(0, -5), path.join(full, entry));
+			}
+		}
+	}
+	const badRequires = [];
+	const requireCall = /requireModule\(\s*[^,]+,\s*"([A-Za-z0-9_]+)"\s*,\s*\{([^}]*)\}\s*\)/g;
+	for (const match of bootstrap.matchAll(requireCall)) {
+		const [, moduleName, rawFields] = match;
+		const moduleFile = moduleIndex.get(moduleName);
+		if (!moduleFile) {
+			badRequires.push(`${moduleName}: no such module file`);
+			continue;
+		}
+		const source = fs.readFileSync(moduleFile, "utf8");
+		for (const fieldMatch of rawFields.matchAll(/"([A-Za-z0-9_]+)"/g)) {
+			const field = fieldMatch[1];
+			const declared =
+				new RegExp(`^function ${moduleName}\\.${field}\\b`, "m").test(source) ||
+				new RegExp(`^${moduleName}\\.${field}\\s*=`, "m").test(source);
+			if (!declared) {
+				badRequires.push(`${moduleName}.${field}`);
+			}
+		}
+	}
+	check(
+		badRequires.length === 0,
+		"every requireModule name and field in ClientBootstrap exists",
+		badRequires.slice(0, 6).join(", "),
+	);
+}
+
 const total = checksRun;
 console.log(`\nChecked ${total} structural invariants.`);
 if (failures > 0) {
