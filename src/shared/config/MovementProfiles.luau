@@ -486,9 +486,26 @@ function MovementProfiles.toMoveVars(profile: MovementProfile): {
 		bunnySlowdown = 0.8,
 		allowBunnyhopping = profile.AllowBunnyhopping,
 		jumpGravity = profile.SvGravityUnits,
-		jumpHeightUnits = profile.JumpVelocityStudsPerSecond ^ 2
-			/ (2 * profile.SvGravityUnits)
-			/ STUDS_PER_UNIT,
+		--[=[
+			The apex, in MAP UNITS: 45 in CS 1.6, which is what
+			jumpVelocity() must reproduce.
+
+			This was `JumpVelocityStudsPerSecond^2 / (2 * gravity) / STUDS_PER_UNIT`,
+			which converts the same quantity TWICE: velocity squared already
+			carries the studs^2 from the first conversion, so dividing by
+			STUDS_PER_UNIT multiplies by 13.2 instead of cancelling. The stored
+			height came out 3.409 instead of 45 and jumpVelocity() returned
+			73.85 u/s instead of 268.33 -- a jump 3.63x too weak, with the apex
+			at 3.4 units (0.26 studs) instead of 45 (3.41 studs).
+
+			Derived here from the authoritative quantities in units, so the
+			round trip `jumpVelocity()` -> `sqrt(2*g*h)` is exact by
+			construction rather than approximately right.
+		]=]
+		-- Velocity in units: the studs value times units-per-stud gives the
+		-- engine's own 268.3281573, and v^2 / (2g) is then exactly 45 units.
+		jumpHeightUnits = (profile.JumpVelocityStudsPerSecond / STUDS_PER_UNIT) ^ 2
+			/ (2 * profile.SvGravityUnits),
 		-- sv_stepsize: PM_WalkMove raises the hull by this much for the stair
 		-- probe, so a value that disagrees with the map's step height silently
 		-- turns stairs into walls.

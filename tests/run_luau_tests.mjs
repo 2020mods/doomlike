@@ -1201,6 +1201,61 @@ do
 	assertNear(floating[3], 100, 1e-6, "a hull with no floor below must not be moved")
 end
 
+-- 6f. The PROFILE must produce the same jump as the CS 1.6 reference.
+--
+-- Test 3 below asserts a 45-unit apex, but it runs on defaultVars(), which
+-- hardcodes jumpHeightUnits = 45. That is why a real bug survived: the profile
+-- conversion computed
+--     JumpVelocityStudsPerSecond^2 / (2 * gravity) / STUDS_PER_UNIT
+-- which converts studs to units a SECOND time inside an already-squared
+-- studs value. It produced jumpHeightUnits = 3.409 and a jump impulse of
+-- 73.85 u/s instead of 268.33 -- a jump 3.63x too weak, apex 0.26 studs
+-- instead of 3.41. Every test passed, because every test used the hardcoded
+-- table. This test starts from the profile the game actually runs.
+do
+	local profile = MovementProfiles.get("CS_PARKOUR")
+	local pv = MovementProfiles.toMoveVars(profile)
+
+	-- v = sqrt(2 g h) with g = 800 and h = 45 gives the engine's own impulse.
+	assertNear(pv.jumpHeightUnits, 45, 1e-6, "profile jump height must be 45 map units")
+	assertNear(
+		GoldSrcMovement.jumpVelocity(pv),
+		math.sqrt(2 * 800 * 45),
+		1e-6,
+		"profile jump impulse must be sqrt(2*800*45) = 268.3282 u/s"
+	)
+
+	-- And the apex that actually comes out of the stepper, from the profile.
+	local floor = CollisionWorld.new({ { id = 1, mins = { -4000, -4000, -32 }, maxs = { 4000, 4000, 0 } } })
+	local st = GoldSrcMovement.newState(0, 0, 0, true)
+	st.ox, st.oy, st.oz = 0, 0, 36
+	local apex = 0
+	for i = 1, 300 do
+		local r = GoldSrcPlayerMove.step(
+			floor,
+			st,
+			{ forward = 0, side = 0, yaw = 0, jump = (i == 1), duck = false },
+			pv,
+			0.01
+		)
+		st = r.state
+		apex = math.max(apex, st.oz - 36)
+		if r.events.landed and i > 2 then
+			break
+		end
+	end
+	assertNear(apex, 45, 2.0, "profile standing jump apex")
+
+	-- The two profiles must agree with each other: a campaign jump is a CS jump.
+	local campaignVars = MovementProfiles.toMoveVars(MovementProfiles.get("RETRO_CAMPAIGN"))
+	assertNear(
+		campaignVars.jumpHeightUnits,
+		45,
+		1e-6,
+		"campaign jump height must also be 45 map units (CS physics in both modes)"
+	)
+end
+
 -- 6e. THE INPUT AXES. Pressing W must walk where the camera looks, and D must
 -- walk to the camera's right, at EVERY yaw. This is the bug that survived three
 -- play-tests because the two candidate formulas agree at +-90 degrees and differ
