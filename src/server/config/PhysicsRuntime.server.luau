@@ -33,6 +33,25 @@ local MovementConfig = require(sharedRoot:WaitForChild("config"):WaitForChild("M
 local function applyPhysicsSettings()
 	local gravity = MovementConfig.Gravity
 	workspace.Gravity = gravity
+
+	--[=[
+		Fixed 240 Hz physics stepping.
+
+		Roblox defaults Workspace.PhysicsSteppingMethod to Adaptive, which assigns
+		each assembly its own rate (60, 120 or 240 Hz). A character that has its
+		velocity written every frame by a custom controller is exactly the case
+		Roblox documents as needing Fixed:
+
+			"some games should use Fixed mode (240 Hz), including: games that
+			 require highly accurate simulations and stability"
+
+		Adaptive would resample our 60/100 Hz model step onto a 60 Hz solver
+		island, which shows up in play as position stepping and jitter against
+		walls. Fixed removes that whole variable.
+	]=]
+	pcall(function()
+		workspace.PhysicsSteppingMethod = Enum.PhysicsSteppingMethod.Fixed
+	end)
 	print(
 		string.format(
 			"[Doomlike] Workspace.Gravity set to %.3f studs/s^2 (800 map units/s^2 at %.1f units/stud).",
@@ -44,7 +63,15 @@ local function applyPhysicsSettings()
 	-- Don't let Roblox's default hats/accessories add mass that changes the
 	-- character's physics; movement is velocity-driven anyway.
 	pcall(function()
-		game:GetService("StarterPlayer").CharacterWalkSpeed = 0
+		local starterPlayer = game:GetService("StarterPlayer")
+		starterPlayer.CharacterWalkSpeed = 0
+		-- StarterPlayer.CharacterUseJumpPower defaults to TRUE, which means the
+		-- visible jump property is CharacterJumpPower and CharacterJumpHeight is
+		-- hidden (Roblox docs). Set the one that is actually in effect, otherwise
+		-- the Humanoid spawns with a 50-stud jump and the first frame of every
+		-- life fights the controller.
+		starterPlayer.CharacterUseJumpPower = true
+		starterPlayer.CharacterJumpPower = 0
 	end)
 
 	-- Record the contract on a folder so a future step (and an in-Studio check)

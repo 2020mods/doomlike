@@ -1384,6 +1384,13 @@ assert(C.CollisionRadius >= C.BodyWidth * 0.5, "collision radius covers the body
 assert(CameraConfig.EyeHeightOffset > 0.5, "eye is above the body centre")
 assert(CameraConfig.EyeHeightOffset < C.BodyHeight * 0.5, "eye stays inside the body")
 
+-- The eye must be the GoldSrc one, not an arbitrary number: VEC_VIEW is 64
+-- units above the feet on a 72-unit hull, so it sits 28 units above the hull
+-- centre. 28 / 13.2 = 2.1212 studs. Anything much lower looks like the player
+-- is crawling; anything at BodyHeight/2 puts the eye on top of the head.
+assertNear(CameraConfig.EyeHeightOffset, 28 / 13.2, 1e-9, "eye is 28 GoldSrc units above the body centre")
+assert(CameraConfig.EyeHeightOffset < C.BodyHeight * 0.5 - 0.5, "eye keeps a margin below the top of the head")
+
 --[=[
 	Step-up drop sampling. Emulates the controller's probe: a horizontal fan finds
 	the first clear height, then a series of downward rays at increasing distance

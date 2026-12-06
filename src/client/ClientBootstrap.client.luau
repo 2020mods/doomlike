@@ -189,169 +189,265 @@ cameraController:AttachCharacter(character :: Model)
 movementController:AttachCharacter(character :: Model)
 
 --[=[
-	Self-check. Runs after everything is attached and prints ONE block that says
-	whether the place is configured correctly. This exists because the setup
-	mistakes that break movement are all invisible in the Explorer unless you
-	know exactly which property to look at, and "it works terribly" is not
-	actionable. The block is written in plain language and names the fix.
+	Mode switch. The controller has always had SetProfile, but nothing called it,
+	so the place could only ever run RETRO_CAMPAIGN and the parkour half of the
+	project was unreachable in-game. M cycles the three profiles.
+
+	Switching mid-run is allowed here because nothing is ranked yet; when run
+	results land, a switch has to mark the run UNRANKED (that rule is already in
+	the spec, it just has no consumer yet).
 ]=]
+local PROFILE_ORDER = { "RETRO_CAMPAIGN", "CS_PARKOUR", "CS_PARKOUR_SURF" }
+local function cycleProfile()
+	local current = movementController:GetProfileId()
+	local index = table.find(PROFILE_ORDER, current) or 1
+	local nextId = PROFILE_ORDER[(index % #PROFILE_ORDER) + 1]
+	if movementController:SetProfile(nextId :: any) then
+		print(
+			string.format(
+				"[Doomlike] mode -> %s (%.0f Hz model, max speed %.2f studs/s)",
+				nextId,
+				(1 / movementController:GetTelemetry().SimulationHz),
+				(MovementProfiles.get(nextId :: any) :: any).MaxSpeedStudsPerSecond
+			)
+		)
+	end
+end
+
+local UserInputService = game:GetService("UserInputService")
+local modeKeyConnection = UserInputService.InputBegan:Connect(function(input, gameProcessed)
+	if gameProcessed then
+		return
+	end
+	if input.KeyCode == Enum.KeyCode.M then
+		cycleProfile()
+	end
+end)
+
+--[=[
+	Self-check. Runs after everything is attached and prints ONE block that says
+	whether the place is configured correctly, with the exact fix next to every
+	failure.
+
+	This exists because an EXISTING place accumulates leftovers that Rojo does not
+	own and therefore never removes: a copy of the client tree left in
+	StarterPlayerScripts by an earlier commit, a hand-built StarterCharacter, the
+	default template's Baseplate sitting on top of our arena, an arena folder built
+	by an older version of the builder. Each one produces a different "it works
+	terribly" and none of them is visible unless you already know where to look.
+]=]
+local function runSelfCheck()
+	local lines: { string } = {}
+	local problems = 0
+
+	local function pass(text: string)
+		table.insert(lines, "  [OK]   " .. text)
+	end
+
+	local function fail(text: string, fix: string)
+		problems += 1
+		table.insert(lines, "  [FAIL] " .. text)
+		table.insert(lines, "         -> " .. fix)
+	end
+
+	local function info(text: string)
+		table.insert(lines, "  [i]    " .. text)
+	end
+
+	local StarterPlayer = game:GetService("StarterPlayer")
+	local char = Players.LocalPlayer.Character
+	if not char then
+		return
+	end
+
+	-- 1. Gravity. The controller re-asserts it every frame, so a mismatch means
+	--    something else is writing it too -- not fatal, but worth knowing.
+	local gravity = workspace.Gravity
+	local expectedGravity = MovementConfig.Gravity
+	if math.abs(gravity - expectedGravity) < 0.5 then
+		pass(string.format("Workspace.Gravity = %.3f (correct)", gravity))
+	else
+		fail(
+			string.format("Workspace.Gravity = %.3f, expected %.3f", gravity, expectedGravity),
+			"the controller will correct it, but another script keeps writing it -- find and delete that script"
+		)
+	end
+
+	-- 2. Physics stepping. Adaptive resamples a velocity-driven body onto a 60 Hz
+	--    solver island; Fixed is what Roblox recommends for a precise custom
+	--    character.
+	local stepping = workspace.PhysicsSteppingMethod
+	if stepping == Enum.PhysicsSteppingMethod.Fixed then
+		pass("Workspace.PhysicsSteppingMethod = Fixed (240 Hz)")
+	else
+		fail(
+			"Workspace.PhysicsSteppingMethod = " .. tostring(stepping) .. ", not Fixed",
+			"Studio: select Workspace -> Properties -> PhysicsSteppingMethod -> Fixed. Adaptive makes the body jitter against walls"
+		)
+	end
+
+	-- 3. THE DUPLICATE CLIENT. Before commit e7da589 this project mapped the
+	--    client to StarterPlayerScripts. An existing place still has that copy and
+	--    Rojo does not delete it, because it is no longer in the project tree.
+	--    Two copies = two movement controllers and two cameras per character.
+	local staleSp = StarterPlayer:FindFirstChild("StarterPlayerScripts")
+	local staleClient = staleSp and staleSp:FindFirstChild("DoomlikeClient")
+	local playerScripts = Players.LocalPlayer:FindFirstChild("PlayerScripts")
+	local runtimeStale = playerScripts and playerScripts:FindFirstChild("DoomlikeClient")
+	if staleClient or runtimeStale then
+		fail(
+			"an OLD copy of DoomlikeClient is in StarterPlayer.StarterPlayerScripts",
+			"delete it. The client must live ONLY in StarterCharacterScripts; two copies run two controllers and two cameras at once"
+		)
+	else
+		pass("no duplicate client in StarterPlayerScripts")
+	end
+
+	-- 4. A hand-built character model would replace the rig the code expects.
+	if StarterPlayer:FindFirstChild("StarterCharacter") then
+		fail(
+			"StarterPlayer contains a StarterCharacter model",
+			"delete it: the body is built in code at spawn, and a hand-built character overrides the rig the converter expects"
+		)
+	else
+		pass("no hand-built StarterCharacter")
+	end
+
+	-- 5. The default template's baseplate sits above the arena floor (-1) and
+	--    hides every part of the test course.
+	if workspace:FindFirstChild("Baseplate") then
+		fail(
+			"Workspace.Baseplate still exists",
+			"delete Workspace.Baseplate and the default SpawnLocation: the arena builds its own floor and spawn"
+		)
+	else
+		pass("no default Baseplate over the arena")
+	end
+
+	-- 6. One-part body.
+	local root = char:FindFirstChild("HumanoidRootPart")
+	if root and root:IsA("BasePart") and root:GetAttribute("DoomlikeBody") then
+		pass(
+			string.format(
+				"body is ONE part: %.2f x %.2f x %.2f studs, CanCollide = %s",
+				root.Size.X,
+				root.Size.Y,
+				root.Size.Z,
+				tostring(root.CanCollide)
+			)
+		)
+		if not root.CanCollide then
+			fail(
+				"the body does NOT collide",
+				"you will walk through walls; the body was created non-colliding -- this is a code bug, send the Output"
+			)
+		end
+		if root.Anchored then
+			fail(
+				"the body is ANCHORED",
+				"you will not move at all; the body must be unanchored -- this is a code bug, send the Output"
+			)
+		end
+	else
+		fail(
+			"the body was NOT converted to one part",
+			"your character is still the six-part R6 rig, so legs catch on steps and arms wedge in corners; see the warnings above for why the conversion failed"
+		)
+	end
+
+	-- 7. Humanoid must not simulate.
+	local humanoid = char:FindFirstChildOfClass("Humanoid")
+	if humanoid then
+		if humanoid.EvaluateStateMachine == false then
+			pass("Humanoid.EvaluateStateMachine = false (Humanoid is not fighting the controller)")
+		else
+			fail(
+				"Humanoid.EvaluateStateMachine is still TRUE",
+				"the Humanoid still applies its own physics on top of the controller; this is the main cause of bad movement"
+			)
+		end
+		if humanoid.WalkSpeed == 0 then
+			pass("Humanoid.WalkSpeed = 0")
+		else
+			fail(
+				string.format("Humanoid.WalkSpeed = %.1f, expected 0", humanoid.WalkSpeed),
+				"the default walk is fighting the custom controller"
+			)
+		end
+	end
+
+	-- 8. No leftover second collider.
+	if char:FindFirstChild("DoomlikeMovementHull") then
+		fail(
+			"a second collider (DoomlikeMovementHull) exists inside the character",
+			"two colliders on one character fight each other; the one-part body must have removed it"
+		)
+	else
+		pass("no leftover second collider")
+	end
+
+	-- 9. Camera inside the body, or you see over walls.
+	local camera = workspace.CurrentCamera
+	if camera and root and root:IsA("BasePart") then
+		local top = root.Position.Y + root.Size.Y * 0.5
+		local eye = camera.CFrame.Position.Y
+		if eye < top + 0.001 then
+			pass(string.format("camera is inside the body (eye %.2f, body top %.2f)", eye, top))
+		else
+			fail(
+				string.format("camera is ABOVE the body (eye %.2f, body top %.2f)", eye, top),
+				"you will see over walls; CameraConfig.EyeHeightOffset is too large"
+			)
+		end
+	end
+
+	-- 10. The arena must come from THIS build of the builder, not an old one.
+	local arena = workspace:FindFirstChild("DoomlikeTestArena")
+	if not arena then
+		fail(
+			"Workspace.DoomlikeTestArena was not built",
+			"ServerScriptService.DoomlikeServer.world.TestArenaBuilder did not run; check Output for its error"
+		)
+	elseif arena:GetAttribute("BuildStamp") ~= "2026-12-05/one-part-body" then
+		fail(
+			"the arena is from an OLDER build (no matching BuildStamp)",
+			"delete Workspace.DoomlikeTestArena and press Play again; it rebuilds itself with the current step heights and gaps"
+		)
+	else
+		pass("arena build stamp matches this build")
+	end
+
+	-- 11. Active profile and step.
+	local telemetryOk, telemetry = pcall(function()
+		return movementController:GetTelemetry()
+	end)
+	if telemetryOk and telemetry then
+		info(
+			string.format(
+				"profile = %s, model = %s, simulation = %.0f Hz",
+				tostring(telemetry.ProfileId),
+				tostring(telemetry.FamiliesModel),
+				telemetry.SimulationHz
+			)
+		)
+	end
+
+	local header = if problems == 0
+		then "=== Doomlike self-check: ALL GOOD ==="
+		else string.format("=== Doomlike self-check: %d PROBLEM(S) ===", problems)
+	print("\n" .. header .. "\n" .. table.concat(lines, "\n") .. "\n")
+end
+
 task.spawn(function()
 	task.wait(0.5)
-	local ok, err = pcall(function()
-		local lines: { string } = {}
-		local problems = 0
-
-		local function pass(text: string)
-			table.insert(lines, "  [OK]   " .. text)
-		end
-
-		local function fail(text: string, fix: string)
-			problems += 1
-			table.insert(lines, "  [FAIL] " .. text)
-			table.insert(lines, "         -> " .. fix)
-		end
-
-		local function info(text: string)
-			table.insert(lines, "  [i]    " .. text)
-		end
-
-		local char = Players.LocalPlayer.Character
-		if not char then
-			return
-		end
-
-		-- 1. Gravity.
-		local expectedGravity = (character :: Model):GetAttribute("DoomlikeGravity")
-		local gravity = workspace.Gravity
-		if math.abs(gravity - 60.606) < 0.5 then
-			pass(string.format("Workspace.Gravity = %.3f (correct)", gravity))
-		else
-			fail(
-				string.format("Workspace.Gravity = %.3f, expected about 60.606", gravity),
-				"another script or a Studio session reset it; the movement controller will re-assert it, but find the culprit"
-			)
-		end
-		local _ = expectedGravity
-
-		-- 2. One-part body.
-		local root = char:FindFirstChild("HumanoidRootPart")
-		if root and root:IsA("BasePart") and root:GetAttribute("DoomlikeBody") then
-			pass(
-				string.format(
-					"body is ONE part: %.2f x %.2f x %.2f studs, CanCollide = %s",
-					root.Size.X,
-					root.Size.Y,
-					root.Size.Z,
-					tostring(root.CanCollide)
-				)
-			)
-			if not root.CanCollide then
-				fail(
-					"the body does NOT collide",
-					"you will walk through walls; report this, the body was created non-colliding"
-				)
-			end
-			if root.Anchored then
-				fail(
-					"the body is ANCHORED",
-					"you will not move at all; the body must be unanchored"
-				)
-			end
-		else
-			fail(
-				"the body was NOT converted to one part",
-				"your character is still the 6-part R6 rig, so legs catch on steps and corners; SinglePartBody.Apply failed"
-			)
-		end
-
-		-- 3. Humanoid must not simulate.
-		local humanoid = char:FindFirstChildOfClass("Humanoid")
-		if humanoid then
-			if humanoid.EvaluateStateMachine == false then
-				pass(
-					"Humanoid.EvaluateStateMachine = false (Humanoid is not fighting the controller)"
-				)
-			else
-				fail(
-					"Humanoid.EvaluateStateMachine is still TRUE",
-					"the Humanoid still applies its own physics; this is the main cause of bad movement"
-				)
-			end
-			if humanoid.WalkSpeed ~= 0 then
-				fail(
-					string.format("Humanoid.WalkSpeed = %.1f, expected 0", humanoid.WalkSpeed),
-					"the default walk is fighting the custom controller"
-				)
-			else
-				pass("Humanoid.WalkSpeed = 0")
-			end
-		end
-
-		-- 4. No leftover second collider.
-		if char:FindFirstChild("DoomlikeMovementHull") then
-			fail(
-				"a second collider (DoomlikeMovementHull) exists inside the character",
-				"two colliders on one character fight each other; it should have been removed"
-			)
-		else
-			pass("no leftover second collider")
-		end
-
-		-- 5. Camera inside the body.
-		local camera = workspace.CurrentCamera
-		if camera and root then
-			local top = root.Position.Y + root.Size.Y * 0.5
-			local eye = camera.CFrame.Position.Y
-			if eye < top + 0.001 then
-				pass(string.format("camera is inside the body (eye %.2f below top %.2f)", eye, top))
-			else
-				fail(
-					string.format("camera is ABOVE the body (eye %.2f, body top %.2f)", eye, top),
-					"you will see over walls; reduce CameraConfig.EyeHeightOffset"
-				)
-			end
-		end
-
-		-- 6. Old scripts that should not exist any more.
-		for _, folderName in { "StarterPlayerScripts" } do
-			local sp = game:GetService("StarterPlayer"):FindFirstChild(folderName)
-			if sp then
-				local stale = sp:FindFirstChild("DoomlikeClient")
-				if stale then
-					fail(
-						"a copy of DoomlikeClient exists in StarterPlayer.StarterPlayerScripts",
-						"delete it: scripts must live ONLY in StarterCharacterScripts, otherwise you get TWO controllers"
-					)
-				end
-			end
-		end
-
-		-- 7. Active profile and simulation rate.
-		local telemetryOk, telemetry = pcall(function()
-			return movementController:GetTelemetry()
-		end)
-		if telemetryOk and telemetry then
-			info(
-				string.format(
-					"profile = %s, model = %s, simulation = %.0f Hz",
-					tostring(telemetry.ProfileId),
-					tostring(telemetry.FamiliesModel),
-					telemetry.SimulationHz
-				)
-			)
-		end
-
-		local header = if problems == 0
-			then "=== Doomlike self-check: ALL GOOD ==="
-			else string.format("=== Doomlike self-check: %d PROBLEM(S) ===", problems)
-		print("\n" .. header .. "\n" .. table.concat(lines, "\n") .. "\n")
-	end)
+	local ok, err = pcall(runSelfCheck)
 	if not ok then
 		warn("[Doomlike] self-check crashed: " .. tostring(err))
 	end
 end)
 
 script.Destroying:Connect(function()
+	modeKeyConnection:Disconnect()
 	if automap then
 		automap:Destroy()
 	end

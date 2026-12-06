@@ -16,14 +16,34 @@ local MovementConfig = require(
 		:WaitForChild("MovementConfig")
 )
 
-local ARENA_FOLDER_NAME = "DoomlikeTestArena"
+--[=[
+	Build stamp.
 
-if workspace:FindFirstChild(ARENA_FOLDER_NAME) then
-	return
+	The arena is built from this file, so a place running an older copy of it
+	inside DoomlikeServer must be replaced rather than reused. Previously the
+	builder returned early whenever a folder with the right name existed, which
+	means a stale arena from an earlier scale (or an older gap series) NEVER
+	updated -- the folder was there, so the code stopped. That is why the test
+	course could disagree with the physics after a config change.
+
+	Now the folder carries the stamp of the build that made it, and a mismatch
+	rebuilds the whole thing. A matching stamp still short-circuits, so a
+	respawn does not rebuild 100 parts.
+]=]
+local ARENA_FOLDER_NAME = "DoomlikeTestArena"
+local ARENA_BUILD_STAMP = "2026-12-05/one-part-body"
+
+local existingArena = workspace:FindFirstChild(ARENA_FOLDER_NAME)
+if existingArena then
+	if existingArena:GetAttribute("BuildStamp") == ARENA_BUILD_STAMP then
+		return
+	end
+	existingArena:Destroy()
 end
 
 local arena = Instance.new("Folder")
 arena.Name = ARENA_FOLDER_NAME
+arena:SetAttribute("BuildStamp", ARENA_BUILD_STAMP)
 arena.Parent = workspace
 
 local function makePart(

@@ -26,7 +26,9 @@ const PROJECT = path.join(ROOT, "default.project.json");
 const SRC = path.join(ROOT, "src");
 
 let failures = 0;
+let checksRun = 0;
 function check(condition, label, detail) {
+	checksRun += 1;
 	if (condition) {
 		console.log(`  [OK] ${label}`);
 	} else {
@@ -168,6 +170,36 @@ for (const file of walk(path.join(SRC, "client"))) {
 		`${rel} ends with a return statement`);
 }
 
+// 7b. The arena builder must be version-stamped. Without a stamp it returned
+//     early whenever a folder of the right name existed, so an arena built by an
+//     older config never updated -- the test course then disagreed with the
+//     physics that was running.
+{
+	const builder = path.join(SRC, "server", "world", "TestArenaBuilder.server.luau");
+	check(fs.existsSync(builder), "the arena builder exists");
+	if (fs.existsSync(builder)) {
+		const source = fs.readFileSync(builder, "utf8");
+		check(
+			/ARENA_BUILD_STAMP\s*=\s*"[^"]+"/.test(source),
+			"the arena builder declares a build stamp",
+		);
+		check(
+			/SetAttribute\("BuildStamp"/.test(source),
+			"the arena folder records its build stamp",
+		);
+		// The stamp in the builder and the one the client checks must agree, or
+		// every spawn reports a stale arena forever.
+		const bootstrapPath = path.join(SRC, "client", "ClientBootstrap.client.luau");
+		const bootstrap = fs.readFileSync(bootstrapPath, "utf8");
+		const builderStamp = source.match(/ARENA_BUILD_STAMP\s*=\s*"([^"]+)"/)?.[1];
+		check(
+			typeof builderStamp === "string" && bootstrap.includes(`"${builderStamp}"`),
+			"the client self-check uses the same arena build stamp",
+			`builder says ${builderStamp}`,
+		);
+	}
+}
+
 // 8. No external asset IDs at all. The specifications forbid shipping the
 //    original game assets, and a stray `rbxassetid://` in source is the easiest
 //    way to break that rule by accident. All art is procedural placeholder.
@@ -193,7 +225,7 @@ check(
 	"client tree is NOT mapped to StarterPlayerScripts",
 );
 
-const total = mappings.length + srcDirs.length;
+const total = checksRun;
 console.log(`\nChecked ${total} structural invariants.`);
 if (failures > 0) {
 	console.error(`${failures} structural check(s) failed.`);

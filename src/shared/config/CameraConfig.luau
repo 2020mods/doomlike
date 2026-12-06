@@ -19,11 +19,13 @@ export type CameraConfigType = {
 	FieldOfView: number,
 
 	-- Eye height offset above the body centre (studs).
-	-- The body is one part 5.45 studs tall, so its top is 2.73 above the centre.
-	-- 1.6 puts the eye just below the top of the head, like a 72-unit GoldSrc
-	-- hull with a 64-unit eye height (64 - 72/2 = 28 units above centre = 2.12
-	-- studs). It must stay BELOW half the body height or the camera leaves the
-	-- body and can see through walls.
+	--
+	-- GoldSrc puts the eye at 64 units above the feet on a 72-unit hull
+	-- (VEC_VIEW = (0,0,64), VEC_HULL_MAX.z = 72). The body centre is at
+	-- 72/2 = 36 units, so the eye is 64 - 36 = 28 units above the centre:
+	--     28 / 13.2 = 2.1212 studs
+	-- Keeping the eye inside the hull matters: it must stay BELOW half the body
+	-- height (2.7273) or the camera leaves the body and can see over walls.
 	EyeHeightOffset: number,
 
 	-- Optional view bobbing (disabled by default so raw movement can be verified clearly).
@@ -43,8 +45,9 @@ local CameraConfig: CameraConfigType = {
 
 	FieldOfView = 85,
 
-	-- R6 eye height: HumanoidRootPart center (3.0) + 1.5 = 4.5 studs above floor.
-	EyeHeightOffset = 1.5,
+	-- 28 GoldSrc units above the body centre = 2.1212 studs (64-unit eye height
+	-- on the 72-unit hull). Measured from the ROOT, which is the body centre.
+	EyeHeightOffset = 28 / 13.2,
 
 	ViewBobEnabled = false,
 	ViewBobFrequency = 10.5,

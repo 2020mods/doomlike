@@ -18,9 +18,9 @@ Two engine-level facts explain every movement complaint this project received:
 
 `R6BodyCollider` remains as the fallback path and is force-disabled whenever the one-part body is active (two colliders on one character fight).
 
-**Start here:** **[docs/WHAT_TO_DO_IN_STUDIO.md](docs/WHAT_TO_DO_IN_STUDIO.md)** — a click-by-click checklist (build the place, three property panels, then read the self-check block printed in Output). Nothing needs to be built by hand; the body, the arena and the controller all come from code.
+**Start here:** **[docs/FIX_EXISTING_PLACE.md](docs/FIX_EXISTING_PLACE.md)** — the complete guide for fixing the place you already have, in Russian. It covers what to delete (and why Rojo will not delete it for you), the nine property values that matter with the panel to find each in, the self-check block to read in Output, the controls, and an ordered physics checklist. Nothing needs to be built by hand: the body, the arena and the controller all come from code.
 
-The longer reference, with the theory and a symptom→cause table, is **[docs/PHYSICS_FIX_GUIDE.md](docs/PHYSICS_FIX_GUIDE.md)**.
+The design rationale is in **[docs/PHYSICS_FIX_GUIDE.md](docs/PHYSICS_FIX_GUIDE.md)**.
 
 ### Gravity is owned by the project, and set on the client too
 
