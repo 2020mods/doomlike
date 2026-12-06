@@ -107,15 +107,24 @@ export type MovementConfigType = {
 	CrouchEnabled: boolean,
 	Gravity: number,
 
-	-- R6 geometry: distance from HumanoidRootPart centre down to the soles.
-	FeetOffset: number,
-	-- Vertical space needed to STAND on a surface: soles -> top of head.
-	-- HumanoidRootPart is invisible and sits INSIDE the torso, so a ray cast at
-	-- the root's own height passes straight through the Head: any such check
-	-- must be anchored at the soles and measured to the top of the head.
-	ClearanceHeight: number,
-	-- Full stature (soles -> top of head), used for ducking and camera framing.
+	-- ONE-PART BODY. The player is a single rectangular part (like a Quake/
+	-- GoldSrc player hull), not a six-limbed R6 rig. This removes an entire class
+	-- of bugs: there are no legs to catch on step edges and no limbs to wedge in
+	-- corners, so the movement code is the only thing that decides collisions.
+	BodyWidth: number,
 	BodyHeight: number,
+	BodyDepth: number,
+	-- Chassis mode: when true the R6 rig is replaced by a one-part body at spawn.
+	SinglePartBody: boolean,
+	-- Distance from the body centre down to the soles. For a one-part body this
+	-- is simply half the body height.
+	FeetOffset: number,
+	-- Vertical space needed to STAND on a surface: soles -> top of the body.
+	-- With a one-part body this is simply BodyHeight; kept as a separate name so
+	-- call sites express intent (clearance vs stature) and cannot regress into
+	-- the old "ray from the root passes through the head" bug.
+	ClearanceHeight: number,
+	StandingHeight: number,
 	-- Vertical resolution of the step-up height scan (studs of lift per sample)
 	-- and the smallest riser worth snapping onto.
 	StepProbeLift: number,
@@ -265,15 +274,31 @@ local MovementConfig: MovementConfigType = {
 	-- every fixed step, so Workspace.Gravity is never the source of truth.
 	Gravity = GRAVITY_STUDS,
 
-	-- R6 geometry: HumanoidRootPart centre sits ~3.0 studs above the soles.
-	FeetOffset = 3.0,
-	-- Standing clearance is 4 studs (soles -> top of head). This is deliberately
-	-- SEPARATE from BodyHeight (5 studs) after a play-test showed the two were
-	-- being conflated: the step-up headroom ray used FeetOffset + 2 from a point
-	-- 0.1 above the surface, i.e. it stopped 1.9 studs short of the head and
-	-- reported "free" under low ceilings.
-	ClearanceHeight = 4.0,
-	BodyHeight = 5.0,
+	--[=[
+		ONE-PART BODY GEOMETRY
+		----------------------
+		The body is a single part sized like the GoldSrc player hull, converted at
+		13.2 units per stud: 32 x 72 x 32 units = 2.42 x 5.45 x 2.42 studs. A
+		GoldSrc hull is 72 units tall, which at this scale is 5.45 studs -- close
+		enough to the old R6 height that the whole arena still reads correctly.
+
+		Everything geometric is derived from these three numbers, so there is no
+		chance of the "soles offset", the "clearance" and the "body height" drifting
+		apart again. That drift is exactly what produced the broken step-up.
+	]=]
+	BodyWidth = 32 / 13.2,
+	BodyHeight = 72 / 13.2,
+	BodyDepth = 32 / 13.2,
+	SinglePartBody = true,
+	-- A one-part body's centre is half its height above the soles.
+	FeetOffset = (72 / 13.2) * 0.5,
+	-- Standing clearance equals the body height now that the body is ONE part:
+	-- soles -> top is exactly BodyHeight. It stays a separate name because the
+	-- headroom check and the stature are conceptually different checks, and
+	-- conflating them is what produced the "low ceilings read as free" bug on the
+	-- old multi-part rig.
+	ClearanceHeight = 72 / 13.2,
+	StandingHeight = 72 / 13.2,
 	-- The scan samples height every MaxStepHeight/Samples studs (~0.083 at 12),
 	-- which resolves any plausible riser; Lift keeps the lowest ray just clear of
 	-- the floor the character is standing on.
@@ -286,10 +311,10 @@ local MovementConfig: MovementConfigType = {
 	StepProbeDistance = 2.0,
 	StepDownEnabled = true,
 
-	-- R6 Torso is 2 studs wide, i.e. radius 1.0. 1.2 is a deliberate 0.2-stud
-	-- margin: probes start just inside the body instead of 0.5 studs inside it,
-	-- which is what made the character catch on wall corners and refuse steps.
-	CollisionRadius = 1.2,
+	-- Half the 2.42-stud body width, plus a small margin: probes start on the
+	-- body's own silhouette instead of 0.5 studs outside it (too wide) or inside
+	-- it (too narrow), which is what made the character catch on wall corners.
+	CollisionRadius = (32 / 13.2) * 0.5 + 0.06,
 	GroundProbeDistance = 2.25,
 	WallProbeLookahead = 0.35,
 	MaxWallSlideIterations = 3,

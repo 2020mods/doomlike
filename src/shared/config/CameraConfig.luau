@@ -18,7 +18,12 @@ export type CameraConfigType = {
 	-- Field of view in degrees.
 	FieldOfView: number,
 
-	-- Eye height offset above HumanoidRootPart center (studs).
+	-- Eye height offset above the body centre (studs).
+	-- The body is one part 5.45 studs tall, so its top is 2.73 above the centre.
+	-- 1.6 puts the eye just below the top of the head, like a 72-unit GoldSrc
+	-- hull with a 64-unit eye height (64 - 72/2 = 28 units above centre = 2.12
+	-- studs). It must stay BELOW half the body height or the camera leaves the
+	-- body and can see through walls.
 	EyeHeightOffset: number,
 
 	-- Optional view bobbing (disabled by default so raw movement can be verified clearly).

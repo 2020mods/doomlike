@@ -470,7 +470,7 @@ assert(C.StepHeightMapUnits == 18, "the source value stays visible in map units"
 assert(C.StepProbeLift > 0 and C.StepProbeLift < 0.15, "step probe starts just above the feet")
 assert(C.StepProbeLift < C.MaxStepHeight * 0.25, "probe lift is well below the step height")
 assert(C.StepDownEnabled, "step-down snapping is enabled for staircases")
-assertNear(C.FeetOffset, 3.0, 1e-9, "R6 soles sit 3 studs below the root part")
+assertNear(C.FeetOffset, C.BodyHeight * 0.5, 1e-9, "one-part body centre is half a height up")
 
 -- The step-up scan resolution. A coarse scan rounds the detected step height to
 -- the sample grid, so the grid must be much finer than a typical curb.
@@ -1339,25 +1339,26 @@ local R6_SOLES_BELOW_ROOT = 3.0
 local R6_TOP_OF_HEAD_ABOVE_ROOT = 2.0
 local R6_TOTAL_HEIGHT = 5.0
 
-assertNear(C.FeetOffset, R6_SOLES_BELOW_ROOT, 1e-9, "R6 soles are 3 studs below the root")
+-- Chassis mode: height derives from the hull, not from the R6 part grid.
+assertNear(C.FeetOffset, C.BodyHeight * 0.5, 1e-9, "feet offset is half the body height")
 
 -- The two heights must not be conflated any more.
 assert(C.ClearanceHeight ~= nil, "ClearanceHeight exists in the config")
-assert(C.BodyHeight ~= nil, "BodyHeight exists in the config")
-assertNear(C.ClearanceHeight, 4.0, 1e-9, "clearance is soles -> top of head = 4 studs")
-assertNear(C.BodyHeight, 5.0, 1e-9, "body height is soles -> head top = 5 studs")
-assert(C.BodyHeight > C.ClearanceHeight, "body height includes the head, clearance stops below it")
-assertNear(C.ClearanceHeight, R6_TOTAL_HEIGHT - (R6_TOTAL_HEIGHT - R6_SOLES_BELOW_ROOT - 1), 1e-9,
-	"clearance covers soles -> top of head, not just to the root")
--- Head top is 1 stud above the root (root centre y=2, head spans 3..5 in R6 local
--- space, and the head's top is 5 - 3 = 2 above the sole line... in practice the
--- R6 head top sits 2 studs above the root centre), so anything anchored at the
--- root and cast upward sees only half the head.
-assert(R6_TOP_OF_HEAD_ABOVE_ROOT >= 2.0 - 1e-9, "the head extends 2 studs above the root")
+assert(C.StandingHeight ~= nil, "StandingHeight exists in the config")
+assertNear(C.ClearanceHeight, C.BodyHeight, 1e-9, "clearance equals the one-part body height")
+assertNear(C.StandingHeight, C.BodyHeight, 1e-9, "stature equals the one-part body height")
+assert(C.BodyHeight > C.BodyWidth, "the hull is taller than it is wide")
+
+-- The ONE-PART body is sized from the GoldSrc hull: 32 x 72 x 32 units.
+assertNear(C.BodyWidth, 32 / 13.2, 1e-9, "body width is 32 units")
+assertNear(C.BodyDepth, 32 / 13.2, 1e-9, "body depth is 32 units")
+assertNear(C.BodyHeight, 72 / 13.2, 1e-9, "body height is 72 units")
+assertNear(C.FeetOffset, C.BodyHeight * 0.5, 1e-9, "a one-part body's centre is half its height up")
+assert(C.SinglePartBody == true, "the one-part body is enabled")
 
 -- The step probe must reach past the torso's half depth (1.0) but must not lead
 -- so far that the lift happens before contact.
-local TORSO_HALF_DEPTH = 1.0
+local TORSO_HALF_DEPTH = C.BodyDepth * 0.5
 assert(C.StepProbeDistance > TORSO_HALF_DEPTH + 0.2, "step probe reaches past the torso")
 assert(C.StepProbeDistance < TORSO_HALF_DEPTH + 1.6, "step probe does not lead too early")
 
@@ -1371,14 +1372,17 @@ assert(C.StepProbeDistance > TORSO_HALF_DEPTH + STEP_ADVANCE, "probe covers one 
 -- Wall slide / collision radius. The R6 torso is 2 studs wide, so a radius of
 -- 1.5 makes every probe start 0.5 studs inside solid geometry, which is what
 -- caused the "character sticks on walls and refuses to step" reports.
-assertNear(C.CollisionRadius, 1.2, 1e-9, "collision radius carries a 0.2-stud margin over the torso")
+assertNear(C.CollisionRadius, (32 / 13.2) * 0.5 + 0.06, 1e-9, "collision radius matches the hull")
 assert(C.CollisionRadius < 2.0, "probes must not start deep inside solid geometry")
+assert(C.CollisionRadius >= C.BodyWidth * 0.5, "collision radius covers the body half-width")
 
 -- The invisible root part must never be the only thing a vertical probe can hit.
 -- CameraConfig.EyeHeightOffset is measured from the root and must stay inside
 -- the head, otherwise the camera starts inside walls.
-assert(CameraConfig.EyeHeightOffset > 1.0 and CameraConfig.EyeHeightOffset < 2.0,
-	"eye sits inside the R6 head")
+-- Eye must sit below the top of the one-part body, or the camera leaves the
+-- hull and can see through walls.
+assert(CameraConfig.EyeHeightOffset > 0.5, "eye is above the body centre")
+assert(CameraConfig.EyeHeightOffset < C.BodyHeight * 0.5, "eye stays inside the body")
 
 --[=[
 	Step-up drop sampling. Emulates the controller's probe: a horizontal fan finds

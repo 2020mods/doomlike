@@ -334,9 +334,20 @@ end
 
 function FirstPersonCameraController._onRenderStep(self: InternalCameraController, dt: number)
 	local camera = workspace.CurrentCamera
-	local rootPart = self._rootPart
-	if not camera or not rootPart or not rootPart.Parent then
+	local character = self._character
+	if not camera or not character then
 		return
+	end
+
+	-- Follow whatever part is the root RIGHT NOW. The movement controller swaps
+	-- the six-part rig for a one-part body after this module attached, so caching
+	-- the root would leave the camera inside the old, now-invisible torso.
+	local rootPart = character:FindFirstChild("HumanoidRootPart")
+	if not rootPart or not rootPart:IsA("BasePart") then
+		return
+	end
+	if rootPart ~= self._rootPart then
+		self._rootPart = rootPart
 	end
 
 	if camera.CameraType ~= Enum.CameraType.Scriptable then

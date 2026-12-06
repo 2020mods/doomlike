@@ -36,6 +36,7 @@ local configRoot = sharedRoot:WaitForChild("config")
 local MovementConfig = require(configRoot:WaitForChild("MovementConfig"))
 local MovementProfiles = require(configRoot:WaitForChild("MovementProfiles"))
 local R6BodyCollider = require(script.Parent:WaitForChild("R6BodyCollider"))
+local SinglePartBody = require(script.Parent:WaitForChild("SinglePartBody"))
 local ScaleConfig = require(configRoot:WaitForChild("ScaleConfig"))
 local DoomMovementMath =
 	require(sharedRoot:WaitForChild("movement"):WaitForChild("DoomMovementMath"))
@@ -139,6 +140,7 @@ type InternalMovementController = MovementController & {
 	_jumpHeld: boolean,
 	_onStateUpdated: ((horizontalSpeed: number, isGrounded: boolean) -> ())?,
 	_bodyCollider: any,
+	_singlePartBody: any,
 	_profile: MovementProfiles.MovementProfile,
 	_stepSeconds: number,
 	_setProfileInternal: (
@@ -298,19 +300,82 @@ function DoomMovementController.AttachCharacter(self: InternalMovementController
 	self._airborne = false
 	self._raycastParams.FilterDescendantsInstances = { character }
 
-	-- Convert the six-part R6 rig into ONE kinematic hull. Without this the
-	-- engine simulates six separate convex parts against the world between our
-	-- velocity writes, and the character catches on step edges and wall corners
-	-- in ways the movement code cannot control. See R6BodyCollider for details.
-	if not self._bodyCollider then
-		self._bodyCollider = R6BodyCollider.new()
+	--[=[
+		Two things have to be true before a custom controller can work at all.
+		Both were missing, and together they explain "the physics is terrible".
+
+		1. THE HUMANOID MUST STOP SIMULATING.
+		   Humanoid.EvaluateStateMachine = false is the documented switch that
+		   disables the Humanoid's own physics, its floor/ladder sensors, its
+		   automatic CanCollide changes and its state transitions, while leaving
+		   health, appearance, camera and input wiring intact. Without it the
+		   Humanoid keeps applying its own forces and re-asserting its own
+		   collision layout between our writes -- the controller and the engine
+		   fight over the same character every frame.
+
+		2. THE BODY MUST BE ONE PART.
+		   A six-part R6 rig is six convex shapes welded together. Even with the
+		   Humanoid disabled, the engine still resolves each of them against the
+		   world: legs catch on step edges and limbs wedge in corners. Replacing
+		   the rig with a single GoldSrc-sized box removes that entire class of
+		   bug: one shape, one contact, one place where collisions are decided.
+	]=]
+	humanoid.EvaluateStateMachine = false
+	humanoid.PlatformStand = true
+	humanoid.AutoRotate = false
+	humanoid.WalkSpeed = 0
+	humanoid.UseJumpPower = true
+	humanoid.JumpPower = 0
+	humanoid.JumpHeight = 0
+	-- Disable the states that could otherwise hijack the character.
+	for _, state in
+		{
+			Enum.HumanoidStateType.Climbing,
+			Enum.HumanoidStateType.Jumping,
+			Enum.HumanoidStateType.FallingDown,
+			Enum.HumanoidStateType.Ragdoll,
+			Enum.HumanoidStateType.GettingUp,
+			Enum.HumanoidStateType.Swimming,
+		}
+	do
+		pcall(function()
+			humanoid:SetStateEnabled(state, false)
+		end)
 	end
-	local profileForHull = self._profile
-	self._bodyCollider:Apply(character, {
-		Width = profileForHull.StandingHullStuds.width,
-		Height = profileForHull.StandingHullStuds.height,
-		Depth = profileForHull.StandingHullStuds.width,
-	})
+
+	if MovementConfig.SinglePartBody then
+		if not self._singlePartBody then
+			self._singlePartBody = SinglePartBody.new()
+		end
+		local bodyPart = self._singlePartBody:Apply(character, {
+			Width = MovementConfig.BodyWidth,
+			Height = MovementConfig.BodyHeight,
+			Depth = MovementConfig.BodyDepth,
+			FeetOffset = MovementConfig.FeetOffset,
+		})
+		if bodyPart then
+			-- From here on the body IS the root. Everything else in this module
+			-- works off a single part, exactly as a Quake player hull does.
+			rootPart = bodyPart
+			self._rootPart = bodyPart
+			-- If the body has real collision, the legacy anchored hull must NOT
+			-- exist as well: two colliders on one character fight each other.
+			if self._bodyCollider then
+				self._bodyCollider:Restore()
+				self._bodyCollider = nil
+			end
+		end
+	else
+		if not self._bodyCollider then
+			self._bodyCollider = R6BodyCollider.new()
+		end
+		local profileForHull = self._profile
+		self._bodyCollider:Apply(character, {
+			Width = profileForHull.StandingHullStuds.width,
+			Height = profileForHull.StandingHullStuds.height,
+			Depth = profileForHull.StandingHullStuds.width,
+		})
+	end
 
 	-- The project owns gravity. This MUST be set on the client too: if only the
 	-- server did it, a client whose Workspace.Gravity still held Roblox's 196.2
@@ -318,16 +383,6 @@ function DoomMovementController.AttachCharacter(self: InternalMovementController
 	-- 0.33-stud hop instead of the designed apex. That is the "the jump is tiny"
 	-- play-test report, and it is why this is set here and defended every step.
 	workspace.Gravity = MovementConfig.Gravity
-
-	-- Disable default Humanoid locomotion so nothing competes with this module.
-	humanoid.WalkSpeed = 0
-	humanoid.AutoRotate = false
-	humanoid.UseJumpPower = true
-	humanoid.JumpPower = 0
-	humanoid.JumpHeight = 0
-	-- Climbing would fight the custom wall handling; nothing else is disabled so
-	-- the rest of the Roblox state machine keeps working (spec 3.2).
-	humanoid:SetStateEnabled(Enum.HumanoidStateType.Climbing, false)
 
 	table.insert(
 		self._characterConnections,
@@ -361,6 +416,9 @@ function DoomMovementController.DetachCharacter(self: InternalMovementController
 	self._raycastParams.FilterDescendantsInstances = {}
 	if self._bodyCollider then
 		self._bodyCollider:Restore()
+	end
+	if self._singlePartBody then
+		self._singlePartBody:Restore()
 	end
 end
 
