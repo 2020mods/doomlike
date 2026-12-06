@@ -225,6 +225,94 @@ check(
 	"client tree is NOT mapped to StarterPlayerScripts",
 );
 
+
+// 12. Every MovementConfig field referenced from a script must exist in the
+//     module. The offline suite cannot see this class of bug: `MovementConfig`
+//     is read only by Roblox-side files (the controller, the arena builder),
+//     which the Node tests compile but never execute. A field deleted from the
+//     config during a cleanup therefore breaks nothing until Play, and then the
+//     whole client aborts with `attempt to index nil`.
+const movementConfigPath = path.join(SRC, "shared", "config", "MovementConfig.luau");
+const movementConfigSource = fs.readFileSync(movementConfigPath, "utf8");
+const declaredFields = new Set();
+for (const match of movementConfigSource.matchAll(/^MovementConfig\.([A-Za-z_][A-Za-z0-9_]*)\s*=/gm)) {
+	declaredFields.add(match[1]);
+}
+const missingFields = new Map();
+for (const file of walk(SRC)) {
+	if (!file.endsWith(".luau") || file === movementConfigPath) {
+		continue;
+	}
+	const source = fs.readFileSync(file, "utf8");
+	for (const match of source.matchAll(/MovementConfig\.([A-Za-z_][A-Za-z0-9_]*)/g)) {
+		const field = match[1];
+		if (!declaredFields.has(field)) {
+			const rel = path.relative(ROOT, file);
+			if (!missingFields.has(field)) {
+				missingFields.set(field, rel);
+			}
+		}
+	}
+}
+check(
+	missingFields.size === 0,
+	"every MovementConfig field used in src/ is declared",
+	[...missingFields.entries()].map(([field, file]) => `${field} (in ${file})`).join(", "),
+);
+
+// 13. Same guard for the movement core's own tables, which are also injected
+//     into Roblox-side code by name.
+const TYPE_NAMES = new Set([
+	"MoveVars",
+	"PlayerState",
+	"Command",
+	"WorldInfo",
+	"Box",
+	"Hull",
+	"Trace",
+	"FlyMoveResult",
+	"Vec3",
+	"MoveEvents",
+	"MoveResult",
+	"ProfileId",
+	"ProfileFamily",
+	"MovementProfile",
+]);
+for (const [moduleName, exportPrefix] of [["CollisionWorld", "CollisionWorld"], ["GoldSrcMovement", "GoldSrcMovement"]]) {
+	const modulePath = path.join(SRC, "shared", "movement", `${moduleName}.luau`);
+	const moduleSource = fs.readFileSync(modulePath, "utf8");
+	const declared = new Set();
+	for (const match of moduleSource.matchAll(new RegExp(`^function ${moduleName}\\.([A-Za-z_][A-Za-z0-9_]*)`, "gm"))) {
+		declared.add(match[1]);
+	}
+	for (const match of moduleSource.matchAll(new RegExp(`^${exportPrefix}\\.([A-Za-z_][A-Za-z0-9_]*)\\s*=`, "gm"))) {
+		declared.add(match[1]);
+	}
+	if (declared.size === 0) {
+		continue;
+	}
+	const missing = [];
+	for (const file of walk(SRC)) {
+		if (!file.endsWith(".luau") || file === modulePath) {
+			continue;
+		}
+		const source = fs.readFileSync(file, "utf8");
+		for (const match of source.matchAll(new RegExp(`${moduleName}\\.([A-Za-z_][A-Za-z0-9_]*)`, "g"))) {
+			const member = match[1];
+			// Skip Luau type annotations (`GoldSrcMovement.PlayerState`) and the
+			// module's own file extension, which a path string can produce.
+			if (TYPE_NAMES.has(member) || member === "luau") {
+				continue;
+			}
+			if (!declared.has(member)) {
+				const rel = path.relative(ROOT, file);
+				missing.push(`${member} (in ${rel})`);
+			}
+		}
+	}
+	check(missing.length === 0, `${moduleName} members used in src/ are declared`, missing.slice(0, 6).join(", "));
+}
+
 const total = checksRun;
 console.log(`\nChecked ${total} structural invariants.`);
 if (failures > 0) {
