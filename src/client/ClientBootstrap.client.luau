@@ -106,6 +106,17 @@ local MovementConfig = requireModule(
 	"MovementConfig",
 	{ "Gravity", "MaxStepsPerFrame", "SinglePartBody" }
 )
+
+-- The diagnostics dump module. Required through the same guarded path as
+-- everything else: if it is missing, the client must still run, and only the
+-- dump is unavailable.
+local PlaceDump = (function()
+	local diagFolder = sharedRoot:FindFirstChild("diagnostics")
+	if not diagFolder then
+		return nil
+	end
+	return requireModule(diagFolder, "PlaceDump", { "run", "collect", "emit" })
+end)()
 local MovementProfiles = requireModule(configFolder, "MovementProfiles", { "get", "validate" })
 -- The movement core itself is required by GoldSrcController, which also calls
 -- GoldSrcPlayerMove.init(CollisionWorld, GoldSrcMovement). Bootstrap only checks
@@ -219,6 +230,25 @@ local function cycleProfile()
 	end
 end
 
+--[=[
+	The diagnostics context. The dump reads the movement controller through
+	this table rather than reaching for it, so the two stay decoupled: if the
+	controller is replaced or absent, the dump still describes everything else
+	instead of failing on a missing global.
+]=]
+local diagnosticsContext = {
+	Movement = movementController,
+}
+local function runDump(reason: string)
+	if not PlaceDump then
+		warn("[godlike dump] PlaceDump module is missing; cannot dump")
+		return
+	end
+	print(string.format("\n[godlike dump] ---- %s ----", reason))
+	PlaceDump.run(diagnosticsContext, "[godlike dump]")
+	print("[godlike dump] ---- end ----\n")
+end
+
 local UserInputService = game:GetService("UserInputService")
 local modeKeyConnection = UserInputService.InputBegan:Connect(function(input, gameProcessed)
 	if gameProcessed then
@@ -226,6 +256,11 @@ local modeKeyConnection = UserInputService.InputBegan:Connect(function(input, ga
 	end
 	if input.KeyCode == Enum.KeyCode.M then
 		cycleProfile()
+	elseif input.KeyCode == Enum.KeyCode.F4 then
+		-- On demand, at any moment. This is the one to press the instant
+		-- something looks wrong, before moving or reloading changes the state
+		-- you are trying to describe.
+		runDump("requested with F4")
 	end
 end)
 
@@ -530,6 +565,19 @@ task.spawn(function()
 		then "=== godlike self-check: ALL GOOD ==="
 		else string.format("=== godlike self-check: %d PROBLEM(S) ===", problems)
 	print("\n" .. header .. "\n" .. table.concat(lines, "\n") .. "\n")
+
+	--[=[
+		Then the full dump, unprompted. The self-check answers "is the setup
+		right"; this answers "what is the place actually made of", which is the
+		question that keeps coming up when the checklist is green and the game
+		still feels wrong. It also captures the state BEFORE the player has
+		moved, so a later F4 dump can be diffed against it.
+
+		Delayed a little more so the first simulated steps have run and the
+		attributes the controller writes (eye offset, family) are settled.
+	]=]
+	task.wait(1.5)
+	runDump("automatic, 2 s after spawn")
 end)
 
 script.Destroying:Connect(function()

@@ -53,6 +53,12 @@ local WorldCollisionAdapter = require(script.Parent:WaitForChild("WorldCollision
 -- `require`, so that the offline tests can hand it the same modules without a
 -- Roblox DataModel. This is the one place the real ones are wired in.
 GoldSrcPlayerMove.init(CollisionWorld, GoldSrcMovement)
+
+-- Recorded so the diagnostics dump can prove the injection happened in THIS
+-- context. A player-move that was never initialised fails at the first step
+-- with "attempt to index nil", and that is indistinguishable in Output from a
+-- wrong world until you can see which of the two was missing.
+local PLAYER_MOVE_INJECTED = true
 local MathUtil = require(sharedRoot:WaitForChild("util"):WaitForChild("MathUtil"))
 
 --[=[
@@ -98,6 +104,10 @@ export type MovementController = {
 	AttachCharacter: (self: MovementController, character: Model) -> (),
 	DetachCharacter: (self: MovementController) -> (),
 	GetTelemetry: (self: MovementController) -> MovementTelemetry,
+	-- The wide, fragile view used by the diagnostics dump. Separate from
+	-- GetTelemetry on purpose: the HUD must not break when a diagnostic field
+	-- is renamed, and a diagnostic must not claim what the HUD shows.
+	GetDiagnostics: (self: MovementController) -> any,
 	SetLookSink: (self: MovementController, sink: LookSink) -> (),
 	-- Swaps the whole movement model by swapping the profile. Returns false if
 	-- the profile id is unknown, leaving the current one in place.
@@ -170,6 +180,8 @@ type InternalMovementController = MovementController & {
 	-- body is rebuilt from the profile hull on every attach/profile change.
 	_feetOffset: number,
 	_stepSeconds: number,
+	_lastStepSeconds: number,
+	_tracesLastStep: number,
 	_setProfileInternal: (
 		self: InternalMovementController,
 		profile: MovementProfiles.MovementProfile
@@ -240,6 +252,8 @@ function GoldSrcController.new(): MovementController
 			_duckHeld = false,
 			_viewOffsetStuds = GoldSrcMovement.STANDING_VIEW / 13.2,
 			_stepSeconds = 1 / (MovementProfiles.get(DEFAULT_PROFILE) :: any).SimulationRate,
+			_lastStepSeconds = 0,
+			_tracesLastStep = 0,
 			_connections = {},
 			_characterConnections = {},
 			_destroyed = false,
@@ -574,7 +588,10 @@ function GoldSrcController._simulateStep(
 
 	-- 4. Run the engine step. `state.oz` is the hull CENTRE in map units, so the
 	-- feet are at oz - hullHeight/2 and the body's centre is the same point.
+	local stepStart = os.clock()
 	local result = GoldSrcPlayerMove.step(world, state, cmd, vars, dt)
+	self._lastStepSeconds = os.clock() - stepStart
+	self._tracesLastStep = if world.lastTraceCount then world.lastTraceCount else 0
 	state = result.state
 	self._engineState = state
 	-- The visual body follows the collision hull. The core already moved the
@@ -823,6 +840,76 @@ end
 
 function GoldSrcController.GetProfileId(self: InternalMovementController): string
 	return self._profile.Id
+end
+
+--[=[
+	Everything the diagnostics dump needs, in one table.
+
+	This is deliberately NOT GetTelemetry. Telemetry is the narrow, stable set
+	the HUD formats every frame; diagnostics is the wide, fragile view used
+	when something is wrong: raw engine state, the movevars actually in force,
+	which collaborators were injected, and the collision world the step really
+	ran against. Keeping them apart means the HUD cannot break because a
+	diagnostic field was renamed, and a diagnostic cannot lie about what the
+	player sees.
+]=]
+function GoldSrcController.GetDiagnostics(self: InternalMovementController): any
+	local state = self._engineState
+	local studsPerUnit = ScaleConfig.StudsPerMapUnit
+	local adapterStats = if self._worldAdapter then self._worldAdapter:stats() else nil
+	return {
+		wiring = {
+			playerMoveInjected = PLAYER_MOVE_INJECTED,
+			worldAdapterPresent = self._worldAdapter ~= nil,
+			singlePartBody = MovementConfig.SinglePartBody,
+			bodyCollider = self._bodyCollider ~= nil,
+			profileId = self._profile and self._profile.Id,
+			family = self._profile and self._profile.Family,
+			simulationHz = 1 / self._stepSeconds,
+			stepSeconds = self._stepSeconds,
+			maxStepsPerFrame = MovementConfig.MaxStepsPerFrame,
+		},
+		moveVars = self._moveVars,
+		engine = if state
+			then {
+				ox = state.ox,
+				oy = state.oy,
+				oz = state.oz,
+				vx = state.vx,
+				vy = state.vy,
+				vz = state.vz,
+				onGround = state.onGround,
+				ducked = state.ducked,
+				inDuck = state.inDuck,
+				duckTimeMs = state.duckTimeMs,
+				originStuds = Vector3.new(
+					state.ox * studsPerUnit,
+					state.oz * studsPerUnit,
+					state.oy * studsPerUnit
+				),
+			}
+			else nil,
+		hullHeightUnits = self._hullHeightUnits,
+		feetOffset = self._feetOffset,
+		viewOffsetStuds = self._viewOffsetStuds,
+		world = {
+			boxes = if self._collisionWorld then self._collisionWorld.count else 0,
+			converted = adapterStats and adapterStats.converted or 0,
+			skipped = adapterStats and adapterStats.skipped or 0,
+			tracesLastStep = self._tracesLastStep,
+			lastStepSeconds = self._lastStepSeconds,
+		},
+		input = {
+			forward = self._forwardInput,
+			strafe = self._strafeInput,
+			walkHeld = self._walkHeld,
+			jumpHeld = self._jumpHeld,
+			duckHeld = self._duckHeld,
+			pendingMouseX = self._pendingMouseX,
+			pendingMouseY = self._pendingMouseY,
+		},
+		telemetry = self:GetTelemetry(),
+	}
 end
 
 function GoldSrcController.GetTelemetry(self: InternalMovementController): MovementTelemetry
