@@ -197,7 +197,7 @@ local function sweepBox(
 	hull: Hull,
 	delta: { number },
 	box: Box
-): (number, { number }?, boolean, boolean)
+): (number, { number }?, boolean, boolean, number)
 	local startSolid = overlaps(pos, hull, box)
 
 	local tEnter = -math.huge
@@ -247,11 +247,48 @@ local function sweepBox(
 		overlaps({ pos[1] + delta[1], pos[2] + delta[2], pos[3] + delta[3] }, hull, box)
 
 	if startSolid then
-		-- Already inside at t = 0. The move is not blocked at a face (there is
-		-- no face to leave through in the direction of travel), so the engine
-		-- lets the move happen and the movement code is what pushes the player
-		-- out. all-solid only when the hull never leaves.
-		return 0, nil, true, endSolid
+		--[=[
+			Already inside at t = 0. The move is not blocked at a face, so the
+			fraction stays 0 and all-solid is reported only when the hull never
+			leaves -- exactly as the engine's SV_RecursiveHullCheck does.
+
+			The NORMAL still has to be reported, and this is what broke the
+			first play-test. Returning `nil` here made PM_CategorizePosition's
+			`normal[2] < 0.7` test read a nil on the ground trace, so a hull
+			that had sunk even 1/1000 of a unit into the floor was "not on
+			ground" forever. Roblox always leaves that penetration, so the
+			player was marked airborne for the whole session: PM_AirMove's
+			accelerate 10 replaced the ground's accelerate 5 + friction, and
+			walking felt broken.
+
+			The shallowest axis of penetration is the face the hull came
+			through, so its outward direction is the surface normal, which is
+			what the engine derives from its node plane.
+		]=]
+		local bestAxis = 1
+		local bestDepth = math.huge
+		local bestSign = 1
+		for axis = 1, 3 do
+			local hmin = pos[axis] + hull.mins[axis]
+			local hmax = pos[axis] + hull.maxs[axis]
+			local bmin = box.mins[axis]
+			local bmax = box.maxs[axis]
+			-- How far the hull is inside the brush, measured from each face.
+			local fromMin = hmax - bmin -- exited through the low face
+			local fromMax = bmax - hmin -- exited through the high face
+			local depth, sign
+			if fromMin < fromMax then
+				depth, sign = fromMin, -1
+			else
+				depth, sign = fromMax, 1
+			end
+			if depth < bestDepth then
+				bestDepth, bestAxis, bestSign = depth, axis, sign
+			end
+		end
+		local solidNormal = { 0, 0, 0 }
+		solidNormal[bestAxis] = bestSign
+		return 0, solidNormal, true, endSolid, bestDepth
 	end
 
 	if tExit <= 0 then
@@ -282,6 +319,7 @@ function CollisionWorld.trace(self: any, start: { number }, endPos: { number }, 
 	local best = 1.0
 	local bestNormal: { number }? = nil
 	local bestId = 0
+	local bestPenetration = 0
 	local anyStartSolid = false
 	local allSolidId = 0
 	self.lastTraceCount = 0
@@ -289,7 +327,7 @@ function CollisionWorld.trace(self: any, start: { number }, endPos: { number }, 
 	for i = 1, self.count do
 		local box = self.boxes[i]
 		self.lastTraceCount += 1
-		local frac, normal, startSolid, allSolid = sweepBox(start, hull, delta, box)
+		local frac, normal, startSolid, allSolid, penetration = sweepBox(start, hull, delta, box)
 		if startSolid then
 			anyStartSolid = true
 		end
@@ -300,6 +338,7 @@ function CollisionWorld.trace(self: any, start: { number }, endPos: { number }, 
 			best = frac
 			bestNormal = normal
 			bestId = box.id
+			bestPenetration = penetration or 0
 		end
 	end
 
@@ -321,6 +360,7 @@ function CollisionWorld.trace(self: any, start: { number }, endPos: { number }, 
 			startSolid = anyStartSolid,
 			allSolid = false,
 			hitId = 0,
+			penetration = 0,
 		}
 	end
 
@@ -344,6 +384,7 @@ function CollisionWorld.trace(self: any, start: { number }, endPos: { number }, 
 		startSolid = anyStartSolid,
 		allSolid = false,
 		hitId = bestId,
+		penetration = bestPenetration,
 	}
 end
 
@@ -441,6 +482,37 @@ function CollisionWorld.flyMove(
 		local trace = CollisionWorld.trace(self, origin, endPos, hull)
 		traces += 1
 		allFraction += trace.fraction
+
+		--[=[
+			Depenetration. The engine never has to deal with a hull that is
+			INSIDE a brush: its sweeps always back off by DIST_EPSILON, so a
+			resting player sits a hair ABOVE the floor and every trace starts
+			free. Roblox does the opposite -- a collidable part resting on
+			another is always slightly inside it -- and here that meant the
+			first trace of every step reported start-solid at fraction 0, the
+			clip below zeroed the velocity against the floor plane, and the
+			player could not move at all.
+
+			So: if the hull starts inside geometry, push it out along the
+			shallowest normal by the depth of the overlap, and move nothing
+			along the velocity yet. That is the smallest correction that
+			restores the engine's own invariant, and it leaves the caller's
+			ground/air decision to the next categorize, which will now see a
+			clean trace.
+		]=]
+		if trace.startSolid and not trace.allSolid and (trace.penetration or 0) > 0 then
+			local n = trace.normal
+			local push = (trace.penetration or 0) + DIST_EPSILON
+			origin = { origin[1] + n[1] * push, origin[2] + n[2] * push, origin[3] + n[3] * push }
+			-- Keep the velocity: a body resting on the floor must not lose the
+			-- horizontal speed it is trying to use, only the component that
+			-- pushed into the surface.
+			velocity = CollisionWorld.clipVelocity(velocity, n, 1)
+			if velocity[1] == 0 and velocity[2] == 0 and velocity[3] == 0 then
+				break
+			end
+			continue
+		end
 
 		if trace.allSolid then
 			return { origin = origin, velocity = { 0, 0, 0 }, blocked = 4, traces = traces }

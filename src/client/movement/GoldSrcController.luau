@@ -435,8 +435,22 @@ function GoldSrcController.AttachCharacter(self: InternalMovementController, cha
 	-- Snap the engine state to the part's current position so the first step
 	-- does not teleport the player to the origin.
 	local startMap = self._worldAdapter.toMapUnits(rootPart.Position)
+	--[=[
+		Drop the hull onto the floor before the first step. A character spawns a
+		few studs above the ground, and the core would otherwise accept that
+		position happily: standing still with no input skips gravity, so the
+		body hangs in the air and the camera ends up above its own head (the
+		"eye 8.12, body top 6.40" report). The engine never sees this because a
+		player always falls into contact first.
+	]=]
+	local settled = GoldSrcPlayerMove.settleToGround(
+		self._collisionWorld,
+		{ startMap.X, startMap.Z, startMap.Y },
+		GoldSrcPlayerMove.STAND_HULL,
+		200
+	)
 	self._engineState.ox, self._engineState.oy, self._engineState.oz =
-		startMap.X, startMap.Z, startMap.Y
+		settled[1], settled[2], settled[3]
 	self._engineState.onGround = false
 	self._engineState.vx, self._engineState.vy, self._engineState.vz = 0, 0, 0
 

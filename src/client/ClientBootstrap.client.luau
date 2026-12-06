@@ -414,17 +414,47 @@ local function runSelfCheck()
 		pass("no leftover second collider")
 	end
 
-	-- 9. Camera inside the body, or you see over walls.
+	--[=[
+		9. Camera inside the body, or you see over walls.
+
+		The first play-test failed here with "eye 8.12, body top 6.40", and the
+		message sent the reader looking at CameraConfig. It was not the camera:
+		the BODY was hanging about two studs above the floor, because the
+		ground trace was reporting start-solid and the controller kept the
+		hull where it spawned. The check now reports where the body is and what
+		the eye should be, so the next failure points at the real cause.
+	]=]
 	local camera = workspace.CurrentCamera
 	if camera and root and root:IsA("BasePart") then
 		local top = root.Position.Y + root.Size.Y * 0.5
+		local soles = root.Position.Y - root.Size.Y * 0.5
 		local eye = camera.CFrame.Position.Y
+		local arenaFloor = workspace:FindFirstChild("GodlikeTestArena")
+		local floorCandidate = arenaFloor and arenaFloor:FindFirstChild("Floor")
+		local floorTop = if floorCandidate and floorCandidate:IsA("BasePart")
+			then floorCandidate.Position.Y + floorCandidate.Size.Y * 0.5
+			else nil
+		local hover = if floorTop then soles - floorTop else nil
+		local detail = string.format(
+			"eye %.2f, body centre %.2f, top %.2f, soles %.2f%s",
+			eye,
+			root.Position.Y,
+			top,
+			soles,
+			if hover then string.format(", hovering %.2f above the floor", hover) else ""
+		)
 		if eye < top + 0.001 then
-			pass(string.format("camera is inside the body (eye %.2f, body top %.2f)", eye, top))
+			pass("camera is inside the body (" .. detail .. ")")
+			if hover and hover > 0.5 then
+				fail(
+					string.format("the body hovers %.2f studs above the floor", hover),
+					"the movement core is not resolving the ground trace; it is a physics bug, not a camera setting"
+				)
+			end
 		else
 			fail(
-				string.format("camera is ABOVE the body (eye %.2f, body top %.2f)", eye, top),
-				"you will see over walls; CameraConfig.EyeHeightOffset is too large"
+				"camera is ABOVE the body (" .. detail .. ")",
+				"if the body is also above the floor, the ground trace is the bug; only if the body is seated is the eye offset wrong"
 			)
 		end
 	end
