@@ -197,17 +197,9 @@ local GoldSrcController = {}
 GoldSrcController.__index = GoldSrcController
 
 -- The step is a property of the ACTIVE PROFILE, not a compile-time constant:
--- the campaign runs a 60 Hz model, the parkour mode a 100 Hz GoldSrc model.
+-- every GoldSrc profile currently runs the engine's 100 Hz model, and a profile
+-- that needed another rate would carry its own SimulationRate.
 local DEFAULT_PROFILE = MovementProfiles.DefaultProfileId
-
--- Step probe resolution lives in MovementConfig so it can be tuned without
--- touching this file.
-local STEP_PROBE_SAMPLES = MovementConfig.StepProbeSamples
-local STEP_PROBE_LIFT = MovementConfig.StepProbeLift
-local STEP_PROBE_MIN_STEP = MovementConfig.StepProbeMinStep
--- How far past the blocking face the downward probe looks for the tread. Must be
--- shorter than the shallowest tread we expect to walk on (1.0 stud in the arena).
-local TREAD_CLEARANCE = 0.35
 
 function GoldSrcController.new(): MovementController
 	local raycastParams = RaycastParams.new()

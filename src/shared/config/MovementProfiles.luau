@@ -158,44 +158,48 @@ local MovementProfiles: { [ProfileId]: MovementProfile } = {
 		DisplayName = "Кампания",
 		Family = "GoldSrcLike",
 		SimulationRate = 100,
-		MaxSpeedStudsPerSecond = DOOM_RUN_STUDS,
-		WalkSpeedStudsPerSecond = DOOM_RUN_STUDS * 0.52,
-		StrafeSpeedStudsPerSecond = DOOM_RUN_STUDS,
-		-- DOOM-agonal ground tuning on the GoldSrc code path.
-		GroundAccelerate = 50,
-		GroundFriction = 4,
-		StopSpeedStudsPerSecond = 0,
-		AirAccelerate = 10,
+		-- The campaign runs the SAME CS 1.6 physics as the parkour mode. The
+		-- earlier DOOM tuning (583 u/s, accelerate 50, stopspeed 0) was a
+		-- leftover from before the pivot, and it made the campaign a different
+		-- game: instant acceleration, no stop speed, a 28% faster base run than
+		-- the parkour mode the player just came from.
+		MaxSpeedStudsPerSecond = studs(GOLDSRC_KNIFE_SPEED),
+		WalkSpeedStudsPerSecond = studs(GOLDSRC_KNIFE_SPEED),
+		StrafeSpeedStudsPerSecond = studs(GOLDSRC_KNIFE_SPEED),
+		GroundAccelerate = GOLDSRC_ACCELERATE,
+		GroundFriction = GOLDSRC_FRICTION,
+		StopSpeedStudsPerSecond = studs(GOLDSRC_STOPSPEED),
+		AirAccelerate = GOLDSRC_AIRACCELERATE,
 		AirWishSpeedCapStudsPerSecond = studs(30),
 		MaxVelocityStudsPerSecond = studs(GOLDSRC_MAXVELOCITY),
 		GravityStudsPerSecondSquared = GRAVITY_STUDS,
-		-- DOOM jump: 8 mu/tic is 23.3 studs/s and clears 1.4 studs, which is not
-		-- playable, so the campaign has always used a custom 2.5-stud apex.
-		JumpVelocityStudsPerSecond = math.sqrt(2 * GRAVITY_STUDS * 2.5),
+		JumpVelocityStudsPerSecond = studs(GOLDSRC_JUMP),
 		StepHeightStuds = studs(GOLDSRC_STEP),
-		StandingHullStuds = { width = studs(32), height = studs(56) },
-		DuckingHullStuds = { width = studs(32), height = studs(36) },
-		-- Engine values behind the numbers above.
-		SvAccelerate = 50,
+		StandingHullStuds = { width = studs(GOLDSRC_HULL), height = studs(GOLDSRC_STANDING) },
+		DuckingHullStuds = { width = studs(GOLDSRC_HULL), height = studs(GOLDSRC_DUCKING) },
+		SvAccelerate = GOLDSRC_ACCELERATE,
 		SvAiraccelerate = GOLDSRC_AIRACCELERATE,
 		SvFriction = GOLDSRC_FRICTION,
-		StopspeedUnits = 0,
-		EdgeFriction = 1,
-		SvMaxSpeedUnits = 583.333,
-		WeaponMaxSpeedUnits = 583.333,
+		StopspeedUnits = GOLDSRC_STOPSPEED,
+		EdgeFriction = 2,
+		SvMaxSpeedUnits = GOLDSRC_MAXSPEED,
+		WeaponMaxSpeedUnits = GOLDSRC_KNIFE_SPEED,
 		SvGravityUnits = GOLDSRC_GRAVITY,
 		SvMaxVelocityUnits = GOLDSRC_MAXVELOCITY,
 		SvStepSizeUnits = GOLDSRC_STEP,
 		TimeToDuckSeconds = GOLDSRC_TIMETODUCK,
 		DuckSpeedMultiplier = GOLDSRC_DUCKMULT,
-		DuckSlowsMovement = false,
-		AllowBunnyhopping = true,
+		DuckSlowsMovement = true,
+		AllowBunnyhopping = false,
+		-- The single intentional difference: the campaign fakes the +jump
+		-- release, so holding space keeps the player hopping. The parkour mode
+		-- requires the release, which is the whole skill.
 		AutoBhop = true,
-		EdgeFrictionMinSpeedStudsPerSecond = 0,
-		CrouchEnabled = false,
+		EdgeFrictionMinSpeedStudsPerSecond = studs(GOLDSRC_STOPSPEED),
+		CrouchEnabled = true,
 		DuckCooldownSeconds = 0,
 		RankedEligible = true,
-		DescriptionRu = "Кампания: движение CS 1.6 с разгоном DOOM, авто-bhop, зачистка в стиле DOOM.",
+		DescriptionRu = "Кампания: та же физика CS 1.6, авто-bhop, зачистка в стиле DOOM.",
 	},
 
 	--[=[

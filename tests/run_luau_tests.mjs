@@ -621,14 +621,16 @@ assertNear(13.2, ScaleConfig.MapUnitsPerStud, 1e-12, "profiles use the shared sc
 assertNear(campaign.GravityStudsPerSecondSquared, ScaleConfig.Derived.GravityStudsPerSecondSquared, 1e-9, "campaign gravity mirror")
 assertNear(parkour.GravityStudsPerSecondSquared, ScaleConfig.Derived.GravityStudsPerSecondSquared, 1e-9, "parkour gravity mirror")
 
--- BOTH modes run the GoldSrc code path. They differ in the cvars, not in the
--- model: the campaign dials DOOM's acceleration in on the same functions.
+-- BOTH modes run the SAME CS 1.6 movement model and the SAME cvars. The modes
+-- differ in what the campaign asks you to do (clear rooms), not in how the body
+-- moves; the single movement difference is auto-bhop.
 assert(campaign.Family == "GoldSrcLike" and parkour.Family == "GoldSrcLike",
 	"both modes run the CS 1.6 movement model")
-assertNear(campaign.MaxSpeedStudsPerSecond, 44.1919, 1e-3, "campaign run speed")
+assertNear(campaign.MaxSpeedStudsPerSecond, 250 / 13.2, 1e-6, "campaign run speed is the knife's 250")
 assertNear(parkour.MaxSpeedStudsPerSecond, 250 / 13.2, 1e-6, "parkour maxspeed is the knife's 250 u/s")
 assertNear(parkour.MaxSpeedStudsPerSecond, 18.9393, 1e-4, "parkour maxspeed in studs")
-assert(parkour.MaxSpeedStudsPerSecond < campaign.MaxSpeedStudsPerSecond, "CS is slower than DOOM")
+assertNear(campaign.MaxSpeedStudsPerSecond, parkour.MaxSpeedStudsPerSecond, 1e-9,
+	"the two modes share one base speed")
 -- Parkour is the PRIMARY mode, so it is the default profile.
 assert(MovementProfiles.DefaultProfileId == "CS_PARKOUR", "parkour is the default mode")
 
@@ -642,9 +644,12 @@ assertNear(parkour.GroundFriction, 4, 1e-9, "sv_friction 4")
 assertNear(parkour.AirAccelerate, 10, 1e-9, "sv_airaccelerate 10")
 assertNear(parkour.StopSpeedStudsPerSecond, 75 / 13.2, 1e-9, "sv_stopspeed 75, the CS 1.6 value")
 assertNear(parkour.StopspeedUnits, 75, 1e-9, "stopspeed is stored in units")
--- The campaign is DOOM-agonal: 10x a CS player's acceleration, no stop floor.
-assert(parkour.SvAccelerate * 10 == campaign.SvAccelerate, "campaign accelerates 10x")
-assert(campaign.StopspeedUnits == 0, "the campaign has no stop-speed floor")
+-- The campaign is the same physics: same acceleration, same stop floor, same
+-- gravity, same step. Only auto-bhop and the crouch command differ.
+assertNear(campaign.SvAccelerate, parkour.SvAccelerate, 1e-9, "campaign accelerates like CS")
+assertNear(campaign.StopspeedUnits, 75, 1e-9, "the campaign keeps the sv_stopspeed floor")
+assertNear(campaign.SvGravityUnits, parkour.SvGravityUnits, 1e-9, "same gravity")
+assertNear(campaign.SvStepSizeUnits, parkour.SvStepSizeUnits, 1e-9, "same step size")
 assert(campaign.AutoBhop and not parkour.AutoBhop, "auto-bhop is campaign-only")
 assertNear(parkour.JumpVelocityStudsPerSecond, 268.328157 / 13.2, 1e-5, "GoldSrc jump 268.328 u/s")
 assertNear(parkour.MaxVelocityStudsPerSecond, 2000 / 13.2, 1e-6, "sv_maxvelocity 2000")
@@ -659,14 +664,15 @@ local parkourAir = 2 * parkour.JumpVelocityStudsPerSecond / parkour.GravityStuds
 assertNear(parkourAir, 0.6708, 1e-3, "CS air time is ~0.671 s")
 local campaignApex = campaign.JumpVelocityStudsPerSecond * campaign.JumpVelocityStudsPerSecond
 	/ (2 * campaign.GravityStudsPerSecondSquared)
-assertNear(campaignApex, 2.5, 1e-6, "campaign apex is 2.5 studs")
-assert(parkourApex > campaignApex, "CS jumps much higher than the campaign")
+assertNear(campaignApex, parkourApex, 1e-9, "the campaign jumps exactly as high")
 
--- Behaviour flags: CS 1.6 has NO auto-bhop and DOES have crouch; DOOM the reverse.
+-- Behaviour flags. The parkour mode is the competitive one: no auto-bhop, and
+-- crouch is part of the skill set (duck-jumps and duck-taps). The campaign keeps
+-- auto-bhop as a comfort feature and crouch as well, since it is the same body.
 assert(parkour.AutoBhop == false, "CS parkour requires a timed hop")
 assert(parkour.CrouchEnabled == true, "CS parkour allows crouching")
 assert(campaign.AutoBhop == true, "campaign keeps auto-bhop")
-assert(campaign.CrouchEnabled == false, "campaign has no crouch")
+assert(campaign.CrouchEnabled == true, "the campaign body can crouch too")
 
 -- Surf is explicitly unranked until the mechanics are validated.
 assert(surf.RankedEligible == false, "surf profile is unranked")
