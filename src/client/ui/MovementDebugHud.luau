@@ -7,10 +7,22 @@ local UserInputService = game:GetService("UserInputService")
 export type TelemetryProvider = (
 ) -> {
 	HorizontalSpeed: number,
+	HorizontalSpeedQuakeUnits: number,
 	ForwardInput: number,
 	StrafeInput: number,
 	IsGrounded: boolean,
 	IsRunning: boolean,
+	IsAirStrafing: boolean,
+	AirAddSpeed: number,
+	AirAccelSpeed: number,
+	AirWishSpeedCapped: number,
+	AirCurrentSpeed: number,
+	AirBlocked: boolean,
+	LastJumpSpeedGain: number,
+	JumpsThisAirborne: number,
+	SimulationHz: number,
+	LastFrameSteps: number,
+	WalkKeyHeld: boolean,
 	YawDeg: number,
 	PitchDeg: number,
 	MouseLocked: boolean,
@@ -48,7 +60,7 @@ function MovementDebugHud.new(provider: TelemetryProvider): DebugHud
 	local frame = Instance.new("Frame")
 	frame.Name = "Panel"
 	frame.Position = UDim2.fromOffset(14, 66)
-	frame.Size = UDim2.fromOffset(290, 142)
+	frame.Size = UDim2.fromOffset(330, 216)
 	frame.BackgroundColor3 = Color3.fromRGB(16, 18, 22)
 	frame.BackgroundTransparency = 0.25
 	frame.BorderSizePixel = 0
@@ -108,12 +120,33 @@ function MovementDebugHud.new(provider: TelemetryProvider): DebugHud
 
 			local t = self._provider()
 			self._label.Text = string.format(
-				"PARKOUR TEST HUD [F3 hide]\nSpeed : %5.2f studs/s\nState : %s | %s\nInput : Fwd %+d  Str %+d\nLook  : Yaw %+6.1f  Pitch %+5.1f\nMouse : %s [Hold LAlt unlock]\nFPS   : %3.0f",
+				"PARKOUR TEST HUD [F3 hide]\n"
+					.. "Speed : %6.2f studs/s  (%5.1f Quake u/s)\n"
+					.. "State : %s | %s%s\n"
+					.. "Input : Fwd %+d  Str %+d\n"
+					.. "Sim   : %3.0f Hz  (%d steps/frame)\n"
+					.. "Air   : add %5.2f  acc %5.2f  cur %6.2f\n"
+					.. "        cap %5.2f  %s\n"
+					.. "Jump  : #%d  gain %+6.2f studs/s\n"
+					.. "Look  : Yaw %+6.1f  Pitch %+5.1f\n"
+					.. "Mouse : %s [Hold LAlt unlock]\n"
+					.. "FPS   : %3.0f",
 				t.HorizontalSpeed,
+				t.HorizontalSpeedQuakeUnits,
 				if t.IsGrounded then "GROUND" else "AIR   ",
 				if t.IsRunning then "RUN " else "WALK",
+				if t.IsAirStrafing then "  [AIR-STRAFE]" else "",
 				t.ForwardInput,
 				t.StrafeInput,
+				t.SimulationHz,
+				t.LastFrameSteps,
+				t.AirAddSpeed,
+				t.AirAccelSpeed,
+				t.AirCurrentSpeed,
+				t.AirWishSpeedCapped,
+				if t.AirBlocked then "BLOCKED (above cap)" else "accelerating",
+				t.JumpsThisAirborne,
+				t.LastJumpSpeedGain,
 				t.YawDeg,
 				t.PitchDeg,
 				if t.MouseLocked then "LOCKED" else "FREE  ",

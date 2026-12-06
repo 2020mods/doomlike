@@ -124,12 +124,44 @@ makePart("StepTest_1", Vector3.new(12, 1.0, 6), CFrame.new(-8, 0.5, 46), stepCol
 makePart("StepTest_2", Vector3.new(12, 2.5, 6), CFrame.new(-8, 1.25, 52), stepColor)
 makePart("StepTest_3", Vector3.new(12, 4.5, 8), CFrame.new(-8, 2.25, 59), stepColor)
 
--- Parkour section: gap jumps (12, 16, 20 stud gaps) along the West side.
+--[=[
+	Parkour section: gap jumps along the West side.
+
+	Distances are derived from the movement config, not picked by eye:
+	  run speed      = MovementConfig.RunForwardSpeed (~48.61 studs/s)
+	  jump air time  = 2 * JumpVelocity / Gravity (~0.606 s)
+	  flat reach     = ~29.4 studs at full speed
+
+	So the gaps are 35% / 50% / 68% of the flat reach: easy, committed, and the
+	maximum that still clears with a clean run-up. Pad edges are what define the
+	gap, so positions are computed from the gap width rather than guessed.
+]=]
 local parkourColor = Color3.fromRGB(82, 112, 148)
-makePart("ParkourPad_1", Vector3.new(12, 4, 10), CFrame.new(-72, 2, 16), parkourColor)
-makePart("ParkourPad_2", Vector3.new(12, 4, 10), CFrame.new(-72, 2, -6), parkourColor) -- 12 stud gap
-makePart("ParkourPad_3", Vector3.new(12, 4, 10), CFrame.new(-72, 2, -32), parkourColor) -- 16 stud gap
-makePart("ParkourPad_4", Vector3.new(12, 4, 12), CFrame.new(-72, 2, -63), parkourColor) -- 20 stud gap
+-- Kept in sync with tests/run_luau_tests.mjs, which asserts every gap is
+-- clearable from the derived jump reach in MovementConfig.
+local GAP_SERIES = { 10, 15, 20 } -- studs between pad edges
+local PAD_LENGTH = 10
+local PAD_X = -72
+local PAD_Z_START = 16
+
+local currentZ = PAD_Z_START
+makePart(
+	"ParkourPad_1",
+	Vector3.new(12, 4, PAD_LENGTH),
+	CFrame.new(PAD_X, 2, currentZ),
+	parkourColor
+)
+for index, gap in GAP_SERIES do
+	-- Move by half a pad + the gap + half of the next pad, so the *edges* are
+	-- exactly `gap` studs apart.
+	currentZ -= PAD_LENGTH + gap
+	makePart(
+		"ParkourPad_" .. tostring(index + 1),
+		Vector3.new(12, 4, PAD_LENGTH),
+		CFrame.new(PAD_X, 2, currentZ),
+		parkourColor
+	)
+end
 
 -- Air-strafe corner jump (North-Center): jump around a blocking wall onto the landing pad.
 local strafeJumpColor = Color3.fromRGB(142, 96, 134)

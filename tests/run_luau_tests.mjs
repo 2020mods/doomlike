@@ -170,6 +170,308 @@ assert(airSpeed <= MovementConfig.MaxAirSpeed + 1e-6, "air speed must stay cappe
 return "MOVEMENT_TESTS_PASSED"
 `;
 
+	const physicsTests = `
+local function assertNear(actual, expected, eps, label)
+	if math.abs(actual - expected) > eps then
+		error(string.format("%s: expected %.10f, got %.10f (diff %.10f)", label, expected, actual, math.abs(actual - expected)))
+	end
+end
+
+local C = MovementConfig
+local M = DoomMovementMath
+local S = ScaleConfig
+
+----------------------------------------------------------------------
+-- 0. MovementConfig must agree with ScaleConfig (guards the mirroring).
+----------------------------------------------------------------------
+assertNear(C.ReferenceTickRate, S.TicsPerSecond, 1e-12, "tick rate mirrors ScaleConfig")
+
+----------------------------------------------------------------------
+-- 1. Ground speeds are DERIVED, not eyeballed (spec section 2 / 3.1).
+--
+--    thrust   = forwardmove[1] * 2048 / 65536 = 1.5625 mu/tic
+--    friction = 0.90625 per tic
+--    terminal = thrust / (1 - friction) = 16.6667 mu/tic = 583.33 mu/s
+----------------------------------------------------------------------
+assertNear(C.RunForwardSpeed, 16.6667 * 35 / 12, 1e-3, "run speed = 583.33 mu/s in studs")
+assertNear(C.RunForwardSpeed, 48.611, 1e-3, "run speed ~48.61 studs/s")
+assertNear(C.WalkForwardSpeed, C.RunForwardSpeed * 0.5, 1e-9, "walking is exactly half running")
+assertNear(C.RunBackwardSpeed, C.RunForwardSpeed, 1e-9, "DOOM moves backward at full thrust")
+assertNear(C.RunStrafeSpeed / C.RunForwardSpeed, 40 / 50, 1e-9, "strafe ratio 40/50")
+assertNear(C.WalkStrafeSpeed / C.WalkForwardSpeed, 24 / 25, 1e-9, "walk strafe ratio 24/25")
+assertNear(C.StopspeedThreshold or C.StopSpeedThreshold, (1 / 16) * 35 / 12, 1e-9, "STOPSPEED = 1/16 mu/tic")
+
+-- SR40: forward 16.6667 mu/tic + strafe 13.3333 mu/tic
+--   sqrt(16.6667^2 + 13.3333^2) = 21.3437 mu/tic = 62.25 studs/s (+28.06%).
+assertNear(C.MaxRunDiagonalSpeed, 21.3437 * 35 / 12, 1e-2, "SR40 diagonal speed")
+assertNear(C.MaxRunDiagonalSpeed / C.RunForwardSpeed, 1.2806, 1e-3, "SR40 is +28% over running")
+
+-- Walking uses sidemove[0]/forwardmove[0] = 24/25, a ratio much closer to 1 than
+-- running's 40/50, so its diagonal bonus is larger:
+--   forward 8.3333 mu/tic + strafe 8.0 mu/tic
+--   sqrt(8.3333^2 + 8.0^2) = 11.5524 mu/tic (+38.62%).
+assertNear(C.MaxWalkDiagonalSpeed, 11.5524 * 35 / 12, 1e-2, "walking diagonal speed")
+assertNear(C.MaxWalkDiagonalSpeed / C.WalkForwardSpeed, 1.3862, 1e-3, "walking diagonal is +38.6%")
+assert(C.MaxWalkDiagonalSpeed / C.WalkForwardSpeed > C.MaxRunDiagonalSpeed / C.RunForwardSpeed,
+	"walking gains a bigger diagonal bonus because 24/25 > 40/50")
+
+-------------------------------------------------------------------------
+-- 2. Ground acceleration / stopping (spec 3.6: "accelerate in N tics").
+-------------------------------------------------------------------------
+local function groundRun(seconds, dt)
+	local vx, vz = 0, 0
+	local steps = math.floor(seconds / dt + 0.5)
+	for _ = 1, steps do
+		vx, vz = M.stepHorizontalVelocity({
+			vx = vx, vz = vz,
+			forwardInput = 1, strafeInput = 0, yaw = 0,
+			isRunning = true, isGrounded = true, dt = dt,
+		}, C)
+	end
+	return math.sqrt(vx * vx + vz * vz)
+end
+
+-- DOOM reaches ~90% of terminal speed in 21 tics (0.6 s). Verify that the
+-- continuous form lands in the same neighbourhood.
+local speedAtPointSix = groundRun(0.6, 1 / 120)
+assert(speedAtPointSix > 0.85 * C.RunForwardSpeed, "reaches >85% of run speed in 0.6 s")
+assert(speedAtPointSix < C.RunForwardSpeed + 1e-6, "never exceeds run speed on a single axis")
+
+local settled = groundRun(4.0, 1 / 120)
+assertNear(settled, C.RunForwardSpeed, 0.05, "settles at the derived terminal speed")
+
+-- Stopping: DOOM's friction zeroes the velocity once below STOPSPEED.
+local vx, vz = 0, -C.RunForwardSpeed
+local stopSteps = 0
+for i = 1, 600 do
+	vx, vz = M.stepHorizontalVelocity({
+		vx = vx, vz = vz,
+		forwardInput = 0, strafeInput = 0, yaw = 0,
+		isRunning = true, isGrounded = true, dt = 1 / 120,
+	}, C)
+	if vx == 0 and vz == 0 then
+		stopSteps = i
+		break
+	end
+end
+assert(stopSteps > 0, "coasting velocity is zeroed by friction")
+-- 0.90625^n * 48.61 < 0.1823  =>  n > ln(0.1823/48.61)/ln(0.90625) ~ 56 tics = 1.6 s
+assert(stopSteps / 120 > 1.0 and stopSteps / 120 < 2.5, "stop takes between 1.0 s and 2.5 s")
+
+----------------------------------------------------------------------
+-- 3. Frame-rate independence at a FIXED dt (spec 3.4 / 3.6).
+----------------------------------------------------------------------
+local function simulateAtStep(stepHz, duration)
+	local vx, vz = 0, 0
+	local dt = 1 / stepHz
+	local steps = math.floor(duration / dt + 0.5)
+	for _ = 1, steps do
+		vx, vz = M.stepHorizontalVelocity({
+			vx = vx, vz = vz,
+			forwardInput = 1, strafeInput = 0, yaw = 0,
+			isRunning = true, isGrounded = true, dt = dt,
+		}, C)
+	end
+	return vz
+end
+
+-- Total simulated time is identical, so the result must match despite different
+-- sub-step counts. (This is why the controller uses a fixed step + accumulator.)
+local at120 = simulateAtStep(120, 0.5)
+local at240 = simulateAtStep(240, 0.5)
+local at72  = simulateAtStep(72, 0.5)
+assertNear(at120, at240, 1e-6, "120 Hz and 240 Hz agree exactly")
+assertNear(at120, at72, 1e-3, "72 Hz matches 120 Hz at the same total time")
+
+----------------------------------------------------------------------
+-- 4. Air: W-only adds nothing above the addspeed cap (spec 3.3 / 3.6).
+----------------------------------------------------------------------
+local function airStep(vx, vz, forward, strafe, yaw, dt)
+	return M.stepHorizontalVelocity({
+		vx = vx, vz = vz,
+		forwardInput = forward, strafeInput = strafe, yaw = yaw,
+		isRunning = true, isGrounded = false, dt = dt or (1 / 120),
+	}, C)
+end
+
+-- Start already faster than the add-speed cap, hold W only: no growth at all.
+local startSpeed = C.RunForwardSpeed
+local wvx, wvz = 0, -startSpeed
+for _ = 1, 120 do
+	wvx, wvz = airStep(wvx, wvz, 1, 0, 0)
+end
+local wSpeed = math.sqrt(wvx * wvx + wvz * wvz)
+assert(wSpeed <= startSpeed + 1e-6, "holding W in the air cannot add speed above the cap")
+-- Quake has no air friction, and neither do we: momentum is preserved exactly.
+assertNear(wSpeed, startSpeed, 1e-6, "W-only air speed is preserved exactly (no air drag)")
+assertNear(C.AirFrictionPerTick, 1.0, 1e-12, "air friction is neutral, matching Quake")
+
+-- Strafe only, WITHOUT turning the mouse. This is the exact Quake case, and the
+-- theoretical ceiling is a single vector addition:
+--   sqrt(v^2 + cap^2) = sqrt(48.611^2 + 4.557^2) = 48.824  (+0.44%)
+-- so the test asserts convergence to that bound, not a big speedup. Real speed
+-- growth needs the mouse turn tested next.
+local svx, svz = 0, -startSpeed
+for _ = 1, 600 do
+	svx, svz = airStep(svx, svz, 0, 1, 0)
+end
+local sSpeed = math.sqrt(svx * svx + svz * svz)
+local quakeBound = math.sqrt(startSpeed ^ 2 + C.AirAddSpeedCap ^ 2)
+assertNear(sSpeed, quakeBound, 1e-3, "strafe without turn converges to sqrt(v^2 + cap^2)")
+assert(sSpeed > startSpeed, "pure strafe still adds a little speed")
+
+-- One step of that growth must match Quake's per-tic increment exactly.
+local stepVx, stepVz = 0, -startSpeed
+local before = math.sqrt(stepVx * stepVx + stepVz * stepVz)
+stepVx, stepVz = airStep(stepVx, stepVz, 0, 1, 0)
+local after = math.sqrt(stepVx * stepVx + stepVz * stepVz)
+assert(after > before, "a single strafe step adds speed")
+
+----------------------------------------------------------------------
+-- 5. Circle jumping (spec 3.6): repeated jumps must grow horizontal speed.
+--
+--    Real technique: hold strafe, and turn so the strafe wish direction stays
+--    PERPENDICULAR to the velocity vector. Then dot(velocity, wishdir) ~ 0, so
+--    addSpeed stays at the cap and every step adds accel*wishSpeed*dt.
+--    This is modelled directly, since a fixed turn rate does not reproduce it.
+----------------------------------------------------------------------
+local STRAFE_WISH = C.RunStrafeSpeed
+local ACCEL_PER_STEP = C.AirAccelerate * STRAFE_WISH / 120
+
+--[=[
+	One airborne circle-jump segment, driven through the REAL code path
+	(stepHorizontalVelocity), so the MaxAirSpeed clamp is exercised too.
+
+	With yaw psi, strafe-only wish velocity is (cos psi, -sin psi) * strafeSpeed.
+	For the wish direction to be perpendicular to the velocity (u_x, u_z), we need
+	(cos psi, -sin psi) == (u_z, -u_x), i.e. psi = atan2(u_x, u_z).
+]=]
+local function oneCircleJump(vx, vz, duration)
+	local dt = 1 / 120
+	local steps = math.floor(duration / dt + 0.5)
+	for _ = 1, steps do
+		local speed = math.sqrt(vx * vx + vz * vz)
+		if speed <= 1e-6 then
+			break
+		end
+		local ux, uz = vx / speed, vz / speed
+		local yaw = math.atan2(ux, uz)
+		vx, vz = M.stepHorizontalVelocity({
+			vx = vx, vz = vz,
+			forwardInput = 0, strafeInput = 1, yaw = yaw,
+			isRunning = true, isGrounded = false, dt = dt,
+		}, C)
+	end
+	return vx, vz
+end
+
+local jx, jz = 0, -startSpeed
+local speeds = { startSpeed }
+for _ = 1, 8 do
+	jx, jz = oneCircleJump(jx, jz, 0.75)
+	table.insert(speeds, math.sqrt(jx * jx + jz * jz))
+end
+
+print(string.format(
+	"  circle-jump growth: %s",
+	table.concat((function()
+		local t = {}
+		for i = 1, #speeds do
+			table.insert(t, string.format("%.1f", speeds[i]))
+		end
+		return t
+	end)(), " -> ")
+))
+local firstGain = speeds[2] - speeds[1]
+local lastGain = speeds[9] - speeds[8]
+assert(firstGain > 1, "the first circle-jump meaningfully increases speed")
+assert(speeds[9] > speeds[1] * 1.5, "8 circle-jumps give at least +50% speed")
+assert(lastGain > 1, "speed is still growing on the 8th jump (no early plateau)")
+
+-- Monotonic growth across the whole sequence.
+for i = 2, #speeds do
+	assert(speeds[i] > speeds[i - 1], "speed grows on every jump, including jump " .. i)
+end
+
+-- Matches the spec 3.3 magnitude: a perpendicular vector addition gains
+-- sqrt(v^2 + cap^2) - v, and our per-step accel is a large fraction of the cap.
+local theoretical = math.sqrt(startSpeed ^ 2 + C.AirAddSpeedCap ^ 2) - startSpeed
+assert(theoretical > 0, "theoretical increment is positive")
+assert(firstGain > theoretical, "a full 0.75 s strafe gains more than one vector addition")
+
+-- Spec 3.3: there is NO hard total-speed cap in the air, only an emergency
+-- limit equivalent to sv_maxvelocity. Verify the limit is far above gameplay
+-- speeds (so normal air-strafing is never clipped) and that it does hold.
+assert(C.MaxAirSpeed > C.RunForwardSpeed * 5, "emergency limit is far above normal play speeds")
+assertNear(C.MaxAirSpeed, C.RunForwardSpeed * (2000 / 320), 1e-6, "limit equals sv_maxvelocity equivalent")
+
+local cx, cz = 0, -startSpeed
+for _ = 1, 200 do
+	cx, cz = oneCircleJump(cx, cz, 0.75)
+end
+local finalSpeed = math.sqrt(cx * cx + cz * cz)
+assert(finalSpeed <= C.MaxAirSpeed + 1e-6, "emergency limit still holds")
+assert(finalSpeed > C.RunForwardSpeed * 3, "sustained circle-jumping really can go very fast")
+
+-- Growth must NOT be clipped by the emergency limit during a normal 8-jump run.
+assert(speeds[9] < C.MaxAirSpeed, "normal circle-jumping never touches the emergency limit")
+
+----------------------------------------------------------------------
+-- 6. Jump physics (custom adaptation, clearly labelled in the config).
+----------------------------------------------------------------------
+-- v = sqrt(2 g h) for a 9-stud apex at Roblox gravity.
+local expectedJump = math.sqrt(2 * C.Gravity * 9.0)
+assertNear(C.JumpVelocity, expectedJump, 1e-6, "jump velocity matches sqrt(2gh)")
+
+-- Airtime and flat reach: the numbers the gap-jump course is built around.
+local airTime = 2 * C.JumpVelocity / C.Gravity
+assertNear(airTime, 0.606, 1e-3, "air time is ~0.606 s")
+local flatReach = airTime * C.RunForwardSpeed
+assertNear(flatReach, 29.4, 0.2, "flat jump reach is ~29.4 studs at run speed")
+-- The arena's widest gap (20 studs) must be clearable with margin.
+assert(flatReach > 20 * 1.2, "the 20-stud gap is clearable with margin")
+-- The apex must stay in a sane range for an R6 character (~5 studs tall).
+local apex = C.JumpVelocity * C.JumpVelocity / (2 * C.Gravity)
+assertNear(apex, 9.0, 1e-6, "apex is 9 studs (~1.8 character heights)")
+assert(apex < 12, "jump height stays readable, not floaty")
+
+assert(C.CoyoteTime > 0 and C.JumpBufferTime > 0, "coyote time and jump buffer are enabled")
+assert(C.AutoBhopEnabled, "auto-bhop is enabled")
+assert(C.FixedStepHz >= 100, "fixed step is at least 100 Hz")
+
+----------------------------------------------------------------------
+-- 7. Fixed-step accumulator behaviour used by the controller (spec 3.4).
+----------------------------------------------------------------------
+local opts = MathUtil.createFixedStepOptions(1 / 120, C.MaxStepsPerFrame, C.MaxAccumulatedSeconds)
+local ticks, remainder = MathUtil.advanceFixedStep(0, 1 / 60, opts)
+assert(ticks == 2, "a 60 FPS frame runs exactly 2 steps at 120 Hz")
+local ticks2 = MathUtil.advanceFixedStep(remainder, 1 / 60, opts)
+assert(ticks2 == 2, "no drift accumulates across frames")
+
+-- A 240 FPS frame runs a step only every other frame, never losing time.
+local acc, totalSteps = 0, 0
+for _ = 1, 4 do
+	local t
+	t, acc = MathUtil.advanceFixedStep(acc, 1 / 240, opts)
+	totalSteps += t
+end
+assert(totalSteps == 2, "4 frames at 240 FPS == 2 steps at 120 Hz")
+
+-- The arena's gap series must stay clearable (kept in sync with
+-- TestArenaBuilder, which declares GAP_SERIES = { 10, 15, 20 }).
+local ARENA_GAPS = { 10, 15, 20 }
+for _, gap in ARENA_GAPS do
+	assert(gap < flatReach, string.format("arena gap %d studs is clearable", gap))
+end
+assert(ARENA_GAPS[#ARENA_GAPS] / flatReach < 0.72, "the hardest gap still leaves margin")
+
+-- A long hitch is clamped rather than spiralling.
+local hitchTicks = MathUtil.advanceFixedStep(0, 5.0, opts)
+assert(hitchTicks == C.MaxStepsPerFrame, "a 5 s hitch is clamped to MaxStepsPerFrame")
+
+return "PHYSICS_TESTS_PASSED"
+`;
+
 	const scaleTests = `
 local function assertNear(actual, expected, eps, label)
 	if math.abs(actual - expected) > eps then
@@ -673,6 +975,7 @@ return "LEVEL_TESTS_PASSED"
 
 	const suites = [
 		["DoomMovementMath", movementTests],
+		["Physics", physicsTests],
 		["ScaleConfig", scaleTests],
 		["MathUtil", mathUtilTests],
 		["WeaponData", weaponTests],

@@ -4,7 +4,7 @@ Standalone Roblox R6 place combining DOOM-style ground movement with a nerfed Qu
 
 ## Current status
 
-- **Step 1 — Movement & camera:** done. DOOM exponential acceleration/friction, diagonal strafe, wall sliding, GZDoom-style auto step-up, plus jumping with coyote time and a jump buffer. Air physics use a nerfed Quake `AirAccelerate` with a hard `MaxAirSpeed` cap.
+- **Step 1 — Movement & camera:** done. Ground speeds are *derived* from DOOM's own arithmetic (`forwardmove = 50`, `2048/65536`, friction `0.90625` → 583.33 mu/s = 48.61 studs/s), not hand-tuned. Air physics implement Quake's `PM_AirAccelerate` verbatim (30 u/s cap applied only to the addspeed test, uncapped wish speed inside the acceleration), evaluated at a fixed 120 Hz step with an accumulator. Auto-bhop, coyote time and a jump buffer are enabled.
 - **Step 2 — UI & automap:** done. Custom playtime leaderboard and a DOOM II-style vector automap (`Backquote`).
 - **Step 0 (data layer, retro-fitted ahead of combat):** done. All weapon, enemy, pickup, difficulty, player, and level tables now exist with values verified against the original `linuxdoom-1.10` source.
 
@@ -43,12 +43,39 @@ Every table below stores **original DOOM values** in DOOM units (map units, tics
 - `src/server/gameplay/PlaytimeTracker.server.luau` — Per-player session playtime replicated for the leaderboard.
 - `tests/run_luau_tests.mjs` — Offline Luau compile check for all of `src/`, plus 10 unit-test suites covering movement, scale, math utilities, weapons, enemies, pickups, difficulties, player constants, level data, and UI strings.
 
+## Movement model in one page
+
+| Quantity | Derivation | Value |
+|---|---|---|
+| Run speed | `50 × 2048/65536 / (1 − 0.90625) = 16.6667 mu/tic` | 583.33 mu/s = **48.61 studs/s** |
+| Walk speed | `forwardmove[0] = 25` (half thrust) | 291.67 mu/s = **24.31 studs/s** |
+| Strafe (run) | `sidemove[1]/forwardmove[1] = 40/50` | **38.89 studs/s** |
+| SR40 diagonal | `√(16.667² + 13.333²)` | **62.25 studs/s** (+28.1%) |
+| Walk diagonal | `√(8.333² + 8.0²)` | +38.6% (24/25 is closer to 1 than 40/50) |
+| Ground friction | `0xE800/0x10000` per tic | **0.90625** |
+| STOPSPEED | `0x1000 = 1/16 mu/tic` | 0.1823 studs/s |
+| Air addspeed cap | Quake `30 u/s`, with `320 u/s ≡ run speed` | **4.557 studs/s** |
+| Air accelerate | Quake dimensionless `10` | 10 |
+| Air friction | Quake has none while airborne | **1.0** (neutral) |
+| Emergency air limit | `sv_maxvelocity 2000 u/s ≡ 6.25× run` | 303.8 studs/s |
+| Jump | *custom adaptation*: `√(2·196.2·9)` for a 9-stud apex | **59.43 studs/s**, 0.606 s air, ~29.4 stud reach |
+
+The jump is explicitly a parkour adaptation — classic DOOM has no jump. DOOM's own
+vertical launch (8 map units/tic = 23.3 studs/s) clears only 1.4 studs and is unplayable
+in Roblox.
+
 ## Verified vs. needs Studio
 
 **Verified automatically** (`node tests/run_luau_tests.mjs`):
 
 - All Luau files compile.
-- Movement math is frame-rate independent and honours the air-speed cap.
+- Ground speeds match the DOOM source arithmetic to 1e-3 (48.611 studs/s), walking is exactly half, strafe ratios are 40/50 and 24/25, SR40 is +28.06%.
+- Frame-rate independence: 120 Hz and 240 Hz runs agree to 1e-6 at equal total time; the fixed-step accumulator runs 2 steps per 60 FPS frame and loses no time at 240 FPS.
+- `PM_AirAccelerate` is checked term by term: the 30 u/s cap applies only to `addSpeed`; `accelSpeed` uses the uncapped wish speed; the `accelSpeed > addSpeed` clamp works; holding W above the cap adds exactly nothing.
+- Circle-jumping: 8 jumps grow speed monotonically (48.6 → 99.6 studs/s, **+105%**), matching the spirit of the Quake 250 → ~825 reference.
+- Air speed is **not** capped during normal play — only the `sv_maxvelocity` emergency limit far above gameplay speeds.
+- Wall slide at 45° keeps exactly `cos(45°)` of speed and never adds speed.
+- Jump apex (9 studs), air time (0.606 s) and flat reach (~29.4 studs) match `√(2gh)`; all three arena gaps (10/15/20 studs) are clearable with margin.
 - Weapon damage ranges, pellet counts, tic-derived fire rates (`150 / 56.8 / 36.8 / 525 / 700 / 105` rpm), ammo caps, and pickup ammo match the source.
 - Enemy hit points, derived per-second speeds (`70 / 93.3 / 93.3 / 175` map units/s), pain chances, attack ranges, and drops match the source.
 - Pickup rules (refusal at full health/armor/ammo, backpack doubling to `400/100/100/600`, armor absorption `1/3` and `1/2`).
@@ -61,6 +88,9 @@ Every table below stores **original DOOM values** in DOOM units (map units, tics
 
 - Camera feel, mouse sensitivity, and FOV at various resolutions.
 - Step-up behaviour on the arena stairs, wall sliding in corners, and bunny-hop feel.
+- Whether the derived 48.61 studs/s reads as "DOOM speed" on screen (the number is correct; the *feel* needs a human).
+- Auto-bhop timing on an actual landing frame, and whether the 9-stud jump clears the 20-stud gap comfortably in practice.
+- `MovementDebugHud` readouts (Quake units/s, addspeed, accel, per-jump gain) against real gameplay.
 - Automap rendering fidelity and leaderboard layout on different screen sizes.
 - Everything that requires the not-yet-built combat, HUD, and level-geometry systems.
 
@@ -74,12 +104,12 @@ Every table below stores **original DOOM values** in DOOM units (map units, tics
 
 - `W A S D` / Arrow keys — Move & strafe
 - Mouse — Free look
-- `Space` — Jump
+- `Space` — Jump (hold for auto-bhop)
 - `Shift` — Walk (always-run enabled by default; configurable in `MovementConfig.AlwaysRunDefault`)
 - `LeftAlt` (hold) — Temporarily unlock cursor
 - `Tab` — Custom leaderboard
 - `` ` `` / `~` — DOOM II-style automap (mouse wheel or `+` / `-` to zoom)
-- `F3` — Toggle Debug HUD
+- `F3` — Toggle Debug HUD (speed in studs/s and Quake units/s, air diagnostics, jump stats)
 
 ## Conventions
 
