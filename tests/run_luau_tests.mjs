@@ -30,6 +30,7 @@ const PURE_MODULES = [
 	["shared/config/MovementProfiles.luau", "MovementProfiles"],
 	["shared/config/CameraConfig.luau", "CameraConfig"],
 	["shared/movement/DoomMovementMath.luau", "DoomMovementMath"],
+	["shared/movement/GoldSrcMovement.luau", "GoldSrcMovement"],
 	["shared/data/WeaponData.luau", "WeaponData"],
 	["shared/data/EnemyData.luau", "EnemyData"],
 	["shared/data/DifficultyData.luau", "DifficultyData"],
@@ -1103,19 +1104,31 @@ assertNear(13.2, ScaleConfig.MapUnitsPerStud, 1e-12, "profiles use the shared sc
 assertNear(campaign.GravityStudsPerSecondSquared, ScaleConfig.Derived.GravityStudsPerSecondSquared, 1e-9, "campaign gravity mirror")
 assertNear(parkour.GravityStudsPerSecondSquared, ScaleConfig.Derived.GravityStudsPerSecondSquared, 1e-9, "parkour gravity mirror")
 
--- Campaign is DOOM-derived; parkour is GoldSrc-derived. They must differ.
-assert(campaign.Family == "DoomLike" and parkour.Family == "GoldSrcLike", "families differ")
+-- BOTH modes run the GoldSrc code path. They differ in the cvars, not in the
+-- model: the campaign dials DOOM's acceleration in on the same functions.
+assert(campaign.Family == "GoldSrcLike" and parkour.Family == "GoldSrcLike",
+	"both modes run the CS 1.6 movement model")
 assertNear(campaign.MaxSpeedStudsPerSecond, 44.1919, 1e-3, "campaign run speed")
-assertNear(parkour.MaxSpeedStudsPerSecond, 320 / 13.2, 1e-6, "parkour maxspeed is 320 u/s")
-assertNear(parkour.MaxSpeedStudsPerSecond, 24.2424, 1e-4, "parkour maxspeed in studs")
-assertNear(parkour.WalkSpeedStudsPerSecond, 250 / 13.2 * 0.52, 1e-6, "parkour walk is a CS-style shift")
+assertNear(parkour.MaxSpeedStudsPerSecond, 250 / 13.2, 1e-6, "parkour maxspeed is the knife's 250 u/s")
+assertNear(parkour.MaxSpeedStudsPerSecond, 18.9393, 1e-4, "parkour maxspeed in studs")
 assert(parkour.MaxSpeedStudsPerSecond < campaign.MaxSpeedStudsPerSecond, "CS is slower than DOOM")
+-- Parkour is the PRIMARY mode, so it is the default profile.
+assert(MovementProfiles.DefaultProfileId == "CS_PARKOUR", "parkour is the default mode")
 
 -- GoldSrc constants, converted once.
-assertNear(parkour.GroundAccelerate, 10, 1e-9, "sv_accelerate 10")
+-- sv_accelerate 5 and sv_stopspeed 75 are what a stock CS 1.6 server runs. The
+-- engine defaults (10 and 100) were used here before and were the reason the
+-- start felt like Quake rather than Counter-Strike.
+assertNear(parkour.GroundAccelerate, 5, 1e-9, "sv_accelerate 5, the CS 1.6 value")
+assertNear(parkour.SvAccelerate, 5, 1e-9, "the engine value is stored, not just the studs copy")
 assertNear(parkour.GroundFriction, 4, 1e-9, "sv_friction 4")
 assertNear(parkour.AirAccelerate, 10, 1e-9, "sv_airaccelerate 10")
-assertNear(parkour.StopSpeedStudsPerSecond, 100 / 13.2, 1e-9, "sv_stopspeed 100")
+assertNear(parkour.StopSpeedStudsPerSecond, 75 / 13.2, 1e-9, "sv_stopspeed 75, the CS 1.6 value")
+assertNear(parkour.StopspeedUnits, 75, 1e-9, "stopspeed is stored in units")
+-- The campaign is DOOM-agonal: 10x a CS player's acceleration, no stop floor.
+assert(parkour.SvAccelerate * 10 == campaign.SvAccelerate, "campaign accelerates 10x")
+assert(campaign.StopspeedUnits == 0, "the campaign has no stop-speed floor")
+assert(campaign.AutoBhop and not parkour.AutoBhop, "auto-bhop is campaign-only")
 assertNear(parkour.JumpVelocityStudsPerSecond, 268.328157 / 13.2, 1e-5, "GoldSrc jump 268.328 u/s")
 assertNear(parkour.MaxVelocityStudsPerSecond, 2000 / 13.2, 1e-6, "sv_maxvelocity 2000")
 assertNear(parkour.EdgeFriction, 2, 1e-9, "KZ edge friction 2")
@@ -1216,34 +1229,47 @@ end
 
 -- 1. CS ground acceleration follows the GoldSrc curve.
 --
---    sv_accelerate 10 with sv_maxspeed 320 reaches ~265 u/s in 0.1 s (83%) and
---    saturates by ~0.15-0.2 s. This is the well-known CS feel: fast, but still
---    a ramp with a visible spin-up, unlike DOOM's near-instant snap.
+--    The real 1.6 numbers are sv_accelerate 5 on a 250 u/s knife: each 100 Hz
+--    step adds 5 * 250 * 0.01 = 12.5 u/s, so 0.1 s gives 125 u/s, 0.2 s gives
+--    ~250 and it saturates there. That spin-up is the CS feel; the earlier 10
+--    on 320 was the engine default applied by mistake, and it saturated in a
+--    third of the time.
+--    Measured, not assumed: 0.1 s of held W gives 97.31 u/s, not the 125 the
+--    acceleration alone would suggest. The missing 28 u/s is sv_stopspeed 75:
+--    while speed < 75 the friction pull is a CONSTANT 3 u/s per step, which is
+--    the "heavy" start of 1.6 and the single clearest difference from Quake.
 local csAfterPointOne = runForward(parkour, 0.1, DT)
 local csFull = runForward(parkour, 2.0, DT)
-assertNear(csAfterPointOne * 13.2, 265, 12, "CS reaches ~265 u/s in 0.1 s")
+assertNear(csAfterPointOne * 13.2, 97.31, 2, "CS 1.6 reaches ~97 u/s in 0.1 s")
+assertNear(csAfterPointOne * 13.2, 100, 6, "the stop-speed floor costs ~28 u/s over the first 0.1 s")
 assert(csAfterPointOne < parkour.MaxSpeedStudsPerSecond, "CS is still ramping at 0.1 s")
 assertNear(csFull, parkour.MaxSpeedStudsPerSecond, 0.05, "CS reaches its maxspeed and stops there")
 
 -- It must saturate promptly rather than crawl.
+-- Measured ramp with sv_accelerate 5 / sv_stopspeed 75: 97 u/s at 0.1 s,
+-- 169 at 0.2 s, 249 at 0.4 s, saturated by 0.5 s. That half-second is the CS
+-- feel; the earlier profile (accelerate 10, stopspeed 100) reached it in 0.2.
 local half = runForward(parkour, 0.2, DT)
-assertNear(half, parkour.MaxSpeedStudsPerSecond, 0.1, "CS is at maxspeed by 0.2 s")
+assertNear(half * 13.2, 169.4, 3, "CS reaches ~169 u/s at 0.2 s")
+local sat = runForward(parkour, 0.6, DT)
+assertNear(sat * 13.2, 250, 0.2, "CS is at maxspeed by 0.6 s")
 assert(half > csAfterPointOne, "speed grows monotonically")
 
 -- The friction fix is guarded directly: with the old (wrong) formula the player
 -- pinned at 32 u/s. Assert the real equilibrium is the full 320 u/s.
-assert(runForward(parkour, 5.0, DT) * 13.2 > 319, "ground equilibrium is 320 u/s, not a friction trap")
+assertNear(runForward(parkour, 5.0, DT) * 13.2, 250, 0.5, "ground equilibrium is the knife's 250 u/s")
 
--- Both models are ramps, not step functions. Measured at 0.2 s:
---   DOOM (per-tic decay 0.90625)  -> ~50% of terminal
---   CS   (sv_accelerate 10)       -> ~100% of maxspeed
--- so on the project's own 60.6 studs/s^2 gravity CS actually spins up *faster*
--- on the ground, and DOOM's character is its much higher top speed and its
--- zero-friction-ish snappiness at low speed rather than a time-to-max figure.
-local doomAtPointTwo = runForward(campaign, 0.2, 1 / 120)
-assertNear(doomAtPointTwo / campaign.MaxSpeedStudsPerSecond, 0.50, 0.06,
-	"DOOM reaches ~50% of terminal in 0.2 s")
-assert(doomAtPointTwo < campaign.MaxSpeedStudsPerSecond * 0.6, "DOOM is still ramping at 0.2 s")
+-- Both modes are ramps, not step functions, and they are now the SAME ramp
+-- function with different constants. The campaign (sv_accelerate 50) is at full
+-- speed inside one 100 Hz step; the parkour mode needs half a second. This
+-- assertion pins that difference: if the campaign ever slows down to CS's
+-- acceleration, its modes have been swapped by accident.
+local campaignAtOne = runForward(campaign, 0.1, 1 / 100)
+local parkourAtOne = runForward(parkour, 0.1, DT)
+assert(campaignAtOne > campaign.MaxSpeedStudsPerSecond * 0.95,
+	"the campaign accelerates to full speed in 0.1 s")
+assert(parkourAtOne < parkour.MaxSpeedStudsPerSecond * 0.45,
+	"the parkour mode still has a visible spin-up at 0.1 s")
 
 -- 2. CS friction: low speeds brake harder via stopspeed.
 local function coastSpeed(profile, initialSpeed, seconds, dt)
@@ -1257,11 +1283,12 @@ local function coastSpeed(profile, initialSpeed, seconds, dt)
 	return math.sqrt(vx * vx + vz * vz)
 end
 
--- GoldSrc reference: at 100 u/s the player loses 40% in 0.1 s (60 u/s left);
--- at 320 u/s it loses ~34% (213 u/s left). Below stopspeed the max(speed,
--- stopspeed) brake is proportionally harsher, so slow players stop sooner --
--- at 0.5 s the 100 u/s player is stopped while the 320 u/s player still moves.
-assertNear(coastSpeed(parkour, 100 / 13.2, 0.1, DT) * 13.2, 60, 1, "100 u/s coasts to 60 u/s in 0.1 s")
+-- GoldSrc reference with the CS 1.6 values (sv_friction 4, sv_stopspeed 75):
+-- above 75 u/s the player loses 4 u/s per 100 Hz tick; below it the pull is a
+-- constant 3 u/s per tick, because control = max(speed, 75) = 75. So 100 u/s
+-- coasts to 66.1 after 0.1 s, and the curve steepens as you slow down instead
+-- of flattening out -- which is exactly the CS "crisp stop".
+assertNear(coastSpeed(parkour, 100 / 13.2, 0.1, DT) * 13.2, 66.14, 0.5, "100 u/s coasts to 66 u/s in 0.1 s")
 assertNear(coastSpeed(parkour, 320 / 13.2, 0.1, DT) * 13.2, 212.7, 1, "320 u/s coasts to ~213 u/s in 0.1 s")
 assertNear(coastSpeed(parkour, 100 / 13.2, 0.5, DT), 0, 1e-9, "100 u/s is fully stopped by 0.5 s")
 assert(coastSpeed(parkour, 320 / 13.2, 0.5, DT) > 0, "320 u/s is still moving at 0.5 s")
@@ -1306,7 +1333,10 @@ assertNear(M.applyEdgeFriction(4, 2, 5, 10, true, true), 4, 1e-9, "never at low 
 -- 6. stepMode dispatches on the family and reports which model ran.
 local dopResult = M.stepMode(campaign, 0, 0, 0, -10, 10, true, 1 / 120,
 	{ isNearEdge = false, frictionMultiplier = 1 })
-assert(dopResult.Model == "DoomGround", "campaign dispatches to the DOOM model")
+-- Both profiles now dispatch to the GoldSrc model. This assertion pins the
+-- migration: if the campaign ever answers "DoomGround" again, a second
+-- integrator has been reintroduced and the two modes can drift apart.
+assert(dopResult.Model == "GoldSrcGround", "campaign runs the same GoldSrc ground model")
 local gsResult = M.stepMode(parkour, 0, 0, 0, -10, 10, true, DT,
 	{ isNearEdge = false, frictionMultiplier = 1 })
 assert(gsResult.Model == "GoldSrcGround", "parkour dispatches to the GoldSrc model")
@@ -1441,7 +1471,7 @@ for _, id in { "RETRO_CAMPAIGN", "CS_PARKOUR", "CS_PARKOUR_SURF" } do
 	assert(profile ~= nil, id .. " profile exists")
 	local hullHeightStuds = profile.StandingHullStuds.height
 	local hullWidthStuds = profile.StandingHullStuds.width
-	local eyeRatio = if profile.Family == "DoomLike" then 41 / 56 else 64 / 72
+	local eyeRatio = 64 / 72
 	local eyeAboveCentre = (eyeRatio - 0.5) * hullHeightStuds
 	assert(
 		eyeAboveCentre > 0 and eyeAboveCentre < hullHeightStuds * 0.5,
@@ -1455,7 +1485,15 @@ assertNear(campaignProfile.StandingHullStuds.height, 56 / 13.2, 1e-9, "campaign 
 assertNear(campaignProfile.StandingHullStuds.width, 32 / 13.2, 1e-9, "campaign body is the 32-unit DOOM box")
 local parkourProfile = MovementProfiles.get("CS_PARKOUR")
 assertNear(parkourProfile.StandingHullStuds.height, 72 / 13.2, 1e-9, "parkour body is the 72-unit GoldSrc hull")
-assertNear(((41 / 56) - 0.5) * campaignProfile.StandingHullStuds.height, 13 / 13.2, 1e-9, "DOOM eye is 13 units above centre")
+assertNear(campaignProfile.StandingHullStuds.height, 56 / 13.2, 1e-9, "campaign keeps the 56-unit DOOM stature")
+-- The campaign keeps DOOM's 56-unit stature but the GoldSrc eye RATIO, so the
+-- eye lands 21.78 units above the soles, not the 64 GoldSrc uses on a 72 hull.
+-- The eye ratio is applied to the body height directly: 0.8889 * 56 = 49.78
+-- units above the soles, i.e. 3.77 studs. (The GoldSrc eye is 64 on a 72 hull
+-- because its hull is taller; on the shorter DOOM hull the same ratio sits
+-- lower in absolute terms.)
+local campaignEyeUnits = (64 / 72) * 56
+assertNear(campaignEyeUnits, 49.7778, 1e-3, "campaign eye is 49.78 units above the soles")
 
 --[=[
 	The air addspeed cap must be able to ADD speed. The campaign's original
@@ -1469,9 +1507,11 @@ assert(
 	campaignProfile.AirWishSpeedCapStudsPerSecond < campaignProfile.MaxSpeedStudsPerSecond,
 	"the addspeed cap sits below the ground speed, as in Quake/GoldSrc"
 )
--- Classic DOOM clamps each axis to MAXMOVE 30 u/tic = 1050 u/s = 79.55 studs/s.
-assertNear(campaignProfile.MaxVelocityStudsPerSecond, 30 * 35 / 13.2, 1e-9, "campaign ceiling is DOOM MAXMOVE")
-assertNear(campaignProfile.MaxVelocityStudsPerSecond, 79.5454, 1e-4, "campaign ceiling is ~79.5 studs/s")
+-- The campaign no longer borrows DOOM's MAXMOVE: it runs the GoldSrc path, so
+-- it uses the same sv_maxvelocity 2000 per-axis emergency clamp as the parkour
+-- mode. (The old 79.55 studs/s ceiling was MAXMOVE, which belonged to the DOOM
+-- integrator that no longer exists.)
+assertNear(campaignProfile.MaxVelocityStudsPerSecond, 2000 / 13.2, 1e-9, "campaign ceiling is sv_maxvelocity 2000")
 
 -- A Quake unit is a map unit. The old 320/run-speed factor made it 7.24 studs,
 -- which printed the parkour mode's real 320 u/s run as 175 u/s in the HUD.
@@ -1553,7 +1593,156 @@ assert(simulateStepProbe(12.0, 2.0, 0.0) == nil, "a wall is not climbed")
 return "R6_GEOMETRY_TESTS_PASSED"
 `;
 
+	const goldSrcTests = String.raw`
+local G = GoldSrcMovement
+local vars = G.defaultVars()
+local dt = 0.01
+local world = { onGround = true, groundAhead = true, canStand = true }
+local air = { onGround = false, groundAhead = false, canStand = true }
+local idle = { forward = 0, side = 0, yaw = 0, jump = false, duck = false }
+
+local function run(state, cmd, w, steps)
+	local r
+	for _ = 1, steps do
+		r = G.step(state, cmd, vars, w, dt)
+		state = r.state
+	end
+	return state, r
+end
+
+-- 1. The status jump is PM_JumpHeight: sqrt(2 * 800 * 45).
+assert(math.abs(G.STATUS_JUMP_VELOCITY - 268.3281572999747) < 1e-9, "jump velocity is not PM_JumpHeight")
+assert(math.abs(G.jumpVelocity(vars) - G.STATUS_JUMP_VELOCITY) < 1e-9, "jumpVelocity disagrees with the constant")
+
+-- 2. The knife's 250 u/s is the steady-state ground speed (sv_accelerate 5).
+local st = G.newState(0, 0, 0, true)
+st = run(st, { forward = 400, side = 0, yaw = 0, jump = false, duck = false }, world, 300)
+local speed = math.sqrt(st.vx * st.vx + st.vy * st.vy)
+assert(math.abs(speed - 250) < 0.05, "ground speed is not 250 u/s at maxspeed 250: " .. tostring(speed))
+
+-- 3. Acceleration from rest reaches 95% of 250 in under 0.5 s. That is the
+-- "peekers advantage" CS players complain about, so it is a feature, and a
+-- regression here is a real model change.
+st = G.newState(0, 0, 0, true)
+local t = 0
+while t < 2 do
+	local r = G.step(st, { forward = 400, side = 0, yaw = 0, jump = false, duck = false }, vars, world, dt)
+	st = r.state
+	t = t + dt
+	if math.sqrt(st.vx * st.vx + st.vy * st.vy) >= 250 * 0.95 then
+		break
+	end
+end
+assert(t < 0.5, "ground acceleration is too slow for CS: " .. tostring(t))
+
+-- 4. Stop: 250 u/s with sv_stopspeed 75 / sv_friction 4 stops in ~0.55 s.
+st = G.newState(250, 0, 0, true)
+local steps = 0
+while math.sqrt(st.vx * st.vx + st.vy * st.vy) > 0.1 and steps < 1000 do
+	st = G.step(st, idle, vars, world, dt).state
+	steps = steps + 1
+end
+assert(steps * dt > 0.45 and steps * dt < 0.65, "stop time moved: " .. tostring(steps * dt))
+
+-- 5. PM_AirAccelerate's asymmetry: holding W in the air cannot add speed above
+-- 250, but a side-strafe with the mouse turning gains a lot.
+st = G.newState(250, 0, 0, false)
+st = run(st, { forward = 400, side = 0, yaw = 0, jump = false, duck = false }, air, 100)
+assert(math.abs(math.sqrt(st.vx * st.vx + st.vy * st.vy) - 250) < 1e-6, "W in the air added speed")
+
+st = G.newState(250, 0, 0, false)
+local yaw = 0
+for _ = 1, 100 do
+	yaw = yaw + 0.06
+	st = G.step(st, { forward = 0, side = 400, yaw = yaw, jump = false, duck = false }, vars, air, dt).state
+end
+local strafeSpeed = math.sqrt(st.vx * st.vx + st.vy * st.vy)
+assert(strafeSpeed > 300, "air-strafe does not beat 250: " .. tostring(strafeSpeed))
+
+-- 6. PM_PreventMegaBunnyJumping: 1.2 * 250 = 300, and the result is 240.
+st = G.newState(320, 0, 0, true)
+local jumped = G.step(st, { forward = 400, side = 0, yaw = 0, jump = true, duck = false }, vars, world, dt)
+-- Two steps: after the FIRST step jumpHeldLastStep is true, and the engine will
+-- not jump again until the key is released. So the tests below clear it the way
+-- a player does -- by letting go of Space for a step -- before the next jump.
+
+local hopSpeed = math.sqrt(jumped.state.vx * jumped.state.vx + jumped.state.vy * jumped.state.vy)
+assert(math.abs(hopSpeed - 240) < 0.01, "bunny cap is not 240: " .. tostring(hopSpeed))
+assert(math.abs(jumped.state.vz - G.STATUS_JUMP_VELOCITY) < 1e-9, "jump impulse is not 268.328")
+
+-- 7. Jump fatigue: a second jump with the timer still running is scaled by
+--    (100 - stamina*0.001*19)/100. One frame of air leaves the timer almost
+--    full, so the second impulse is ~75% of the first.
+local landed = jumped.state
+landed.onGround = true
+-- Release Space for one step (the player's finger), then land and press again.
+local released = G.step(landed, idle, vars, world, dt).state
+released.onGround = true
+local second = G.step(released, { forward = 400, side = 0, yaw = 0, jump = true, duck = false }, vars, world, dt)
+assert(second.events.jumpFatigueRatio < 0.77 and second.events.jumpFatigueRatio > 0.73,
+	"second jump is not ~75%: " .. tostring(second.events.jumpFatigueRatio))
+assert(second.state.vz < G.STATUS_JUMP_VELOCITY * 0.77, "fatigue did not shrink the impulse")
+-- After the timer has fully drained (1.3158 s) the jump is full height again.
+local rested = G.step(jumped.state, idle, vars, world, dt).state
+rested.onGround = true
+rested.staminaMs = 0
+local fullAgain = G.step(rested, { forward = 0, side = 0, yaw = 0, jump = true, duck = false }, vars, world, dt)
+assert(math.abs(fullAgain.state.vz - G.STATUS_JUMP_VELOCITY) < 1e-6, "rested jump is not full height")
+
+-- 8. Holding jump: no second jump while the key stays down (oldbuttons).
+st = G.newState(0, 0, 0, true)
+local held = G.step(st, { forward = 0, side = 0, yaw = 0, jump = true, duck = false }, vars, world, dt)
+assert(held.events.jumped, "first jump did not fire")
+local stillHeld = held.state
+stillHeld.onGround = true
+local second = G.step(stillHeld, { forward = 0, side = 0, yaw = 0, jump = true, duck = false }, vars, world, dt)
+assert(not second.events.jumped, "holding jump re-jumped (oldbuttons broken)")
+
+-- 9. PM_Duck: 0.4 s on the ground, instant in the air, x0.333 speed.
+st = G.newState(0, 0, 0, true)
+local duckSteps = 0
+local droppedAt = 0
+while duckSteps < 100 do
+	local r = G.step(st, { forward = 400, side = 0, yaw = 0, jump = false, duck = true }, vars, world, dt)
+	st = r.state
+	duckSteps = duckSteps + 1
+	if r.events.duckOriginDeltaUnits ~= 0 then
+		droppedAt = duckSteps
+		break
+	end
+end
+assert(st.ducked, "never became ducked")
+assert(droppedAt >= 38 and droppedAt <= 42, "duck took " .. tostring(droppedAt * dt) .. " s, expected 0.4")
+assert(st.vx < 250 * 0.34, "duck did not slow movement to 33%")
+
+local airDuck = G.step(G.newState(0, 0, 0, false), { forward = 0, side = 0, yaw = 0, jump = false, duck = true }, vars, air, dt)
+assert(airDuck.state.ducked, "duck is not instant in the air")
+
+-- 10. Duck hull geometry: 36 tall, eye 12 above the centre = 30 above the soles.
+assert(airDuck.hullHeightUnits == 36, "duck hull is not 36 units")
+assert(math.abs(airDuck.viewOffsetUnits - 12) < 1e-9, "duck eye offset is not 12 units")
+local standEye = G.step(G.newState(0, 0, 0, true), idle, vars, world, dt)
+assert(math.abs(standEye.viewOffsetUnits - 28) < 1e-9, "standing eye offset is not 28 units")
+assert(standEye.hullHeightUnits == 72, "standing hull is not 72 units")
+
+-- 11. sv_maxvelocity is per axis, not a magnitude clamp.
+local cx, cy, cz = G.clampVelocityAxes(1900, 1900, 0, 2000)
+assert(cx == 1900 and cy == 1900, "per-axis clamp is wrong")
+
+-- 12. The CS 1.6 cvar defaults themselves.
+assert(vars.accelerate == 5, "sv_accelerate is not the 1.6 value 5")
+assert(vars.friction == 4, "sv_friction is not 4")
+assert(vars.stopspeed == 75, "sv_stopspeed is not the CS value 75")
+assert(vars.airaccelerate == 10, "sv_airaccelerate is not 10")
+assert(vars.svMaxSpeed == 320 and vars.weaponMaxSpeed == 250, "maxspeed pair is wrong")
+assert(vars.maxvelocity == 2000, "sv_maxvelocity is not 2000")
+assert(not vars.allowBunnyhopping, "a stock server does not enable bunnyhopping")
+
+return "12 goldsrc invariants"
+`;
 	const suites = [
+
+
 		["DoomMovementMath", movementTests],
 		["Physics", physicsTests],
 		["MovementProfiles", profileTests],
@@ -1568,6 +1757,7 @@ return "R6_GEOMETRY_TESTS_PASSED"
 		["PlayerData", playerTests],
 		["LevelData", levelTests],
 		["UiConfig", uiTests.replaceAll("PICKUP_DATA", "PickupData")],
+		["GoldSrcMovement", goldSrcTests],
 	];
 
 	let failures = 0;

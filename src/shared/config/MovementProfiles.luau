@@ -1,35 +1,35 @@
 --!strict
 
 --[=[
-	Movement profiles: the two playable modes of the place.
+	Movement profiles: the modes of the place, as Counter-Strike 1.6 cvar sets.
 
-	The place has TWO modes that share one math core, one fixed-step integrator,
-	one camera, one input pipeline and one set of collision probes:
+	BOTH modes run the CS 1.6 movement model. The difference between them is the
+	set of cvars, not the model:
 
-	  * Campaign  -- DOOM-style ground movement (friction + thrust), all-original
-	                 Retro content built on top of it.
-	  * Parkour   -- GoldSrc / Counter-Strike-feeling movement: 250 u/s run,
-	                 100/128 Hz simulation, sv_accelerate 10, sv_friction 4,
-	                 sv_airaccelerate 10, edge friction, 18-unit step, crouch
-	                 hull and CS-style bunny-hopping.
+	  * CS_PARKOUR  -- a stock CS 1.6 server: sv_accelerate 5, sv_friction 4,
+	                   sv_stopspeed 75, sv_airaccelerate 10, sv_maxspeed 320,
+	                   knife in hand (pmove->maxspeed 250), 18-unit step, crouch.
+	                   This is the primary mode.
+	  * RETRO_CAMPAIGN -- the same code with DOOM's aggressive numbers dialled in
+	                   (acceleration 50, stopspeed 0) and auto-bhop on, so the
+	                   campaign still FEELS like running with a shotgun: instant
+	                   direction changes, no slide, momentum through the air.
 
-	Everything that differs between the modes lives in a PROFILE TABLE, never in
-	`if mode == ...` branches inside the controller. The controller receives a
-	resolved profile and a strategy tag, and the pure math module dispatches on
-	that tag.
+	Why the profiles no longer hold stud-by-stud constants
+	------------------------------------------------------
+	They did, and three separate conversions in that chain were wrong: the air
+	cap became a ratio, a Quake unit became 7.24 studs, and GoldSrc's
+	sv_stopspeed 100 was used where CS 1.6 ships 75. Every one of those errors
+	was invisible because the number had already lost its unit by the time it
+	reached the table.
 
-	Numbers are ORIGINAL engine values in engine units, converted exactly once
-	through ScaleConfig (13.2 units/stud). Nothing here is a stud/second literal.
+	So each profile now carries the ENGINE VALUES -- `SvAccelerate`, `SvFriction`,
+	`StopspeedUnits` -- and the stud conversion happens once, in
+	`ToGoldSrcStuds`, which is the only place that knows the scale. A profile can
+	be checked line by line against a server.cfg.
 
-	Verification notes
-	------------------
-	* GoldSrc values (250/320 u/s, accel 10, friction 4, airaccel 10, stepsize
-	  18, stopspeed 100, 268.328 u/s jump, sv_maxvelocity 2000) are the published
-	  pm_shared/pm_movevars defaults. They are the profile's STARTING POINT, not
-	  a promise of bit-identical CS 1.6 behaviour; the tests pin the derived
-	  studs/second numbers so a conversion change is visible.
-	* `RankedEligible` is false for any profile that is not the server-approved
-	  default; changing a physics parameter at runtime must demote a run.
+	`RankedEligible` is false for any profile that is not the server-approved
+	default; changing a physics parameter at runtime must demote a run.
 ]=]
 
 --[=[
@@ -65,14 +65,40 @@ export type MovementProfile = {
 	-- Vertical.
 	GravityStudsPerSecondSquared: number,
 	JumpVelocityStudsPerSecond: number,
+	--[=[
+		THE ENGINE VALUES.
+		`sv_accelerate`, `sv_friction` and `sv_stopspeed` are dimensionless or in
+		units per second; keeping them here (and not as studs) is what lets a
+		profile be diffed against a server.cfg. The studs copies above are derived
+		from these by ToGoldSrcStuds and are kept only for the HUD and the tests.
+	]=]
+	SvAccelerate: number,
+	SvAiraccelerate: number,
+	SvFriction: number,
+	StopspeedUnits: number,
+	EdgeFriction: number,
+	SvMaxSpeedUnits: number,
+	WeaponMaxSpeedUnits: number,
+	SvGravityUnits: number,
+	SvMaxVelocityUnits: number,
+	SvStepSizeUnits: number,
+	-- Time to duck and back: TIME_TO_DUCK 0.4.
+	TimeToDuckSeconds: number,
+	-- PLAYER_DUCKING_MULTIPLIER 0.333.
+	DuckSpeedMultiplier: number,
+	-- PM_Duck while crouch is switched off for this family: the command is not
+	-- multiplied, so a campaign player never slows down.
+	DuckSlowsMovement: boolean,
+	-- sv_enablebunnyhopping: a ReGameDLL cvar, off on a stock server.
+	AllowBunnyhopping: boolean,
+	-- Auto-bhop: campaign only. It re-presses the jump key the frame the player
+	-- lands, i.e. it fakes a perfect scroll wheel. CS needs the human timing.
+	AutoBhop: boolean,
 	-- Geometry.
 	StepHeightStuds: number,
 	StandingHullStuds: { width: number, height: number },
 	DuckingHullStuds: { width: number, height: number },
-	-- CS-family behaviours. All are inert for DoomLike.
-	EdgeFriction: number,
 	EdgeFrictionMinSpeedStudsPerSecond: number,
-	AutoBhop: boolean,
 	CrouchEnabled: boolean,
 	DuckCooldownSeconds: number,
 	-- Bookkeeping.
@@ -88,8 +114,21 @@ local GOLDSRC_STEP = 18
 local GOLDSRC_HULL = 32
 local GOLDSRC_STANDING = 72
 local GOLDSRC_DUCKING = 36
-local GOLDSRC_STOPSPEED = 100
+-- CS 1.6 ships sv_stopspeed 75. The ENGINE default is 100, and earlier
+-- versions of this file used 100 and called it "CS". It is not.
+local GOLDSRC_STOPSPEED = 75
 local GOLDSRC_MAXVELOCITY = 2000
+-- sv_accelerate. 10 is the Quake/engine default and what most surf servers run;
+-- a stock CS 1.6 server ships 5, and 5 is what makes the start feel heavy.
+local GOLDSRC_ACCELERATE = 5
+local GOLDSRC_AIRACCELERATE = 10
+local GOLDSRC_FRICTION = 4
+local GOLDSRC_GRAVITY = 800
+local GOLDSRC_TIMETODUCK = 0.4
+local GOLDSRC_DUCKMULT = 0.333
+-- The knife is the weapon with maxspeed 250 -- the value every "CS runs at 250"
+-- statement is quoting, and the denominator of the 1.2*250 = 300 bunny cap.
+local GOLDSRC_KNIFE_SPEED = 250
 
 -- DOOM ground constants (see MovementConfig for the arithmetic).
 local DOOM_RUN_STUDS = (50 * 2048 / 65536) / (1 - 0.90625) * 35 * STUDS_PER_UNIT
@@ -100,71 +139,93 @@ end
 
 local MovementProfiles: { [ProfileId]: MovementProfile } = {
 	--[=[
-		Campaign: DOOM ground model. The air model is the shared Quake
-		`PM_AirAccelerate`, scaled by the project's Quake-units ratio so the
-		addspeed cap keeps Quake's 30/320 proportion of run speed.
+		CAMPAIGN: a CS-mode player with DOOM's aggression.
+
+		The campaign used to run a DOOM ground model (friction 0.90625 per tic and
+		a 583 mu/s terminal). It is replaced by the CS model for one reason: the
+		place has ONE movement code, and the parkour mode is the one that has to
+		be exact. The campaign keeps its feel by running the same code with
+		sv_accelerate 50 and sv_stopspeed 0 -- acceleration is 10x a CS player's
+		and there is no stop-speed floor, i.e. no slide and no build-up, while the
+		air model, the hull, the step and the jump stay the CS ones.
+
+		maxspeed here is the DOOM-derived 583.33 mu/s (still shown in engine units,
+		still converted once) because the campaign's arenas and enemy speeds were
+		sized against it.
 	]=]
 	RETRO_CAMPAIGN = {
 		Id = "RETRO_CAMPAIGN",
 		DisplayName = "Кампания",
-		Family = "DoomLike",
-		SimulationRate = 60,
+		Family = "GoldSrcLike",
+		SimulationRate = 100,
 		MaxSpeedStudsPerSecond = DOOM_RUN_STUDS,
-		WalkSpeedStudsPerSecond = DOOM_RUN_STUDS * 0.5,
-		StrafeSpeedStudsPerSecond = DOOM_RUN_STUDS * 0.8,
-		GroundAccelerate = 10,
-		-- DOOM's 0xE800 / 0x10000, i.e. what remains after one tic of friction.
-		GroundFriction = 0.90625,
-		StopSpeedStudsPerSecond = (1 / 16) * 35 * STUDS_PER_UNIT,
+		WalkSpeedStudsPerSecond = DOOM_RUN_STUDS * 0.52,
+		StrafeSpeedStudsPerSecond = DOOM_RUN_STUDS,
+		-- DOOM-agonal ground tuning on the GoldSrc code path.
+		GroundAccelerate = 50,
+		GroundFriction = 4,
+		StopSpeedStudsPerSecond = 0,
 		AirAccelerate = 10,
-		-- Absolute Quake 30 u/s = 2.2727 studs, not a 30/320 ratio of the run
-		-- speed. See MovementConfig: the ratio left 4.14 studs/s of cap against a
-		-- 44.2 studs/s ground speed, so air-strafing could never add anything.
 		AirWishSpeedCapStudsPerSecond = studs(30),
-		-- Classic DOOM clamps each axis to MAXMOVE = 30 map units per tic, i.e.
-		-- 1050 u/s = 79.55 studs/s. This profile used sv_maxvelocity 2000 from
-		-- GoldSrc by mistake, which is 3646 studs/s -- 3.47x higher than the
-		-- clamp in the engine being emulated, so the campaign had no speed
-		-- ceiling at all.
-		MaxVelocityStudsPerSecond = studs(30 * 35),
+		MaxVelocityStudsPerSecond = studs(GOLDSRC_MAXVELOCITY),
 		GravityStudsPerSecondSquared = GRAVITY_STUDS,
-		-- 2.5 studs of z on 60.6 studs/s^2: ~0.574 s of air time and a ~25.4-stud
-		-- flat reach. Raised from 1.075 after a play-test: the smaller apex was
-		-- faithful to the unit conversion but read as "the jump does not work".
+		-- DOOM jump: 8 mu/tic is 23.3 studs/s and clears 1.4 studs, which is not
+		-- playable, so the campaign has always used a custom 2.5-stud apex.
 		JumpVelocityStudsPerSecond = math.sqrt(2 * GRAVITY_STUDS * 2.5),
 		StepHeightStuds = studs(GOLDSRC_STEP),
-		-- DOOM marine: 32x32 box, 56 units tall (info.c MT_PLAYER). The body is
-		-- built from THIS, so the campaign player is the size its speeds and its
-		-- 18-unit step were derived for.
 		StandingHullStuds = { width = studs(32), height = studs(56) },
 		DuckingHullStuds = { width = studs(32), height = studs(36) },
+		-- Engine values behind the numbers above.
+		SvAccelerate = 50,
+		SvAiraccelerate = GOLDSRC_AIRACCELERATE,
+		SvFriction = GOLDSRC_FRICTION,
+		StopspeedUnits = 0,
 		EdgeFriction = 1,
-		EdgeFrictionMinSpeedStudsPerSecond = 0,
+		SvMaxSpeedUnits = 583.333,
+		WeaponMaxSpeedUnits = 583.333,
+		SvGravityUnits = GOLDSRC_GRAVITY,
+		SvMaxVelocityUnits = GOLDSRC_MAXVELOCITY,
+		SvStepSizeUnits = GOLDSRC_STEP,
+		TimeToDuckSeconds = GOLDSRC_TIMETODUCK,
+		DuckSpeedMultiplier = GOLDSRC_DUCKMULT,
+		DuckSlowsMovement = false,
+		AllowBunnyhopping = true,
 		AutoBhop = true,
+		EdgeFrictionMinSpeedStudsPerSecond = 0,
 		CrouchEnabled = false,
 		DuckCooldownSeconds = 0,
 		RankedEligible = true,
-		DescriptionRu = "DOOM-подобное наземное движение: трение и тяга, мгновенный отклик.",
+		DescriptionRu = "Кампания: движение CS 1.6 с разгоном DOOM, авто-bhop, зачистка в стиле DOOM.",
 	},
 
 	--[=[
-		Parkour: GoldSrc flavour. 100 Hz model step, sv_accelerate 10,
-		sv_friction 4, sv_airaccelerate 10, sv_stopspeed 100, edge friction 2,
-		and no automatic bunny-hop: in CS 1.6 a hop must be earned by timing the
-		Space press around the landing frame.
+		PARKOUR: a stock Counter-Strike 1.6 server's movement cvars.
+
+		  sv_accelerate 5     -- 1.6 ships 5; 10 is the engine default
+		  sv_friction 4       -- locked in 1.6
+		  sv_stopspeed 75     -- engine default 100, CS ships 75
+		  sv_airaccelerate 10
+		  sv_maxspeed 320, knife in hand -> pmove->maxspeed 250
+		  sv_gravity 800, sv_maxvelocity 2000, edgefriction 2, stepsize 18
+		  TIME_TO_DUCK 0.4, PLAYER_DUCKING_MULTIPLIER 0.333
+		  sv_enablebunnyhopping 0
+
+		SimulationRate 100 because friction and acceleration are both first order
+		in dt: a 100 Hz step reproduces a 100 tick server, and the hop distance
+		changes measurably at any other rate.
 	]=]
 	CS_PARKOUR = {
 		Id = "CS_PARKOUR",
 		DisplayName = "Паркур (CS)",
 		Family = "GoldSrcLike",
 		SimulationRate = 100,
-		MaxSpeedStudsPerSecond = studs(GOLDSRC_MAXSPEED),
-		WalkSpeedStudsPerSecond = studs(GOLDSRC_RUN) * 0.52,
-		StrafeSpeedStudsPerSecond = studs(GOLDSRC_MAXSPEED),
-		GroundAccelerate = 10,
-		GroundFriction = 4,
+		MaxSpeedStudsPerSecond = studs(GOLDSRC_KNIFE_SPEED),
+		WalkSpeedStudsPerSecond = studs(GOLDSRC_KNIFE_SPEED),
+		StrafeSpeedStudsPerSecond = studs(GOLDSRC_KNIFE_SPEED),
+		GroundAccelerate = GOLDSRC_ACCELERATE,
+		GroundFriction = GOLDSRC_FRICTION,
 		StopSpeedStudsPerSecond = studs(GOLDSRC_STOPSPEED),
-		AirAccelerate = 10,
+		AirAccelerate = GOLDSRC_AIRACCELERATE,
 		AirWishSpeedCapStudsPerSecond = studs(30),
 		MaxVelocityStudsPerSecond = studs(GOLDSRC_MAXVELOCITY),
 		GravityStudsPerSecondSquared = GRAVITY_STUDS,
@@ -172,30 +233,43 @@ local MovementProfiles: { [ProfileId]: MovementProfile } = {
 		StepHeightStuds = studs(GOLDSRC_STEP),
 		StandingHullStuds = { width = studs(GOLDSRC_HULL), height = studs(GOLDSRC_STANDING) },
 		DuckingHullStuds = { width = studs(GOLDSRC_HULL), height = studs(GOLDSRC_DUCKING) },
+		SvAccelerate = GOLDSRC_ACCELERATE,
+		SvAiraccelerate = GOLDSRC_AIRACCELERATE,
+		SvFriction = GOLDSRC_FRICTION,
+		StopspeedUnits = GOLDSRC_STOPSPEED,
 		EdgeFriction = 2,
-		EdgeFrictionMinSpeedStudsPerSecond = studs(GOLDSRC_STOPSPEED),
+		SvMaxSpeedUnits = GOLDSRC_MAXSPEED,
+		WeaponMaxSpeedUnits = GOLDSRC_KNIFE_SPEED,
+		SvGravityUnits = GOLDSRC_GRAVITY,
+		SvMaxVelocityUnits = GOLDSRC_MAXVELOCITY,
+		SvStepSizeUnits = GOLDSRC_STEP,
+		TimeToDuckSeconds = GOLDSRC_TIMETODUCK,
+		DuckSpeedMultiplier = GOLDSRC_DUCKMULT,
+		DuckSlowsMovement = true,
+		AllowBunnyhopping = false,
 		AutoBhop = false,
+		EdgeFrictionMinSpeedStudsPerSecond = studs(GOLDSRC_STOPSPEED),
 		CrouchEnabled = true,
-		DuckCooldownSeconds = 0.2,
+		DuckCooldownSeconds = 0,
 		RankedEligible = true,
-		DescriptionRu = "GoldSrc/CS: бег 250 u/s, прыжок 268 u/s, тайминговый bhop, присед.",
+		DescriptionRu = "CS 1.6: 250 u/s, прыжок 268 u/s, тайминговый bhop, присед, edge friction.",
 	},
 
 	--[=[
-		Parkour variant with ramp/surf support enabled. `RankedEligible` stays
-		false until the surf mechanics and run validation exist, so nothing can
-		be submitted to a leaderboard from a profile that is still approximate.
+		SURF: the same server with sv_airaccelerate raised, which is exactly the
+		one cvar CS surf servers change (100-800) and which also decides how hard
+		an air-strafe turns you. 100 is the common "hard surf" value.
 	]=]
 	CS_PARKOUR_SURF = {
 		Id = "CS_PARKOUR_SURF",
 		DisplayName = "Паркур (surf)",
 		Family = "GoldSrcLike",
 		SimulationRate = 100,
-		MaxSpeedStudsPerSecond = studs(GOLDSRC_MAXSPEED),
-		WalkSpeedStudsPerSecond = studs(GOLDSRC_RUN) * 0.52,
-		StrafeSpeedStudsPerSecond = studs(GOLDSRC_MAXSPEED),
-		GroundAccelerate = 10,
-		GroundFriction = 4,
+		MaxSpeedStudsPerSecond = studs(GOLDSRC_KNIFE_SPEED),
+		WalkSpeedStudsPerSecond = studs(GOLDSRC_KNIFE_SPEED),
+		StrafeSpeedStudsPerSecond = studs(GOLDSRC_KNIFE_SPEED),
+		GroundAccelerate = GOLDSRC_ACCELERATE,
+		GroundFriction = GOLDSRC_FRICTION,
 		StopSpeedStudsPerSecond = studs(GOLDSRC_STOPSPEED),
 		AirAccelerate = 100,
 		AirWishSpeedCapStudsPerSecond = studs(30),
@@ -205,13 +279,26 @@ local MovementProfiles: { [ProfileId]: MovementProfile } = {
 		StepHeightStuds = studs(GOLDSRC_STEP),
 		StandingHullStuds = { width = studs(GOLDSRC_HULL), height = studs(GOLDSRC_STANDING) },
 		DuckingHullStuds = { width = studs(GOLDSRC_HULL), height = studs(GOLDSRC_DUCKING) },
+		SvAccelerate = GOLDSRC_ACCELERATE,
+		SvAiraccelerate = 100,
+		SvFriction = GOLDSRC_FRICTION,
+		StopspeedUnits = GOLDSRC_STOPSPEED,
 		EdgeFriction = 2,
+		SvMaxSpeedUnits = GOLDSRC_MAXSPEED,
+		WeaponMaxSpeedUnits = GOLDSRC_KNIFE_SPEED,
+		SvGravityUnits = GOLDSRC_GRAVITY,
+		SvMaxVelocityUnits = 3500,
+		SvStepSizeUnits = GOLDSRC_STEP,
+		TimeToDuckSeconds = GOLDSRC_TIMETODUCK,
+		DuckSpeedMultiplier = GOLDSRC_DUCKMULT,
+		DuckSlowsMovement = true,
+		AllowBunnyhopping = false,
+		AutoBhop = false,
 		EdgeFrictionMinSpeedStudsPerSecond = studs(GOLDSRC_STOPSPEED),
-		AutoBhop = true,
 		CrouchEnabled = true,
-		DuckCooldownSeconds = 0.2,
+		DuckCooldownSeconds = 0,
 		RankedEligible = false,
-		DescriptionRu = "Учебный surf-профиль. Нерейтинговый до готовности валидации.",
+		DescriptionRu = "Учебный surf-профиль (sv_airaccelerate 100). Нерейтинговый до готовности валидации.",
 	},
 }
 
@@ -346,9 +433,63 @@ function MovementProfiles.get(id: ProfileId): MovementProfile?
 end
 
 --[=[
-	The profile a fresh session starts in. The server owns this decision; the
+	The engine-value view of a profile, in exactly the shape
+	`GoldSrcMovement.MoveVars` expects.
+
+	This is the ONLY conversion from the profile's engine values into the
+	movement module's units, and it deliberately passes the units straight
+	through: GoldSrcMovement works in map units and seconds, so there is nothing
+	to convert here. The studs conversion happens in the Roblox adapter, where
+	velocities cross the boundary -- once, visibly, in one file.
+
+	Keeping this function here (rather than inside the client controller) means
+	the offline tests can build the exact MoveVars the game runs with.
+]=]
+function MovementProfiles.toMoveVars(profile: MovementProfile): {
+	svMaxSpeed: number,
+	weaponMaxSpeed: number,
+	accelerate: number,
+	airaccelerate: number,
+	friction: number,
+	stopspeed: number,
+	edgeFriction: number,
+	gravity: number,
+	maxvelocity: number,
+	duckMultiplier: number,
+	timeToDuck: number,
+	bunnyFactor: number,
+	bunnySlowdown: number,
+	allowBunnyhopping: boolean,
+	jumpGravity: number,
+	jumpHeightUnits: number,
+}
+	return {
+		svMaxSpeed = profile.SvMaxSpeedUnits,
+		weaponMaxSpeed = profile.WeaponMaxSpeedUnits,
+		accelerate = profile.SvAccelerate,
+		airaccelerate = profile.SvAiraccelerate,
+		friction = profile.SvFriction,
+		stopspeed = profile.StopspeedUnits,
+		edgeFriction = profile.EdgeFriction,
+		gravity = profile.SvGravityUnits,
+		maxvelocity = profile.SvMaxVelocityUnits,
+		duckMultiplier = profile.DuckSpeedMultiplier,
+		timeToDuck = profile.TimeToDuckSeconds,
+		bunnyFactor = 1.2,
+		bunnySlowdown = 0.8,
+		allowBunnyhopping = profile.AllowBunnyhopping,
+		jumpGravity = profile.SvGravityUnits,
+		jumpHeightUnits = profile.JumpVelocityStudsPerSecond ^ 2
+			/ (2 * profile.SvGravityUnits)
+			/ STUDS_PER_UNIT,
+	}
+end
+
+--[=[
+	The profile a fresh session starts in. Parkour is the primary mode of this
+	place, so it is the default; the server owns the final decision and the
 	client only reads it.
 ]=]
-MovementProfiles.DefaultProfileId = "RETRO_CAMPAIGN" :: ProfileId
+MovementProfiles.DefaultProfileId = "CS_PARKOUR" :: ProfileId
 
 return MovementProfiles

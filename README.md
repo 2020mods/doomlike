@@ -22,6 +22,8 @@ Two engine-level facts explain every movement complaint this project received:
 
 The design rationale is in **[docs/PHYSICS_FIX_GUIDE.md](docs/PHYSICS_FIX_GUIDE.md)**.
 
+**[docs/CS16_MOVEMENT.md](docs/CS16_MOVEMENT.md)** is the port: both modes now run `pm_shared.cpp` from Counter-Strike 1.6, function by function, with `sv_accelerate 5`, `sv_friction 4`, `sv_stopspeed 75`, `sv_airaccelerate 10`, a 250 u/s knife speed, the 0.4 s duck, the 1.2*maxspeed bunny cap and the 75% jump penalty. The campaign keeps DOOM's aggression by running the SAME code with `sv_accelerate 50` and no stop-speed floor.
+
 **[docs/SPEC_AUDIT.md](docs/SPEC_AUDIT.md)** checks the specification itself against the Quake/GoldSrc/DOOM sources. Six statements in it were wrong (air-cap ratio, Quake unit scale, `sv_maxvelocity` applied to DOOM, one body size for both families, FOV, diagonal clamp) and each one produced a specific "the physics feels wrong" symptom even though the code was faithful to it.
 
 ### Gravity is owned by the project, and set on the client too

@@ -371,15 +371,23 @@ function FirstPersonCameraController._onRenderStep(self: InternalCameraControlle
 	-- Eye offset is a fraction of the CURRENT body: 64/72 of its height for the
 	-- GoldSrc hull, 41/56 for the DOOM marine. Reading the body instead of a
 	-- constant keeps the camera inside the head when the profile swaps the body.
+	-- The eye is view_ofs above the hull CENTRE and the movement controller owns
+	-- it, because it is not a constant: 28 units standing, 12 crouched, and a
+	-- spline between them during the 0.4 s duck. Reading one attribute keeps the
+	-- camera in the head through all three states. The body-height ratio is the
+	-- fallback for the frame before the first simulation step has run.
+	local eyeOffset = rootPart:GetAttribute("DoomlikeEyeOffsetStuds")
 	local bodyHeight = rootPart.Size.Y
-	local eyeRatio = if math.abs(bodyHeight - 72 / 13.2) < 0.05 then (64 / 72) else (41 / 56)
-	if rootPart:GetAttribute("DoomlikeBody") then
-		local ratio = rootPart:GetAttribute("DoomlikeEyeRatio")
-		if typeof(ratio) == "number" then
-			eyeRatio = ratio
+	local eyePosition
+	if typeof(eyeOffset) == "number" then
+		eyePosition = rootPart.Position + Vector3.new(0, eyeOffset, 0)
+	else
+		local eyeRatio = rootPart:GetAttribute("DoomlikeEyeRatio")
+		if typeof(eyeRatio) ~= "number" then
+			eyeRatio = 64 / 72
 		end
+		eyePosition = rootPart.Position + Vector3.new(0, bodyHeight * (eyeRatio - 0.5), 0)
 	end
-	local eyePosition = rootPart.Position + Vector3.new(0, bodyHeight * (eyeRatio - 0.5), 0)
 
 	-- Optional view bobbing (disabled by default so raw movement stays readable).
 	if CameraConfig.ViewBobEnabled and self._isGrounded and self._horizontalSpeed > 1 then

@@ -40,6 +40,7 @@ local SinglePartBody = require(script.Parent:WaitForChild("SinglePartBody"))
 local ScaleConfig = require(configRoot:WaitForChild("ScaleConfig"))
 local DoomMovementMath =
 	require(sharedRoot:WaitForChild("movement"):WaitForChild("DoomMovementMath"))
+local GoldSrcMovement = require(sharedRoot:WaitForChild("movement"):WaitForChild("GoldSrcMovement"))
 local MathUtil = require(sharedRoot:WaitForChild("util"):WaitForChild("MathUtil"))
 
 --[=[
@@ -75,6 +76,8 @@ export type MovementTelemetry = {
 	LastFrameSteps: number,
 	WalkKeyHeld: boolean,
 	JumpHeld: boolean,
+	IsDucking: boolean,
+	JumpStaminaMs: number,
 	-- Yaw in radians, owned by the fixed-step loop (distributed from mouse input).
 	Yaw: number,
 }
@@ -100,6 +103,7 @@ type InputSnapshot = {
 	strafe: number,
 	walkKeyHeld: boolean,
 	jumpHeld: boolean,
+	duckHeld: boolean,
 	textBoxFocused: boolean,
 }
 
@@ -142,6 +146,16 @@ type InternalMovementController = MovementController & {
 	_bodyCollider: any,
 	_singlePartBody: any,
 	_profile: MovementProfiles.MovementProfile,
+	-- The engine-side state: velocities in MAP UNITS, duck/fatigue timers, the
+	-- jump and duck button edges. Everything Roblox-facing converts at the
+	-- boundary; nothing above this line thinks in studs.
+	_engineState: any,
+	_moveVars: any,
+	_hullHeightUnits: number,
+	_duckHeld: boolean,
+	-- Camera eye offset above the hull centre, in STUDDS, refreshed every step
+	-- from the engine's view_ofs.
+	_viewOffsetStuds: number,
 	-- Root -> soles distance for the ACTIVE profile's body. Cached because the
 	-- body is rebuilt from the profile hull on every attach/profile change.
 	_feetOffset: number,
@@ -239,6 +253,13 @@ function DoomMovementController.new(): MovementController
 			_jumpHeld = false,
 			_onStateUpdated = nil,
 			_profile = MovementProfiles.get(DEFAULT_PROFILE) :: MovementProfiles.MovementProfile,
+			_engineState = GoldSrcMovement.newState(0, 0, 0, true),
+			_moveVars = MovementProfiles.toMoveVars(
+				MovementProfiles.get(DEFAULT_PROFILE) :: MovementProfiles.MovementProfile
+			),
+			_hullHeightUnits = GoldSrcMovement.STANDING_HULL,
+			_duckHeld = false,
+			_viewOffsetStuds = GoldSrcMovement.STANDING_VIEW / 13.2,
 			_stepSeconds = 1 / (MovementProfiles.get(DEFAULT_PROFILE) :: any).SimulationRate,
 			_raycastParams = raycastParams,
 			_connections = {},
@@ -370,13 +391,12 @@ function DoomMovementController.AttachCharacter(self: InternalMovementController
 			FeetOffset = self._feetOffset,
 		})
 		if bodyPart then
-			-- Eye position as a fraction of the body height, taken from the
-			-- ACTIVE family: 64/72 for the GoldSrc hull, 41/56 for the DOOM
-			-- marine. The camera reads this instead of a constant.
-			bodyPart:SetAttribute(
-				"DoomlikeEyeRatio",
-				if self._profile.Family == "DoomLike" then 41 / 56 else 64 / 72
-			)
+			-- The eye is view_ofs above the hull CENTRE: 28/72 of the way up a
+			-- standing GoldSrc hull, 12/36 in a duck. The camera reads these two
+			-- attributes; the ratio form is kept because it survives a body
+			-- resize on its own.
+			bodyPart:SetAttribute("DoomlikeEyeRatio", 64 / 72)
+			bodyPart:SetAttribute("DoomlikeEyeOffsetStuds", GoldSrcMovement.STANDING_VIEW / 13.2)
 			bodyPart:SetAttribute("DoomlikeFamily", self._profile.Family)
 		end
 		if bodyPart then
@@ -459,6 +479,7 @@ function DoomMovementController._readInputs(self: InternalMovementController): I
 			strafe = 0,
 			walkKeyHeld = false,
 			jumpHeld = false,
+			duckHeld = false,
 			textBoxFocused = true,
 		}
 	end
@@ -505,6 +526,11 @@ function DoomMovementController._readInputs(self: InternalMovementController): I
 		strafe = strafe,
 		walkKeyHeld = walkKeyHeld,
 		jumpHeld = UserInputService:IsKeyDown(Enum.KeyCode.Space),
+		-- Ctrl is a duck in CS; LeftControl is also the default Roblox crouch
+		-- bind, so muscle memory from either game works.
+		duckHeld = UserInputService:IsKeyDown(Enum.KeyCode.LeftControl)
+			or UserInputService:IsKeyDown(Enum.KeyCode.LeftAlt)
+			or UserInputService:IsKeyDown(Enum.KeyCode.C),
 		textBoxFocused = false,
 	}
 end
@@ -525,6 +551,62 @@ function DoomMovementController._probeGrounded(
 
 	local maxSlopeCos = math.cos(math.rad(MovementConfig.MaxSlopeAngleDeg))
 	return result.Normal.Y >= maxSlopeCos
+end
+
+--[=[
+	PM_Friction's edge probe, verbatim: a trace from the feet, offset 16 units
+	along the direction of travel, straight down 34 units. If it finds nothing,
+	friction is multiplied by edgefriction (2 in CS), which is what makes a player
+	stop at the lip of a ledge instead of drifting over it.
+
+	The engine traces a point hull; this uses a small sphere so a 0.05-stud gap
+	between two brushes does not read as a 2x friction cliff.
+]=]
+function DoomMovementController._probeGroundAhead(
+	self: InternalMovementController,
+	rootPart: BasePart,
+	vxStuds: number,
+	vzStuds: number
+): boolean
+	local speed = math.sqrt(vxStuds * vxStuds + vzStuds * vzStuds)
+	if speed < 1e-3 then
+		return true
+	end
+	local dirX, dirZ = vxStuds / speed, vzStuds / speed
+	local feet = rootPart.Position - Vector3.new(0, self._feetOffset, 0)
+	local origin = feet + Vector3.new(dirX, 0, dirZ) * (16 / 13.2)
+	local result = workspace:Spherecast(
+		origin + Vector3.new(0, 0.05, 0),
+		0.15,
+		Vector3.new(0, -(34 / 13.2), 0),
+		self._raycastParams
+	)
+	return result ~= nil
+end
+
+--[=[
+	PM_UnDuck's headroom test: can the 72-unit standing hull exist at the player's
+	current origin? If a ceiling is closer than the standing height, the player
+	stays in the duck hull -- this is why CS lets you crawl under low geometry and
+	does not pop you into the ceiling when you release Ctrl.
+]=]
+function DoomMovementController._canStand(
+	self: InternalMovementController,
+	rootPart: BasePart
+): boolean
+	local feet = rootPart.Position - Vector3.new(0, self._feetOffset, 0)
+	local standingStuds = (GoldSrcMovement.STANDING_HULL / 13.2) + 0.02
+	local params = RaycastParams.new()
+	params.FilterType = Enum.RaycastFilterType.Exclude
+	params.FilterDescendantsInstances = self._raycastParams.FilterDescendantsInstances
+	params.IgnoreWater = true
+	local hit = workspace:Spherecast(
+		feet + Vector3.new(0, 0.05, 0),
+		self._bodyRadius * 0.8,
+		Vector3.new(0, standingStuds, 0),
+		params
+	)
+	return hit == nil
 end
 
 --[=[
@@ -763,6 +845,24 @@ end
 --[=[
 	One fixed simulation step. `mouseDeltaX/Y` is this step's equal slice of the
 	frame's mouse movement, applied before the wish direction is built.
+
+	The step is the engine's, in the engine's units:
+
+	  * the inputs cross into map units the way the GoldSrc client sends them --
+	    a full key is +-400 (cl_forwardspeed), which PM_CheckParameters turns
+	    into the weapon's max speed; the duck is a BUTTON, and PM_Duck owns the
+	    0.4 s transition and the x0.333 speed multiplier;
+	  * velocities live in map units in `_engineState` and only become studs at
+	    the two places Roblox needs them (the root's velocity and the probes);
+	  * vertical velocity is the engine's: PM_Jump writes it, the ground zeroes
+	    it, and between those Roblox integrates gravity.
+
+	There is no jump buffer and no coyote time any more. Both were invented for a
+	DOOM-derived controller; in CS a jump happens only while the key is down and
+	only when the player is on the ground, and `oldbuttons` makes you release the
+	key before the next one. The campaign keeps its auto-hop by faking that
+	release (profile.AutoBhop), which is the only difference between the modes
+	here.
 ]=]
 function DoomMovementController._simulateStep(
 	self: InternalMovementController,
@@ -777,179 +877,142 @@ function DoomMovementController._simulateStep(
 	end
 	local yaw = if lookSink then lookSink:GetYaw() else 0
 
-	local isGrounded = self:_probeGrounded(rootPart)
-	self._isGrounded = isGrounded
-
-	if isGrounded then
-		self._coyoteTimer = MovementConfig.CoyoteTime
-		if self._airborne then
-			self._airborne = false
-			self._jumpsThisAirborne = 0
-		end
-	else
-		self._coyoteTimer = math.max(0, self._coyoteTimer - dt)
-	end
-
-	-- Auto-bhop: while Space is held the buffer is refreshed every step, so the
-	-- landing frame immediately re-jumps. GoldSrc profiles disable this on
-	-- purpose: a CS hop has to be timed.
-	if self._profile.AutoBhop and self._jumpHeld then
-		self._jumpBufferTimer = MovementConfig.JumpBufferTime
-	else
-		self._jumpBufferTimer = math.max(0, self._jumpBufferTimer - dt)
-	end
-
-	local isRunning = not self._walkHeld
-
 	local profile = self._profile
+	local state = self._engineState
+	local vars = self._moveVars
+	local studsPerUnit = ScaleConfig.StudsPerMapUnit
 
-	-- Wish velocity. The DOOM family uses its defensive speed table (forward and
-	-- strafe differ, giving SR40); the GoldSrc family uses maxspeed on both axes,
-	-- which is what CS does. Both go through the same input mapping.
-	local wishX: number
-	local wishZ: number
-	local wishSpeedRaw: number
-	if profile.Family == "GoldSrcLike" then
-		local inputLen = math.sqrt(
-			self._forwardInput * self._forwardInput + self._strafeInput * self._strafeInput
-		)
-		local speed = profile.MaxSpeedStudsPerSecond
-		if self._walkHeld then
-			speed = profile.WalkSpeedStudsPerSecond
-		end
-		if inputLen > 1e-9 then
-			local scale = math.min(1, 1 / inputLen)
-			local fwd = self._forwardInput * scale
-			local str = self._strafeInput * scale
-			local sinYaw, cosYaw = math.sin(yaw), math.cos(yaw)
-			wishX = (-sinYaw * fwd + cosYaw * str) * speed
-			wishZ = (-cosYaw * fwd - sinYaw * str) * speed
-			wishSpeedRaw = speed
-		else
-			wishX, wishZ, wishSpeedRaw = 0, 0, 0
-		end
-	else
-		wishX, wishZ, wishSpeedRaw = DoomMovementMath.computeWishVelocity(
-			self._forwardInput,
-			self._strafeInput,
-			yaw,
-			isRunning,
-			MovementConfig
-		)
+	-- Roblox yaw (0 = -Z) -> GoldSrc yaw (0 = +X): gs = roblox + 90 degrees.
+	-- Getting this wrong turns every air-strafe into a ground-speed strafe.
+	local gsYaw = yaw + math.pi / 2
+
+	-- 1. Ground, edge and headroom probes, all in studs.
+	local isGrounded = self:_probeGrounded(rootPart)
+	local groundAhead = isGrounded and self:_probeGroundAhead(rootPart, self._vx, self._vz)
+	local canStand = self:_canStand(rootPart)
+
+	self._isGrounded = isGrounded
+	if isGrounded and self._airborne then
+		self._airborne = false
+		self._jumpsThisAirborne = 0
 	end
 
-	-- Edge detection is the Roblox adapter's job; the math only consumes a flag.
-	local edgeActive = false
-	if profile.Family == "GoldSrcLike" and isGrounded and profile.EdgeFriction > 1 then
-		local speedNow = math.sqrt(self._vx * self._vx + self._vz * self._vz)
-		if speedNow > profile.EdgeFrictionMinSpeedStudsPerSecond then
-			local feet = rootPart.Position - Vector3.new(0, self._feetOffset, 0)
-			local ahead = 0.55
-			local dirX = if speedNow > 0 then self._vx / speedNow else 0
-			local dirZ = if speedNow > 0 then self._vz / speedNow else 0
-			local downOrigin = feet + Vector3.new(dirX * ahead, 0.35, dirZ * ahead)
-			local groundHit = workspace:Raycast(
-				downOrigin,
-				Vector3.new(0, -(MovementConfig.MaxStepHeight + 0.5), 0),
-				self._raycastParams
+	-- 2. Build the command exactly as the client does: +-400 per key.
+	-- A pressed duck multiplies BOTH horizontal axes by PLAYER_DUCKING_MULTIPLIER
+	-- inside PM_Duck, so the raw +-400 is what has to be sent.
+	local cmd = {
+		forward = self._forwardInput * 400,
+		side = self._strafeInput * 400,
+		yaw = gsYaw,
+		jump = self._jumpHeld,
+		duck = self._duckHeld,
+	}
+
+	-- 3. Auto-bhop (campaign only): fake a key release on the landing frame so
+	-- PM_Jump's oldbuttons gate lets the jump through. A CS hop cannot use this;
+	-- that is the whole skill.
+	if profile.AutoBhop and self._jumpHeld and isGrounded then
+		state.jumpHeldLastStep = false
+	end
+
+	local world = {
+		onGround = isGrounded,
+		groundAhead = if isGrounded then groundAhead else false,
+		canStand = canStand,
+	}
+
+	local result = GoldSrcMovement.step(state, cmd, vars, world, dt)
+	state = result.state
+	self._engineState = state
+	self._hullHeightUnits = result.hullHeightUnits
+	self._lastModel = if isGrounded then "GoldSrcGround" else "GoldSrcAir"
+
+	-- 4. Duck transition: the engine moves the origin, not the body. On the
+	-- frame the hull changes size the feet stay put and the centre shifts 18
+	-- units (1.3636 studs). Skipping this makes the player sink into the floor
+	-- when crouching and clip the ceiling when standing up.
+	local originShiftStuds = result.events.duckOriginDeltaUnits * studsPerUnit
+	if originShiftStuds ~= 0 then
+		local shifted = rootPart.Position + Vector3.new(0, originShiftStuds, 0)
+		rootPart.CFrame = CFrame.new(shifted) * CFrame.Angles(0, yaw, 0)
+		if self._singlePartBody then
+			self._singlePartBody:SetHeight(
+				result.hullHeightUnits * studsPerUnit,
+				result.hullHeightUnits * studsPerUnit * 0.5
 			)
-			edgeActive = groundHit == nil
+			self._feetOffset = result.hullHeightUnits * studsPerUnit * 0.5
 		end
 	end
 
-	local modeResult = DoomMovementMath.stepMode(
-		profile,
-		self._vx,
-		self._vz,
-		wishX,
-		wishZ,
-		wishSpeedRaw,
-		isGrounded,
-		dt,
-		{ isNearEdge = edgeActive, frictionMultiplier = profile.EdgeFriction }
-	)
-	local nextVx, nextVz = modeResult.vx, modeResult.vz
-	self._lastModel = modeResult.Model
-
-	-- Air diagnostics for the HUD (cheap: same inputs, one extra pure call).
-	if not isGrounded then
-		local wishX, wishZ = DoomMovementMath.computeWishVelocity(
-			self._forwardInput,
-			self._strafeInput,
-			yaw,
-			isRunning,
-			MovementConfig
-		)
-		local diag =
-			DoomMovementMath.stepAirAccelerate(nextVx, nextVz, wishX, wishZ, MovementConfig, dt)
-		self._airAddSpeed = diag.addSpeed
-		self._airAccelSpeed = diag.accelSpeed
-		self._airWishSpeedCapped = diag.wishSpeedCapped
-		self._airCurrentSpeed = diag.currentSpeed
-		self._airBlocked = diag.blocked
-		-- "Air-strafing" = the Quake pattern: no forward input, a side input, and
-		-- the accelerate step still added speed.
-		self._isAirStrafing = diag.accelSpeed > 0
-			and self._forwardInput == 0
-			and self._strafeInput ~= 0
-	else
-		self._isAirStrafing = false
-		self._airAddSpeed = 0
-		self._airAccelSpeed = 0
-		self._airBlocked = false
+	-- 5. The jump: one exact impulse, written straight into vertical velocity.
+	local currentVy = rootPart.AssemblyLinearVelocity.Y
+	local nextVy = currentVy
+	if result.events.jumped then
+		nextVy = state.vz * studsPerUnit
+		self._speedAtJumpStart = math.sqrt(self._vx * self._vx + self._vz * self._vz)
+		self._jumpsThisAirborne += 1
+		self._airborne = true
+		self._isGrounded = false
 	end
 
-	local targetPosition = rootPart.Position
+	-- 6. Horizontal velocity in studs, and the Roblox-side obstacles.
+	local nextVx = state.vx * studsPerUnit
+	local nextVz = state.vy * studsPerUnit
+
+	-- The horizontal axes: engine +X is Roblox -Z, engine +Y is Roblox +X.
+	-- Applying the engine vector without this swap makes WASD strafe-relative.
+	local worldVx = nextVz
+	local worldVz = nextVx
+
 	if isGrounded then
-		local stepDelta = self:_tryStepUp(rootPart, nextVx, nextVz)
+		local stepDelta = self:_tryStepUp(rootPart, worldVx, worldVz)
 		if stepDelta then
-			-- Small epsilon so the character lands on the surface, not inside it.
-			targetPosition += Vector3.new(0, stepDelta + 0.02, 0)
+			rootPart.CFrame = rootPart.CFrame + Vector3.new(0, stepDelta + 0.02, 0)
 		else
-			nextVx, nextVz = self:_resolveWallSlides(rootPart, nextVx, nextVz, dt)
-			-- Descending a staircase: snap down to the tread instead of falling.
+			worldVx, worldVz = self:_resolveWallSlides(rootPart, worldVx, worldVz, dt)
 			local stepDown = self:_tryStepDown(rootPart)
 			if stepDown then
-				targetPosition += Vector3.new(0, stepDown, 0)
+				rootPart.CFrame = rootPart.CFrame + Vector3.new(0, stepDown, 0)
 			end
 		end
 	else
-		nextVx, nextVz = self:_resolveWallSlides(rootPart, nextVx, nextVz, dt)
+		worldVx, worldVz = self:_resolveWallSlides(rootPart, worldVx, worldVz, dt)
 	end
 
-	self._vx = nextVx
-	self._vz = nextVz
+	-- Convert back to engine axes for the state so the next step starts from
+	-- whatever the collision resolution actually allowed.
+	state.vx = worldVz / studsPerUnit
+	state.vy = worldVx / studsPerUnit
 
-	local nextVy = rootPart.AssemblyLinearVelocity.Y
-	local horizontalSpeed = math.sqrt(nextVx * nextVx + nextVz * nextVz)
+	self._vx = worldVx
+	self._vz = worldVz
 
-	if MovementConfig.JumpEnabled and self._jumpBufferTimer > 0 and self._coyoteTimer > 0 then
-		if not self._airborne then
-			self._speedAtJumpStart = horizontalSpeed
-			self._jumpsThisAirborne = 0
-		end
+	self._airAddSpeed = result.airAddSpeed * studsPerUnit
+	self._airAccelSpeed = result.airAccelSpeed * studsPerUnit
+	self._airWishSpeedCapped = if result.airAddSpeed > 0
+		then (result.airAddSpeed + result.airAccelSpeed) * studsPerUnit
+		else 0
+	self._isAirStrafing = result.airAccelSpeed > 0
+		and self._forwardInput == 0
+		and self._strafeInput ~= 0
 
-		nextVy = profile.JumpVelocityStudsPerSecond
-		self._jumpBufferTimer = 0
-		self._coyoteTimer = 0
-		self._isGrounded = false
-		self._airborne = true
-		self._jumpsThisAirborne += 1
-
-		-- Track the speed difference between consecutive bhops, which is the
-		-- number the acceptance criteria in spec 3.6 talk about.
-		self._lastJumpSpeedGain = if self._jumpsThisAirborne > 1
-			then horizontalSpeed - self._speedAtJumpStart
-			else 0
-	end
-
-	rootPart.AssemblyLinearVelocity = Vector3.new(nextVx, nextVy, nextVz)
-
-	-- Keep the character root upright and aligned with the look yaw.
-	rootPart.CFrame = CFrame.new(targetPosition) * CFrame.Angles(0, yaw, 0)
+	rootPart.AssemblyLinearVelocity = Vector3.new(worldVx, nextVy, worldVz)
+	rootPart.CFrame = CFrame.new(rootPart.Position) * CFrame.Angles(0, yaw, 0)
 	rootPart.AssemblyAngularVelocity = Vector3.zero
+
 	if self._bodyCollider then
 		self._bodyCollider:Sync(rootPart, self._feetOffset)
+	end
+
+	-- 7. The camera reads this: view_ofs above the hull centre, in studs.
+	-- Standing 28/72 of the way up a 72-unit hull is 0.3889 -> the eye sits
+	-- 2.121 studs above a 5.4545-stud body, i.e. 64 units above the soles.
+	local eyeUnits = result.viewOffsetUnits
+	self._viewOffsetStuds = eyeUnits * studsPerUnit
+	if rootPart:GetAttribute("DoomlikeBody") then
+		rootPart:SetAttribute("DoomlikeEyeOffsetStuds", self._viewOffsetStuds)
+		rootPart:SetAttribute("DoomlikeFamily", profile.Family)
+		rootPart:SetAttribute("DoomlikeEyeRatio", (eyeUnits / result.hullHeightUnits) + 0.5)
 	end
 end
 
@@ -975,10 +1038,7 @@ function DoomMovementController._onPreSimulation(self: InternalMovementControlle
 	self._strafeInput = snapshot.strafe
 	self._walkHeld = snapshot.walkKeyHeld
 	self._jumpHeld = snapshot.jumpHeld
-
-	if snapshot.jumpHeld then
-		self._jumpBufferTimer = MovementConfig.JumpBufferTime
-	end
+	self._duckHeld = snapshot.duckHeld
 
 	-- Accumulate the frame's mouse delta so nothing is lost on frames that run
 	-- zero steps (for example when the renderer is faster than 120 Hz).
@@ -1025,6 +1085,15 @@ function DoomMovementController._setProfileInternal(
 	profile: MovementProfiles.MovementProfile
 )
 	self._profile = profile
+	self._moveVars = MovementProfiles.toMoveVars(profile)
+	-- A profile swap mid-run changes hull, jump and friction, so the engine
+	-- state must not carry a half-finished duck or a stale fatigue timer into
+	-- the new rules.
+	local wasGrounded = self._engineState ~= nil and self._engineState.onGround
+	self._engineState = GoldSrcMovement.newState(0, 0, 0, wasGrounded)
+	self._hullHeightUnits = GoldSrcMovement.STANDING_HULL
+	self._vx = 0
+	self._vz = 0
 	self._stepSeconds = 1 / profile.SimulationRate
 	self._fixedStepOptions = MathUtil.createFixedStepOptions(
 		self._stepSeconds,
@@ -1056,7 +1125,11 @@ function DoomMovementController.GetTelemetry(self: InternalMovementController): 
 	local yaw = if self._lookSink then self._lookSink:GetYaw() else 0
 	return {
 		HorizontalSpeed = speed,
-		HorizontalSpeedQuakeUnits = speed * ScaleConfig.QuakeUnitsPerStud,
+		-- The HUD's "u/s" readout: studs back into ENGINE units. 1 unit is
+		-- 1/13.2 stud, so at 250 u/s the number says 250.
+		HorizontalSpeedQuakeUnits = speed * ScaleConfig.MapUnitsPerStud,
+		IsDucking = self._engineState ~= nil and self._engineState.ducked,
+		JumpStaminaMs = if self._engineState ~= nil then self._engineState.staminaMs else 0,
 		ForwardInput = self._forwardInput,
 		StrafeInput = self._strafeInput,
 		IsGrounded = self._isGrounded,

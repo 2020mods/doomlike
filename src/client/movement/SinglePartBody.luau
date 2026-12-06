@@ -52,6 +52,12 @@ export type BodyConfig = {
 
 export type SinglePartBody = {
 	Apply: (self: SinglePartBody, character: Model, config: BodyConfig) -> BasePart?,
+	-- Duck / unduck: the GoldSrc hull is 72 tall standing and 36 crouched, and
+	-- the body part IS the collision hull, so it has to change with the state.
+	-- `centreAboveFeet` is how far the origin sits above the soles; the caller
+	-- keeps the soles where they are and moves the centre, exactly as
+	-- PM_Duck/PM_UnDuck do with the origin.
+	SetHeight: (self: SinglePartBody, height: number, centreAboveFeet: number) -> (),
 	Restore: (self: SinglePartBody) -> (),
 	GetBody: (self: SinglePartBody) -> BasePart?,
 }
@@ -187,6 +193,33 @@ function SinglePartBody.Apply(
 	self._character = character
 	self._body = body
 	return body
+end
+
+--[=[
+	Resizes the body in place. The caller has already moved the origin so that
+	the SOLES are unchanged; this only changes the box around it.
+
+	`centreAboveFeet` is otherwise unused, but it is passed explicitly rather than
+	derived from `height * 0.5` so a future asymmetric hull (a GoldSrc crouch hull
+	is symmetric, but a prone hull would not be) cannot silently drift.
+]=]
+function SinglePartBody.SetHeight(
+	self: InternalSinglePartBody,
+	height: number,
+	centreAboveFeet: number
+): ()
+	local body = self._body
+	if not body or self._destroyed then
+		return
+	end
+	_ = centreAboveFeet
+	local size = body.Size
+	if math.abs(size.Y - height) < 1e-4 then
+		return
+	end
+	-- Size first, then the position: resizing a part around its centre would
+	-- move the soles, and the caller has already placed the centre.
+	body.Size = Vector3.new(size.X, height, size.Z)
 end
 
 function SinglePartBody.Restore(self: InternalSinglePartBody)
