@@ -100,6 +100,20 @@ export type MovementConfigType = {
 	CrouchEnabled: boolean,
 	Gravity: number,
 
+	-- R6 geometry: distance from HumanoidRootPart centre down to the soles.
+	FeetOffset: number,
+	-- Vertical resolution of the step-up height scan (studs of lift per sample)
+	-- and the smallest riser worth snapping onto.
+	StepProbeLift: number,
+	StepProbeSamples: number,
+	StepProbeMinStep: number,
+	-- Distance the step-up scan reaches forward from the character's centre. It
+	-- must clear the R6 torso half-depth (~1.0 stud) so a step is noticed while
+	-- touching it, but stay short so the character does not pop up early.
+	StepProbeDistance: number,
+	-- Enables snapping down onto stairs instead of briefly going airborne.
+	StepDownEnabled: boolean,
+
 	-- Collision probing (studs).
 	CollisionRadius: number,
 	GroundProbeDistance: number,
@@ -107,7 +121,6 @@ export type MovementConfigType = {
 	MaxWallSlideIterations: number,
 	MaxSlopeAngleDeg: number,
 	MaxStepHeight: number,
-	StepProbeDistance: number,
 	StepHeightMapUnits: number,
 
 	MaxDeltaTime: number,
@@ -216,30 +229,60 @@ local MovementConfig: MovementConfigType = {
 	AutoBhopEnabled = true,
 	--[=[
 		spec 3.1 item 5: jumping is a CUSTOM ADAPTATION, not a DOOM value.
-		Classic DOOM has no jump at all. Sized against the R6 rig (5 studs tall:
-		the jump apex is ~1.3 character heights, like a Doomguy-hops-a-ledge feel)
-		using v = sqrt(2 * g * h) with Roblox gravity 196.2:
-		    h = 9.0 studs  ->  v = 59.43 studs/s
-		    air time       = 0.606 s
-		    flat jump reach = 0.606 * 48.61 = 29.4 studs at full run speed
+		Classic DOOM has no jump at all. Sized from v = sqrt(2 * g * h) with
+		Roblox gravity 196.2, using a 4.5-stud apex (~0.9 character heights on the
+		5-stud R6 rig, so a jump clears a low ledge and nothing more):
+		    h = 4.5 studs  ->  v = 42.02 studs/s
+		    air time       = 0.428 s
+		    flat reach     = 0.428 * 48.61 = 20.8 studs at full run speed
 		Doom's own vertical launch constant is 8 map units/tic = 23.3 studs/s,
 		which only clears 1.4 studs and is not playable in Roblox.
+
+		The apex was previously 9 studs; it was halved after in-Studio testing
+		because a 1.8-character-height hop read as floaty rather than DOOM-like.
 	]=]
-	JumpVelocity = math.sqrt(2 * 196.2 * 9.0),
+	JumpVelocity = math.sqrt(2 * 196.2 * 4.5),
 	CoyoteTime = 0.09,
 	JumpBufferTime = 0.10,
 	CrouchEnabled = false,
 	Gravity = 196.2,
 
-	-- R6 geometry: HumanoidRootPart centre sits ~3.0 studs above the floor.
+	-- R6 geometry: HumanoidRootPart centre sits ~3.0 studs above the soles.
+	FeetOffset = 3.0,
+	-- The scan samples height every MaxStepHeight/Samples studs (~0.083 at 12),
+	-- which resolves any plausible riser; Lift keeps the lowest ray just clear of
+	-- the floor the character is standing on.
+	StepProbeLift = 0.01,
+	StepProbeSamples = 12,
+	StepProbeMinStep = 0.08,
+	-- 1.0 (torso half-depth) + ~0.45 studs of lead: at 48.6 studs/s a 120 Hz step
+	-- advances 0.405 studs, so one step of warning is enough and the lift is not
+	-- visible before contact.
+	StepProbeDistance = 1.45,
+	StepDownEnabled = true,
+
 	CollisionRadius = 1.5,
 	GroundProbeDistance = 2.25,
 	WallProbeLookahead = 0.35,
 	MaxWallSlideIterations = 3,
 	MaxSlopeAngleDeg = 46,
-	-- DOOM's step-up behaves like 24 map units = 2.0 studs.
-	MaxStepHeight = 24 / MU,
-	StepProbeDistance = 1.8,
+	--[=[
+		Automatic step-up height (spec section 2, "Шаг-ступенька").
+
+		The spec explicitly overrides the raw conversion here: DOOM's traverse
+		limit is 24 map units, which at 12 mu/stud would be 2.0 studs, and the
+		spec states that is "слишком высоко для Roblox (можно зашагнуть на ящики)"
+		and asks for 0.5-1.0 studs. We take the top of that range so curbs, low
+		platform lips and small stairs still feel automatic while 2-stud crates
+		require a jump.
+
+		MaxStepHeightMapUnits keeps the original figure visible for reference.
+	]=]
+	MaxStepHeight = 1.0,
+	-- 1.0 (torso half-depth) + ~0.45 studs of lead: at 48.6 studs/s a 120 Hz step
+	-- advances 0.405 studs, so one step of warning is enough and the lift is not
+	-- visible before contact.
+	StepProbeDistance = 1.45,
 	StepHeightMapUnits = 24,
 
 	MaxDeltaTime = 0.25,

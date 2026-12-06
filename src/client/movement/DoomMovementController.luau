@@ -137,6 +137,7 @@ type InternalMovementController = MovementController & {
 		vx: number,
 		vz: number
 	) -> number?,
+	_tryStepDown: (self: InternalMovementController, rootPart: BasePart) -> number?,
 	_resolveWallSlides: (
 		self: InternalMovementController,
 		rootPart: BasePart,
@@ -158,6 +159,17 @@ local DoomMovementController = {}
 DoomMovementController.__index = DoomMovementController
 
 local FIXED_STEP = 1 / MovementConfig.FixedStepHz
+
+-- Step probe resolution lives in MovementConfig so it can be tuned without
+-- touching this file.
+local STEP_PROBE_SAMPLES = MovementConfig.StepProbeSamples
+local STEP_PROBE_LIFT = MovementConfig.StepProbeLift
+local STEP_PROBE_MIN_STEP = MovementConfig.StepProbeMinStep
+-- How far past the blocking face the downward probe looks for the tread. Must be
+-- shorter than the shallowest tread we expect to walk on (1.0 stud in the arena).
+local TREAD_CLEARANCE = 0.35
+-- Full R6 stature: FeetOffset (root -> soles) plus the head above the root.
+local R6_BODY_HEIGHT = MovementConfig.FeetOffset + 2.0
 
 function DoomMovementController.new(): MovementController
 	local raycastParams = RaycastParams.new()
@@ -382,8 +394,33 @@ function DoomMovementController._probeGrounded(
 end
 
 --[=[
-	GZDoom-style step-up: probe low for a near-vertical face, confirm headroom,
-	then raycast down onto the top surface for the exact height.
+	Automatic step-up (spec section 2, "Шаг-ступенька").
+
+	Why a height scan and not a sphere sweep
+	----------------------------------------
+	A spherecast whose centre sits just above the soles always overlaps the floor
+	the character is standing on, so it reports a hit at distance zero and the
+	step-up either never fires or fires on flat ground. That was a real bug in the
+	previous two revisions of this function; it also started its probe at
+	`feet + 0.6`, which silently ignored every step shorter than 0.6 studs.
+
+	This version casts a fan of horizontal rays from the soles upwards:
+
+	    for each sample height h in [0, MaxStepHeight]:
+	        cast a ray forward from feet + h
+	        record whether it is blocked
+
+	  * blocked all the way to the top  -> wall, not a step  -> nil
+	  * clear at some height            -> the obstacle ends there; the step top is
+	                                       at or below it, so raycast down onto the
+	                                       actual surface and use that exact height
+	  * clear everywhere                -> nothing to step onto     -> nil
+
+	The scan is monotonic: as soon as a ray is clear, everything above it is too
+	(rays are horizontal and the obstacle is a solid), so the first clear sample
+	gives an upper bound for the step height without needing a binary search.
+
+	Returns the exact height of the surface to snap onto, or nil.
 ]=]
 function DoomMovementController._tryStepUp(
 	self: InternalMovementController,
@@ -400,51 +437,118 @@ function DoomMovementController._tryStepUp(
 	local dirZ = vz / speed
 	local dir = Vector3.new(dirX, 0, dirZ)
 
-	-- R6 feet sit ~3.0 studs below HumanoidRootPart centre.
-	local feetY = rootPart.Position.Y - 3.0
-	local lowOrigin = Vector3.new(rootPart.Position.X, feetY + 0.6, rootPart.Position.Z)
+	local feetY = rootPart.Position.Y - MovementConfig.FeetOffset
+	local probeDistance = MovementConfig.StepProbeDistance
 
-	local lowHit =
-		workspace:Raycast(lowOrigin, dir * MovementConfig.StepProbeDistance, self._raycastParams)
-	if not lowHit then
+	local maxStep = MovementConfig.MaxStepHeight
+	local sampleCount = STEP_PROBE_SAMPLES
+	local clearHeight: number? = nil
+	-- Distance to the nearest blocked sample. Everything beyond it is already on
+	-- top of the obstacle, which is exactly where the tread is.
+	local blockDistance = probeDistance
+
+	for sample = 0, sampleCount do
+		local height = maxStep * (sample / sampleCount)
+		local origin =
+			Vector3.new(rootPart.Position.X, feetY + height + STEP_PROBE_LIFT, rootPart.Position.Z)
+		local hit = workspace:Raycast(origin, dir * probeDistance, self._raycastParams)
+		if not hit then
+			clearHeight = height
+			break
+		end
+		blockDistance = math.min(blockDistance, hit.Distance)
+	end
+
+	-- Blocked at every sampled height up to MaxStepHeight: this is a wall (or an
+	-- obstacle taller than we are allowed to climb), so do not step up.
+	if not clearHeight then
 		return nil
 	end
 
-	-- Ignore walkable ramps/slopes; only step up near-vertical ledges.
+	-- Clear at the very first sample means there is nothing in front at all.
+	if clearHeight < STEP_PROBE_MIN_STEP then
+		return nil
+	end
+
+	-- Find the actual top surface just past where the lowest blocked ray stopped.
+	-- The offset must stay well inside one tread, otherwise narrow staircases
+	-- (1-stud treads in the test arena) are missed and the drop lands back on the
+	-- floor in front of the step.
+	local dropDistance = math.min(blockDistance + TREAD_CLEARANCE, probeDistance)
+	local downOrigin = Vector3.new(
+		rootPart.Position.X + dirX * dropDistance,
+		feetY + maxStep + 0.4,
+		rootPart.Position.Z + dirZ * dropDistance
+	)
+	local surfaceHit =
+		workspace:Raycast(downOrigin, Vector3.new(0, -(maxStep + 0.8), 0), self._raycastParams)
+	if not surfaceHit then
+		return nil
+	end
+
 	local maxSlopeCos = math.cos(math.rad(MovementConfig.MaxSlopeAngleDeg))
-	if lowHit.Normal.Y >= maxSlopeCos then
+	if surfaceHit.Normal.Y < maxSlopeCos then
 		return nil
 	end
 
-	-- Confirm the space one MaxStepHeight above the feet is clear.
-	local highOrigin = Vector3.new(
-		rootPart.Position.X,
-		feetY + MovementConfig.MaxStepHeight + 0.5,
-		rootPart.Position.Z
-	)
-	local highHit = workspace:Raycast(
-		highOrigin,
-		dir * (MovementConfig.StepProbeDistance + 0.4),
-		self._raycastParams
-	)
-	if highHit then
+	local stepHeight = surfaceHit.Position.Y - feetY
+	if stepHeight <= 0.02 or stepHeight > maxStep + 1e-3 then
 		return nil
 	end
 
-	-- Raycast down onto the step's top surface to find the exact height.
-	local downOrigin = highOrigin + dir * (lowHit.Distance + 0.35)
-	local downHit = workspace:Raycast(
-		downOrigin,
-		Vector3.new(0, -(MovementConfig.MaxStepHeight + 0.6), 0),
-		self._raycastParams
-	)
-	if not downHit or downHit.Normal.Y < maxSlopeCos then
+	-- Confirm the whole R6 body fits on the new surface, not just its centre.
+	local headroomOrigin =
+		Vector3.new(surfaceHit.Position.X, surfaceHit.Position.Y + 0.1, surfaceHit.Position.Z)
+	local headroomHit =
+		workspace:Raycast(headroomOrigin, Vector3.new(0, R6_BODY_HEIGHT, 0), self._raycastParams)
+	if headroomHit then
 		return nil
 	end
 
-	local stepHeight = downHit.Position.Y - feetY
-	if stepHeight > 0.05 and stepHeight <= MovementConfig.MaxStepHeight then
-		return stepHeight
+	return stepHeight
+end
+
+--[=[
+	Step-down snap.
+
+	Without this, walking DOWN a staircase makes the character briefly airborne on
+	every tread: the ground probe misses, the controller drops into the air branch,
+	and descending feels like falling. DOOM has no such problem because floor height
+	is resolved continuously.
+
+	When grounded and moving, we look for the floor just below the soles and snap
+	the root down onto it, as long as the drop is no deeper than MaxStepHeight. A
+	plain downward ray is used rather than a spherecast, because a sphere centred
+	near the soles overlaps the floor it is standing on and would always hit.
+
+	Returns the vertical offset to apply (negative), or nil.
+]=]
+function DoomMovementController._tryStepDown(
+	self: InternalMovementController,
+	rootPart: BasePart
+): number?
+	if not MovementConfig.StepDownEnabled then
+		return nil
+	end
+
+	local feetY = rootPart.Position.Y - MovementConfig.FeetOffset
+	local origin = Vector3.new(rootPart.Position.X, feetY + 0.25, rootPart.Position.Z)
+	local snapDistance = MovementConfig.MaxStepHeight + 0.6
+
+	local hit = workspace:Raycast(origin, Vector3.new(0, -snapDistance, 0), self._raycastParams)
+	if not hit then
+		return nil
+	end
+
+	local maxSlopeCos = math.cos(math.rad(MovementConfig.MaxSlopeAngleDeg))
+	if hit.Normal.Y < maxSlopeCos then
+		return nil
+	end
+
+	local drop = hit.Position.Y - feetY
+	-- Only snap for genuine small drops; a real ledge must stay a real fall.
+	if drop < -0.02 and drop >= -MovementConfig.MaxStepHeight then
+		return drop
 	end
 
 	return nil
@@ -581,9 +685,15 @@ function DoomMovementController._simulateStep(
 	if isGrounded then
 		local stepDelta = self:_tryStepUp(rootPart, nextVx, nextVz)
 		if stepDelta then
-			targetPosition += Vector3.new(0, stepDelta + 0.05, 0)
+			-- Small epsilon so the character lands on the surface, not inside it.
+			targetPosition += Vector3.new(0, stepDelta + 0.02, 0)
 		else
 			nextVx, nextVz = self:_resolveWallSlides(rootPart, nextVx, nextVz, dt)
+			-- Descending a staircase: snap down to the tread instead of falling.
+			local stepDown = self:_tryStepDown(rootPart)
+			if stepDown then
+				targetPosition += Vector3.new(0, stepDown, 0)
+			end
 		end
 	else
 		nextVx, nextVz = self:_resolveWallSlides(rootPart, nextVx, nextVz, dt)

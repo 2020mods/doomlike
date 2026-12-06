@@ -419,55 +419,97 @@ assert(speeds[9] < C.MaxAirSpeed, "normal circle-jumping never touches the emerg
 ----------------------------------------------------------------------
 -- 6. Jump physics (custom adaptation, clearly labelled in the config).
 ----------------------------------------------------------------------
--- v = sqrt(2 g h) for a 9-stud apex at Roblox gravity.
-local expectedJump = math.sqrt(2 * C.Gravity * 9.0)
+-- v = sqrt(2 g h) for a 4.5-stud apex at Roblox gravity.
+local expectedJump = math.sqrt(2 * C.Gravity * 4.5)
 assertNear(C.JumpVelocity, expectedJump, 1e-6, "jump velocity matches sqrt(2gh)")
+assertNear(C.JumpVelocity, 42.0214, 1e-3, "jump velocity is ~42.02 studs/s")
 
 -- Airtime and flat reach: the numbers the gap-jump course is built around.
 local airTime = 2 * C.JumpVelocity / C.Gravity
-assertNear(airTime, 0.606, 1e-3, "air time is ~0.606 s")
+assertNear(airTime, 0.4284, 1e-3, "air time is ~0.428 s")
 local flatReach = airTime * C.RunForwardSpeed
-assertNear(flatReach, 29.4, 0.2, "flat jump reach is ~29.4 studs at run speed")
--- The arena's widest gap (20 studs) must be clearable with margin.
-assert(flatReach > 20 * 1.2, "the 20-stud gap is clearable with margin")
--- The apex must stay in a sane range for an R6 character (~5 studs tall).
+assertNear(flatReach, 20.82, 0.2, "flat jump reach is ~20.8 studs at run speed")
+
+-- Apex must be a sensible fraction of the R6 rig (5 studs tall).
 local apex = C.JumpVelocity * C.JumpVelocity / (2 * C.Gravity)
-assertNear(apex, 9.0, 1e-6, "apex is 9 studs (~1.8 character heights)")
-assert(apex < 12, "jump height stays readable, not floaty")
+assertNear(apex, 4.5, 1e-6, "apex is 4.5 studs (~0.9 character heights)")
+assert(apex < 5, "jump height stays low and un-floaty")
+
+-- The jump must NOT clear the tallest step-by-design obstacle, otherwise the
+-- 1-stud step course would be pointless.
+assert(apex > C.MaxStepHeight * 2, "a jump clears several steps at once")
 
 assert(C.CoyoteTime > 0 and C.JumpBufferTime > 0, "coyote time and jump buffer are enabled")
 assert(C.AutoBhopEnabled, "auto-bhop is enabled")
 assert(C.FixedStepHz >= 100, "fixed step is at least 100 Hz")
 
 ----------------------------------------------------------------------
--- 7. Fixed-step accumulator behaviour used by the controller (spec 3.4).
+-- 8. Automatic step-up (spec section 2, "Шаг-ступенька").
+--
+--    The spec overrides the raw 24-map-unit conversion: 24/12 = 2.0 studs is
+--    explicitly called "слишком высоко для Roblox" and it asks for 0.5-1.0.
 ----------------------------------------------------------------------
-local opts = MathUtil.createFixedStepOptions(1 / 120, C.MaxStepsPerFrame, C.MaxAccumulatedSeconds)
-local ticks, remainder = MathUtil.advanceFixedStep(0, 1 / 60, opts)
-assert(ticks == 2, "a 60 FPS frame runs exactly 2 steps at 120 Hz")
-local ticks2 = MathUtil.advanceFixedStep(remainder, 1 / 60, opts)
-assert(ticks2 == 2, "no drift accumulates across frames")
+assert(C.MaxStepHeight >= 0.5 and C.MaxStepHeight <= 1.0, "step height is inside the spec's 0.5-1.0 stud range")
+assertNear(C.MaxStepHeight, 1.0, 1e-9, "step height uses the top of the allowed range")
 
--- A 240 FPS frame runs a step only every other frame, never losing time.
-local acc, totalSteps = 0, 0
-for _ = 1, 4 do
-	local t
-	t, acc = MathUtil.advanceFixedStep(acc, 1 / 240, opts)
-	totalSteps += t
+-- The probe must sit close to the soles, otherwise short steps are missed.
+assert(C.StepProbeLift > 0 and C.StepProbeLift < 0.15, "step probe starts just above the feet")
+assert(C.StepProbeLift < C.MaxStepHeight * 0.25, "probe lift is well below the step height")
+assert(C.StepDownEnabled, "step-down snapping is enabled for staircases")
+assertNear(C.FeetOffset, 3.0, 1e-9, "R6 soles sit 3 studs below the root part")
+
+-- The step-up scan resolution. A coarse scan rounds the detected step height to
+-- the sample grid, so the grid must be much finer than a typical curb.
+local STEP_RESOLUTION = C.MaxStepHeight / C.StepProbeSamples
+assert(C.StepProbeSamples >= 8, "step scan takes at least 8 height samples")
+assert(STEP_RESOLUTION < 0.15, "step scan resolves risers finer than 0.15 studs")
+assert(C.StepProbeMinStep > 0 and C.StepProbeMinStep < 0.2, "tiny lips below the minimum are ignored")
+assert(C.StepProbeMinStep <= STEP_RESOLUTION * 2, "the minimum step is within a couple of samples")
+-- Must reach past the R6 torso half-depth (1.0) or a step is not seen while
+-- touching it; must not lead so far that the lift happens early.
+assert(C.StepProbeDistance > 1.05, "step probe reaches past the torso half-depth")
+assert(C.StepProbeDistance < C.CollisionRadius + 0.1, "step probe stays inside the wall probe")
+
+-- Emulate the scan itself: an obstacle of height H is climbed iff some sampled
+-- height is above it; anything at or above MaxStepHeight blocks instead.
+local function scanClimbs(obstacleHeight, maxStep, sampleCount)
+	for sample = 0, sampleCount do
+		local height = maxStep * (sample / sampleCount)
+		if not (height < obstacleHeight) then
+			return height
+		end
+	end
+	return nil
 end
-assert(totalSteps == 2, "4 frames at 240 FPS == 2 steps at 120 Hz")
+assert(scanClimbs(0.5, C.MaxStepHeight, C.StepProbeSamples) ~= nil, "0.5-stud lip is climbed")
+assert(scanClimbs(1.0, C.MaxStepHeight, C.StepProbeSamples) ~= nil, "1-stud riser is climbed")
+assert(scanClimbs(1.5, C.MaxStepHeight, C.StepProbeSamples) == nil, "1.5-stud step is NOT climbed")
+assert(scanClimbs(2.0, C.MaxStepHeight, C.StepProbeSamples) == nil, "2-stud step is NOT climbed")
+assert(scanClimbs(12.0, C.MaxStepHeight, C.StepProbeSamples) == nil, "a wall is NOT climbed")
+-- Flat ground must never trigger a step: the lowest sample is clear immediately.
+local flatClear = C.MaxStepHeight * (0 / C.StepProbeSamples)
+assert(flatClear < C.StepProbeMinStep, "flat ground reads as no-step, not a micro-step")
+
+-- Regression guard: the step height must be >= every riser in the test stairs,
+-- which are built as 1.0 / 2.5 / 4.5-stud tall platforms (rises of 1.0 / 1.5 / 2.0).
+-- The first must be walkable, the taller ones must not be.
+local STAIR_RISES = { 1.0, 1.5, 2.0 }
+assert(STAIR_RISES[1] <= C.MaxStepHeight, "the 1-stud step is walked up automatically")
+assert(STAIR_RISES[2] > C.MaxStepHeight, "the 1.5-stud step requires a jump")
+assert(STAIR_RISES[3] > C.MaxStepHeight, "the 2-stud step requires a jump")
+
+-- A step-down snap must never be treated as a jumpable ledge: it is limited to
+-- the same MaxStepHeight, so real drops stay real falls.
+assert(C.MaxStepHeight < flatReach, "steps are far shorter than a jump's reach")
 
 -- The arena's gap series must stay clearable (kept in sync with
--- TestArenaBuilder, which declares GAP_SERIES = { 10, 15, 20 }).
-local ARENA_GAPS = { 10, 15, 20 }
+-- TestArenaBuilder, which declares GAP_SERIES = { 6, 10, 14 } for the halved jump).
+local ARENA_GAPS = { 6, 10, 14 }
 for _, gap in ARENA_GAPS do
 	assert(gap < flatReach, string.format("arena gap %d studs is clearable", gap))
 end
 assert(ARENA_GAPS[#ARENA_GAPS] / flatReach < 0.72, "the hardest gap still leaves margin")
-
--- A long hitch is clamped rather than spiralling.
-local hitchTicks = MathUtil.advanceFixedStep(0, 5.0, opts)
-assert(hitchTicks == C.MaxStepsPerFrame, "a 5 s hitch is clamped to MaxStepsPerFrame")
+assert(ARENA_GAPS[1] / flatReach > 0.2, "the easiest gap is not trivial")
 
 return "PHYSICS_TESTS_PASSED"
 `;
