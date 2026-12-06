@@ -31,6 +31,8 @@ const PURE_MODULES = [
 	["shared/config/CameraConfig.luau", "CameraConfig"],
 	["shared/movement/MovementMath.luau", "MovementMath"],
 	["shared/movement/GoldSrcMovement.luau", "GoldSrcMovement"],
+	["shared/movement/CollisionWorld.luau", "CollisionWorld"],
+	["shared/movement/GoldSrcPlayerMove.luau", "GoldSrcPlayerMove"],
 	["shared/data/WeaponData.luau", "WeaponData"],
 	["shared/data/EnemyData.luau", "EnemyData"],
 	["shared/data/DifficultyData.luau", "DifficultyData"],
@@ -1740,6 +1742,170 @@ assert(not vars.allowBunnyhopping, "a stock server does not enable bunnyhopping"
 
 return "12 goldsrc invariants"
 `;
+
+	// End-to-end PM_PlayerMove scenarios against a synthetic box world. These are
+	// the invariants that say "this is a GoldSrc move, not an approximation of
+	// one": the exact acceleration curve, the exact stop time, the exact jump
+	// apex, a 45-unit ledge a standing jump cannot clear but a crouch-jump can,
+	// an 18-unit step that must be climbable, a 24-unit one that must not, and a
+	// duct that only a crouched player fits through -- and that a crouched player
+	// cannot stand up inside.
+	const parkourTests = String.raw`
+GoldSrcPlayerMove.init(CollisionWorld, GoldSrcMovement)
+
+local vars = GoldSrcMovement.defaultVars()
+local function newState(z)
+	local st = GoldSrcMovement.newState(0, 0, 0, true)
+	st.ox, st.oy, st.oz = 0, 0, z or 36
+	return st
+end
+local cmdW = { forward = 400, side = 0, yaw = 0, jump = false, duck = false }
+local cmdIdle = { forward = 0, side = 0, yaw = 0, jump = false, duck = false }
+local function speedOf(st)
+	return math.sqrt(st.vx * st.vx + st.vy * st.vy)
+end
+local function assertNear(actual, expected, eps, label)
+	if math.abs(actual - expected) > eps then
+		error(string.format("%s: expected %.4f, got %.4f", label, expected, actual))
+	end
+end
+local function advance(world, st, cmd, steps)
+	for _ = 1, steps do
+		st = GoldSrcPlayerMove.step(world, st, cmd, vars, 0.01).state
+	end
+	return st
+end
+
+-- 1. Ground acceleration must reproduce PM_Accelerate / PM_Friction exactly:
+-- 250 u/s reached just after 0.4 s from a standstill at sv_accelerate 5.
+do
+	local floor = CollisionWorld.new({ { id = 1, mins = { -4000, -4000, -32 }, maxs = { 4000, 4000, 0 } } })
+	local st = newState()
+	local marks = { 10, 20, 40, 60 }
+	local expected = { 97.31, 169.40, 249.3, 250.0 }
+	local prev = 0
+	for i = 1, 4 do
+		for _ = prev + 1, marks[i] do
+			st = GoldSrcPlayerMove.step(floor, st, cmdW, vars, 0.01).state
+		end
+		prev = marks[i]
+		assertNear(speedOf(st), expected[i], 0.5, "acceleration at " .. marks[i] .. " steps")
+	end
+end
+
+-- 2. Releasing the key must bleed 250 u/s to zero in 0.55 s (sv_friction 4,
+-- sv_stopspeed 75), not instantly and not slowly.
+do
+	local floor = CollisionWorld.new({ { id = 1, mins = { -4000, -4000, -32 }, maxs = { 4000, 4000, 0 } } })
+	local st = newState()
+	st.vx = 250
+	local n = 0
+	while speedOf(st) > 0.5 and n < 500 do
+		st = GoldSrcPlayerMove.step(floor, st, cmdIdle, vars, 0.01).state
+		n += 1
+	end
+	assertNear(n * 0.01, 0.55, 0.02, "stop time from 250")
+end
+
+-- 3. A standing jump peaks at 45 units of feet clearance (jump impulse
+-- sqrt(2*800*45) at sv_gravity 800) and lands in 0.67 s.
+do
+	local floor = CollisionWorld.new({ { id = 1, mins = { -4000, -4000, -32 }, maxs = { 4000, 4000, 0 } } })
+	local st = newState()
+	local base = st.oz - 36
+	local apex, airtime = 0, nil
+	for i = 1, 300 do
+		local c = { forward = 0, side = 0, yaw = 0, jump = (i == 1), duck = false }
+		local r = GoldSrcPlayerMove.step(floor, st, c, vars, 0.01)
+		st = r.state
+		apex = math.max(apex, (st.oz - 36) - base)
+		if r.events.landed and i > 2 then
+			airtime = i * 0.01
+			break
+		end
+	end
+	-- One 10 ms step of discretisation is expected on top of the continuous 45.
+	assertNear(apex, 45, 2.0, "standing jump apex")
+	assertNear(airtime, 0.67, 0.03, "standing jump airtime")
+end
+
+-- 4. Holding jump does NOT bunnyhop: the second jump needs a release first, and
+-- that is GoldSrc's oldbuttons gate, not a timer.
+do
+	local floor = CollisionWorld.new({ { id = 1, mins = { -4000, -4000, -32 }, maxs = { 4000, 4000, 0 } } })
+	local st = newState()
+	local jumps = 0
+	for i = 1, 200 do
+		local r = GoldSrcPlayerMove.step(floor, st, { forward = 0, side = 0, yaw = 0, jump = true, duck = false }, vars, 0.01)
+		st = r.state
+		if r.events.jumped then
+			jumps += 1
+		end
+	end
+	if jumps ~= 1 then
+		error("holding +jump must produce exactly one jump, got " .. jumps)
+	end
+end
+
+-- 5. An 18-unit step is climbable while running; a 24-unit one is a wall.
+do
+	local function runAtStep(height)
+		local w = CollisionWorld.new({
+			{ id = 1, mins = { -500, -500, -32 }, maxs = { 500, 500, 0 } },
+			{ id = 2, mins = { 50, -50, 0 }, maxs = { 200, 50, height } },
+		})
+		local st = newState()
+		for _ = 1, 60 do
+			st = GoldSrcPlayerMove.step(w, st, cmdW, vars, 0.01).state
+			if st.oz > 40 then
+				return true, st.ox
+			end
+		end
+		return false, st.ox
+	end
+	local climbed = runAtStep(18)
+	assert(climbed, "an 18-unit step must be climbable at 250 u/s")
+	local blocked = runAtStep(24)
+	assert(not blocked, "a 24-unit step must block the player")
+end
+
+-- 6. A crouched player fits under a 36-unit duct and travels through it; the
+-- same player standing would not. Standing up inside must be refused.
+do
+	local w = CollisionWorld.new({
+		{ id = 1, mins = { -100, -100, -32 }, maxs = { 600, 100, 0 } },
+		{ id = 2, mins = { 20, -100, 36 }, maxs = { 600, 100, 200 } },
+	})
+	local st = newState()
+	local duckCmd = { forward = 400, side = 0, yaw = 0, jump = false, duck = true }
+	for _ = 1, 400 do
+		st = GoldSrcPlayerMove.step(w, st, duckCmd, vars, 0.01).state
+	end
+	-- 4 s at the duck multiplier (0.333 * 250 = 83 u/s) is ~330 units of travel;
+	-- the duct mouth is at 20, so anything past 200 means it got through.
+	if st.ox < 200 then
+		error(string.format("crouched player did not pass the duct: x = %.1f", st.ox))
+	end
+	local standCmd = { forward = 0, side = 0, yaw = 0, jump = false, duck = false }
+	local after = GoldSrcPlayerMove.step(w, st, standCmd, vars, 0.01).state
+	assert(after.ducked, "standing up inside a 36-unit duct must be refused")
+end
+
+-- 7. Edge friction: a player who sprints off a ledge is slowed before leaving
+-- the lip, so a 16-unit-wide platform is not a launch pad. This is the
+-- groundAhead probe multiplied by sv_edgefriction.
+do
+	local w = CollisionWorld.new({ { id = 1, mins = { -500, -500, -32 }, maxs = { 0, 500, 0 } } })
+	local st = newState()
+	st.ox = -10
+	st.vx = 250
+	st = GoldSrcPlayerMove.step(w, st, cmdW, vars, 0.01).state
+	assert(st.vx < 250, "edge friction must slow the player at the lip")
+end
+
+return "7 parkour end-to-end scenarios"
+`;
+
 	const suites = [
 
 
@@ -1758,6 +1924,7 @@ return "12 goldsrc invariants"
 		["LevelData", levelTests],
 		["UiConfig", uiTests.replaceAll("PICKUP_DATA", "PickupData")],
 		["GoldSrcMovement", goldSrcTests],
+		["Parkour", parkourTests],
 	];
 
 	let failures = 0;

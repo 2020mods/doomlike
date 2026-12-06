@@ -709,6 +709,15 @@ function GoldSrcMovement.defaultVars(): MoveVars
 		allowBunnyhopping = false,
 		jumpGravity = 800,
 		jumpHeightUnits = 45,
+		-- sv_stepsize. PM_WalkMove raises the player by this much for the stair
+		-- probe and pushes them back down by the same amount afterwards.
+		stepSize = 18,
+		-- Maximum speed sv_maxspeed can reach in Counter-Strike.
+		bounce = 1,
+		-- pmove->friction: a MULTIPLIER, not sv_friction. It is 1.0 for a
+		-- multiplayer walker; PM_FlyMove's wall overbounce is
+		-- 1 + bounce * (1 - playerFriction), which is 1 with these values.
+		playerFriction = 1,
 	}
 end
 
