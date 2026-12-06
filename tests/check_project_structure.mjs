@@ -321,7 +321,9 @@ const bootstrapPath = path.join(SRC, "client", "ClientBootstrap.client.luau");
 if (fs.existsSync(bootstrapPath)) {
 	const bootstrap = fs.readFileSync(bootstrapPath, "utf8");
 	const moduleIndex = new Map();
-	for (const dir of ["config", "movement"]) {
+	// `diagnostics` holds the PlaceDump module the bootstrap requires, so it has
+	// to be indexed here too; otherwise a working dump looks like a stale name.
+	for (const dir of ["config", "movement", "diagnostics"]) {
 		const full = path.join(SRC, "shared", dir);
 		if (!fs.existsSync(full)) {
 			continue;
