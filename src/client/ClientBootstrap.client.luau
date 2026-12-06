@@ -9,7 +9,7 @@
 	-----------
 	Studio reports in the wild have shown two failure modes that look identical to
 	"the game is broken but the code is fine":
-	  * `MovementMath module ... is missing required functions` -- the module
+	  * `GoldSrcPlayerMove module ... is missing required functions` -- the module
 	    reached the client EMPTY, which is a Rojo sync problem, not a code problem.
 	  * `attempt to call a nil value` inside a controller -- the same thing, caught
 	    further away from the cause.
@@ -104,14 +104,10 @@ end
 local MovementConfig =
 	requireModule(configFolder, "MovementConfig", { "FixedStepHz", "MaxStepHeight" })
 local MovementProfiles = requireModule(configFolder, "MovementProfiles", { "get", "validate" })
-local MovementMath = requireModule(movementFolder, "MovementMath", {
-	"stepMode",
-	"stepGoldSrcGround",
-	"stepGoldSrcAir",
-	"computeWishVelocity",
-})
+local GoldSrcPlayerMove = requireModule(movementFolder, "GoldSrcPlayerMove", { "step", "init" })
+local CollisionWorld = requireModule(movementFolder, "CollisionWorld", { "new", "trace" })
 
-if not MovementConfig or not MovementProfiles or not MovementMath then
+if not MovementConfig or not MovementProfiles or not GoldSrcPlayerMove or not CollisionWorld then
 	warn(
 		"[Doomlike] Client aborted because shared movement modules did not load. See the warnings above."
 	)

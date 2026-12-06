@@ -25,13 +25,13 @@ local UserInputService = game:GetService("UserInputService")
 
 local sharedRoot = ReplicatedStorage:WaitForChild("GodlikeShared")
 local CameraConfig = require(sharedRoot:WaitForChild("config"):WaitForChild("CameraConfig"))
-local MovementMath = require(sharedRoot:WaitForChild("movement"):WaitForChild("MovementMath"))
+local MathUtil = require(sharedRoot:WaitForChild("util"):WaitForChild("MathUtil"))
 
 assert(
-	type(MovementMath) == "table"
-		and type(MovementMath.wrapAngleRadians) == "function"
-		and type(MovementMath.applyMouseLook) == "function",
-	"MovementMath module in ReplicatedStorage.GodlikeShared.movement is missing required functions (check that it is not empty in Studio)."
+	type(MathUtil) == "table"
+		and type(MathUtil.wrapAngleRadians) == "function"
+		and type(MathUtil.applyMouseLook) == "function",
+	"MathUtil module in ReplicatedStorage.GodlikeShared.util is missing required functions (check that it is not empty in Studio)."
 )
 
 local RENDER_STEP_NAME = "DoomlikeFirstPersonCamera"
@@ -223,7 +223,7 @@ function FirstPersonCameraController.AttachCharacter(
 
 	-- Align the initial yaw with the spawn facing direction; reset pitch to level.
 	local _, initialYaw, _ = rootPart.CFrame:ToOrientation()
-	self._yaw = MovementMath.wrapAngleRadians(initialYaw)
+	self._yaw = MathUtil.wrapAngleRadians(initialYaw)
 	self._pitch = 0
 
 	self:_applyCharacterTransparency(character, 1)
@@ -285,7 +285,7 @@ function FirstPersonCameraController.StepLook(
 		return
 	end
 
-	self._yaw, self._pitch = MovementMath.applyMouseLook(
+	self._yaw, self._pitch = MathUtil.applyMouseLook(
 		self._yaw,
 		self._pitch,
 		deltaX,
@@ -307,7 +307,7 @@ function FirstPersonCameraController.GetPitch(self: InternalCameraController): n
 end
 
 function FirstPersonCameraController.SetYaw(self: InternalCameraController, yaw: number)
-	self._yaw = MovementMath.wrapAngleRadians(yaw)
+	self._yaw = MathUtil.wrapAngleRadians(yaw)
 end
 
 --[=[

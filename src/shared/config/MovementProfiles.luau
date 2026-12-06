@@ -462,6 +462,9 @@ function MovementProfiles.toMoveVars(profile: MovementProfile): {
 	allowBunnyhopping: boolean,
 	jumpGravity: number,
 	jumpHeightUnits: number,
+	stepSize: number,
+	bounce: number,
+	playerFriction: number,
 }
 	return {
 		svMaxSpeed = profile.SvMaxSpeedUnits,
@@ -482,6 +485,15 @@ function MovementProfiles.toMoveVars(profile: MovementProfile): {
 		jumpHeightUnits = profile.JumpVelocityStudsPerSecond ^ 2
 			/ (2 * profile.SvGravityUnits)
 			/ STUDS_PER_UNIT,
+		-- sv_stepsize: PM_WalkMove raises the hull by this much for the stair
+		-- probe, so a value that disagrees with the map's step height silently
+		-- turns stairs into walls.
+		stepSize = profile.SvStepSizeUnits,
+		-- sv_bounce, and pmove->friction. The second is a MULTIPLIER that stays
+		-- at 1.0 for a multiplayer walker; PM_FlyMove's wall overbounce is
+		-- 1 + bounce * (1 - playerFriction), which is a pure slide.
+		bounce = 1,
+		playerFriction = 1,
 	}
 end
 

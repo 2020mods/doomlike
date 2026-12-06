@@ -99,6 +99,8 @@ export type MoveResult = {
 	wishSpeed: number,
 	airAddSpeed: number,
 	airAccelSpeed: number,
+	-- Eye height above the hull centre in map units: 28 standing, 12 ducked.
+	viewOffsetUnits: number,
 	traces: number,
 }
 
@@ -506,6 +508,10 @@ function GoldSrcPlayerMove.step(
 		wishSpeed = wishSpeed,
 		airAddSpeed = airAddSpeed,
 		airAccelSpeed = airAccelSpeed,
+		-- eye height above the hull CENTRE, in map units (28 standing, 12
+		-- ducked, spline between them while the duck transition runs). The
+		-- controller converts this to studs and hands it to the camera.
+		viewOffsetUnits = state.viewOffset,
 		traces = traces,
 	}
 end

@@ -19,9 +19,13 @@
 	  the character re-jumps the instant it touches the ground (spec 3.1 item 5).
 	* Wall sliding and step-up run after the pure math step.
 	* The controller never branches on the mode. It holds a resolved
-	  `MovementProfile` and asks `MovementMath.stepMode` to advance the
-	  velocity; the profile's `Family` selects the DOOM or the GoldSrc model.
-	  Swapping the mode means swapping the profile, nothing else.
+	  `MovementProfile` and asks `GoldSrcPlayerMove.step` to advance the
+	  position and velocity; the profile decides the parameter set. Swapping the
+	  mode means swapping the profile, nothing else.
+	* Everything about the move -- friction, acceleration, the jump, the duck,
+	  the stair climb and PM_FlyMove's collision resolution -- happens inside
+	  `src/shared/movement`. This module only converts units and input, and
+	  writes the resulting CFrame and velocity into the character.
 
 	Network ownership: the client simulates its own character, which is Roblox's
 	default for player characters. Server-side movement validation is a later step.
@@ -38,8 +42,16 @@ local MovementProfiles = require(configRoot:WaitForChild("MovementProfiles"))
 local R6BodyCollider = require(script.Parent:WaitForChild("R6BodyCollider"))
 local SinglePartBody = require(script.Parent:WaitForChild("SinglePartBody"))
 local ScaleConfig = require(configRoot:WaitForChild("ScaleConfig"))
-local MovementMath = require(sharedRoot:WaitForChild("movement"):WaitForChild("MovementMath"))
 local GoldSrcMovement = require(sharedRoot:WaitForChild("movement"):WaitForChild("GoldSrcMovement"))
+local CollisionWorld = require(sharedRoot:WaitForChild("movement"):WaitForChild("CollisionWorld"))
+local GoldSrcPlayerMove =
+	require(sharedRoot:WaitForChild("movement"):WaitForChild("GoldSrcPlayerMove"))
+local WorldCollisionAdapter = require(script.Parent:WaitForChild("WorldCollisionAdapter"))
+
+-- The movement core takes its collaborators by injection rather than by
+-- `require`, so that the offline tests can hand it the same modules without a
+-- Roblox DataModel. This is the one place the real ones are wired in.
+GoldSrcPlayerMove.init(CollisionWorld, GoldSrcMovement)
 local MathUtil = require(sharedRoot:WaitForChild("util"):WaitForChild("MathUtil"))
 
 --[=[
@@ -149,6 +161,8 @@ type InternalMovementController = MovementController & {
 	-- jump and duck button edges. Everything Roblox-facing converts at the
 	-- boundary; nothing above this line thinks in studs.
 	_engineState: any,
+	_collisionWorld: any,
+	_worldAdapter: any,
 	_moveVars: any,
 	_hullHeightUnits: number,
 	_duckHeld: boolean,
@@ -169,21 +183,6 @@ type InternalMovementController = MovementController & {
 	_characterConnections: { RBXScriptConnection },
 	_destroyed: boolean,
 	_readInputs: (self: InternalMovementController) -> InputSnapshot,
-	_probeGrounded: (self: InternalMovementController, rootPart: BasePart) -> boolean,
-	_tryStepUp: (
-		self: InternalMovementController,
-		rootPart: BasePart,
-		vx: number,
-		vz: number
-	) -> number?,
-	_tryStepDown: (self: InternalMovementController, rootPart: BasePart) -> number?,
-	_resolveWallSlides: (
-		self: InternalMovementController,
-		rootPart: BasePart,
-		vx: number,
-		vz: number,
-		dt: number
-	) -> (number, number),
 	_simulateStep: (
 		self: InternalMovementController,
 		rootPart: BasePart,
@@ -253,6 +252,8 @@ function GoldSrcController.new(): MovementController
 			_onStateUpdated = nil,
 			_profile = MovementProfiles.get(DEFAULT_PROFILE) :: MovementProfiles.MovementProfile,
 			_engineState = GoldSrcMovement.newState(0, 0, 0, true),
+			_collisionWorld = nil,
+			_worldAdapter = nil,
 			_moveVars = MovementProfiles.toMoveVars(
 				MovementProfiles.get(DEFAULT_PROFILE) :: MovementProfiles.MovementProfile
 			),
@@ -422,6 +423,47 @@ function GoldSrcController.AttachCharacter(self: InternalMovementController, cha
 		})
 	end
 
+	--[=[
+		The collision world.
+
+		PM_FlyMove needs a world it can trace a hull against, and it needs that
+		world to be made of numbers so the result is the same offline as it is
+		here. WorldCollisionAdapter converts the anchored, collidable parts around
+		the player into axis-aligned boxes in map units; the player's own
+		character is filtered out, and so is anything that is not axis-aligned
+		(a sloped or rotated decorative part cannot be represented and is skipped
+		rather than silently mis-clipped).
+
+		The player's base position is snapped to the nearest walkable point at the
+		start of the session, so a spawn dropped 4 studs above a floor does not
+		begin with a fall.
+	]=]
+	if not workspace:FindFirstChild("__GodlikeWorldRoot") then
+		local worldRoot_ = Instance.new("Folder")
+		worldRoot_.Name = "__GodlikeWorldRoot"
+		worldRoot_.Parent = workspace
+	end
+	self._worldAdapter = WorldCollisionAdapter.new(workspace, function(part: BasePart): boolean
+		-- Skip the player's own body, the world marker folder, and any part with
+		-- CanQuery or collision disabled (already checked via CanCollide).
+		if part:IsDescendantOf(character) then
+			return false
+		end
+		if part:FindFirstAncestor("__GodlikeWorldRoot") then
+			return false
+		end
+		return true
+	end)
+	self._collisionWorld = self._worldAdapter:world()
+
+	-- Snap the engine state to the part's current position so the first step
+	-- does not teleport the player to the origin.
+	local startMap = self._worldAdapter.toMapUnits(rootPart.Position)
+	self._engineState.ox, self._engineState.oy, self._engineState.oz =
+		startMap.X, startMap.Z, startMap.Y
+	self._engineState.onGround = false
+	self._engineState.vx, self._engineState.vy, self._engineState.vz = 0, 0, 0
+
 	-- The project owns gravity. This MUST be set on the client too: if only the
 	-- server did it, a client whose Workspace.Gravity still held Roblox's 196.2
 	-- would apply the jump impulse against a 3.2x stronger pull and produce a
@@ -455,6 +497,8 @@ function GoldSrcController.DetachCharacter(self: InternalMovementController)
 	self._character = nil
 	self._rootPart = nil
 	self._humanoid = nil
+	self._collisionWorld = nil
+	self._worldAdapter = nil
 	self._isAlive = false
 	self._vx = 0
 	self._vz = 0
@@ -468,397 +512,29 @@ function GoldSrcController.DetachCharacter(self: InternalMovementController)
 end
 
 --[=[
-	Reads keyboard state once per frame. The mouse delta is read here and stored,
-	then apportioned across the fixed steps that this frame runs.
-]=]
-function GoldSrcController._readInputs(self: InternalMovementController): InputSnapshot
-	if UserInputService:GetFocusedTextBox() ~= nil then
-		return {
-			forward = 0,
-			strafe = 0,
-			walkKeyHeld = false,
-			jumpHeld = false,
-			duckHeld = false,
-			textBoxFocused = true,
-		}
-	end
+	One fixed simulation step, run entirely through the GoldSrc movement core.
 
-	local forward = 0
-	if
-		UserInputService:IsKeyDown(Enum.KeyCode.W) or UserInputService:IsKeyDown(Enum.KeyCode.Up)
-	then
-		forward += 1
-	end
-	if
-		UserInputService:IsKeyDown(Enum.KeyCode.S)
-		or UserInputService:IsKeyDown(Enum.KeyCode.Down)
-	then
-		forward -= 1
-	end
+	This is the integration point that matters. Before this change the controller
+	ran `GoldSrcMovement.step` (a pure velocity update) and then patched position
+	with Roblox raycasts -- `_probeGrounded`, `_tryStepUp`, `_tryStepDown`,
+	`_resolveWallSlides`. That is a different game: raycasts cannot express
+	PM_FlyMove's multi-plane slide, the stair probe disagrees with PM_WalkMove
+	about which move went further, and every disagreement shows up as lost speed
+	on a ramp.
 
-	local strafe = 0
-	if
-		UserInputService:IsKeyDown(Enum.KeyCode.D)
-		or UserInputService:IsKeyDown(Enum.KeyCode.Right)
-	then
-		strafe += 1
-	end
-	if
-		UserInputService:IsKeyDown(Enum.KeyCode.A)
-		or UserInputService:IsKeyDown(Enum.KeyCode.Left)
-	then
-		strafe -= 1
-	end
+	Now the split is:
 
-	local shiftHeld = UserInputService:IsKeyDown(Enum.KeyCode.LeftShift)
-		or UserInputService:IsKeyDown(Enum.KeyCode.RightShift)
+	  * `GoldSrcPlayerMove.step` owns EVERYTHING about the move: timers, duck,
+	    jump, friction, acceleration, PM_WalkMove/PM_AirMove, PM_FlyMove collision
+	    against the world, and PM_CategorizePosition.
+	  * the world is a table of axis-aligned boxes in MAP UNITS, built by
+	    WorldCollisionAdapter from the parts around the player.
+	  * the controller only carries numbers across the boundary: Roblox yaw ->
+	    engine yaw, the world position in studs -> the state origin in map units,
+	    and the result back into the root part's CFrame and linear velocity.
 
-	local walkKeyHeld: boolean
-	if MovementConfig.AlwaysRunDefault then
-		walkKeyHeld = MovementConfig.WalkToggleEnabled and shiftHeld
-	else
-		walkKeyHeld = not shiftHeld
-	end
-
-	return {
-		forward = forward,
-		strafe = strafe,
-		walkKeyHeld = walkKeyHeld,
-		jumpHeld = UserInputService:IsKeyDown(Enum.KeyCode.Space),
-		-- Ctrl is a duck in CS; LeftControl is also the default Roblox crouch
-		-- bind, so muscle memory from either game works.
-		duckHeld = UserInputService:IsKeyDown(Enum.KeyCode.LeftControl)
-			or UserInputService:IsKeyDown(Enum.KeyCode.LeftAlt)
-			or UserInputService:IsKeyDown(Enum.KeyCode.C),
-		textBoxFocused = false,
-	}
-end
-
-function GoldSrcController._probeGrounded(
-	self: InternalMovementController,
-	rootPart: BasePart
-): boolean
-	local result = workspace:Spherecast(
-		rootPart.Position,
-		self._bodyRadius * 0.65,
-		Vector3.new(0, -MovementConfig.GroundProbeDistance, 0),
-		self._raycastParams
-	)
-	if not result then
-		return false
-	end
-
-	local maxSlopeCos = math.cos(math.rad(MovementConfig.MaxSlopeAngleDeg))
-	return result.Normal.Y >= maxSlopeCos
-end
-
---[=[
-	PM_Friction's edge probe, verbatim: a trace from the feet, offset 16 units
-	along the direction of travel, straight down 34 units. If it finds nothing,
-	friction is multiplied by edgefriction (2 in CS), which is what makes a player
-	stop at the lip of a ledge instead of drifting over it.
-
-	The engine traces a point hull; this uses a small sphere so a 0.05-stud gap
-	between two brushes does not read as a 2x friction cliff.
-]=]
-function GoldSrcController._probeGroundAhead(
-	self: InternalMovementController,
-	rootPart: BasePart,
-	vxStuds: number,
-	vzStuds: number
-): boolean
-	local speed = math.sqrt(vxStuds * vxStuds + vzStuds * vzStuds)
-	if speed < 1e-3 then
-		return true
-	end
-	local dirX, dirZ = vxStuds / speed, vzStuds / speed
-	local feet = rootPart.Position - Vector3.new(0, self._feetOffset, 0)
-	local origin = feet + Vector3.new(dirX, 0, dirZ) * (16 / 13.2)
-	local result = workspace:Spherecast(
-		origin + Vector3.new(0, 0.05, 0),
-		0.15,
-		Vector3.new(0, -(34 / 13.2), 0),
-		self._raycastParams
-	)
-	return result ~= nil
-end
-
---[=[
-	PM_UnDuck's headroom test: can the 72-unit standing hull exist at the player's
-	current origin? If a ceiling is closer than the standing height, the player
-	stays in the duck hull -- this is why CS lets you crawl under low geometry and
-	does not pop you into the ceiling when you release Ctrl.
-]=]
-function GoldSrcController._canStand(self: InternalMovementController, rootPart: BasePart): boolean
-	local feet = rootPart.Position - Vector3.new(0, self._feetOffset, 0)
-	local standingStuds = (GoldSrcMovement.STANDING_HULL / 13.2) + 0.02
-	local params = RaycastParams.new()
-	params.FilterType = Enum.RaycastFilterType.Exclude
-	params.FilterDescendantsInstances = self._raycastParams.FilterDescendantsInstances
-	params.IgnoreWater = true
-	local hit = workspace:Spherecast(
-		feet + Vector3.new(0, 0.05, 0),
-		self._bodyRadius * 0.8,
-		Vector3.new(0, standingStuds, 0),
-		params
-	)
-	return hit == nil
-end
-
---[=[
-	Automatic step-up (spec section 2, "Шаг-ступенька").
-
-	Why a height scan and not a sphere sweep
-	----------------------------------------
-	A spherecast whose centre sits just above the soles always overlaps the floor
-	the character is standing on, so it reports a hit at distance zero and the
-	step-up either never fires or fires on flat ground. That was a real bug in the
-	previous two revisions of this function; it also started its probe at
-	`feet + 0.6`, which silently ignored every step shorter than 0.6 studs.
-
-	This version casts a fan of horizontal rays from the soles upwards:
-
-	    for each sample height h in [0, MaxStepHeight]:
-	        cast a ray forward from feet + h
-	        record whether it is blocked
-
-	  * blocked all the way to the top  -> wall, not a step  -> nil
-	  * clear at some height            -> the obstacle ends there; the step top is
-	                                       at or below it, so raycast down onto the
-	                                       actual surface and use that exact height
-	  * clear everywhere                -> nothing to step onto     -> nil
-
-	The scan is monotonic: as soon as a ray is clear, everything above it is too
-	(rays are horizontal and the obstacle is a solid), so the first clear sample
-	gives an upper bound for the step height without needing a binary search.
-
-	Returns the exact height of the surface to snap onto, or nil.
-]=]
-function GoldSrcController._tryStepUp(
-	self: InternalMovementController,
-	rootPart: BasePart,
-	vx: number,
-	vz: number
-): number?
-	local speed = math.sqrt(vx * vx + vz * vz)
-	if speed < 0.5 then
-		return nil
-	end
-
-	local dirX = vx / speed
-	local dirZ = vz / speed
-	local dir = Vector3.new(dirX, 0, dirZ)
-
-	local feetY = rootPart.Position.Y - self._feetOffset
-	local probeDistance = MovementConfig.StepProbeDistance
-
-	local maxStep = MovementConfig.MaxStepHeight
-	local sampleCount = STEP_PROBE_SAMPLES
-	local clearHeight: number? = nil
-	-- Distance to the nearest blocked sample. Everything beyond it is already on
-	-- top of the obstacle, which is exactly where the tread is.
-	local blockDistance = probeDistance
-
-	for sample = 0, sampleCount do
-		local height = maxStep * (sample / sampleCount)
-		local origin =
-			Vector3.new(rootPart.Position.X, feetY + height + STEP_PROBE_LIFT, rootPart.Position.Z)
-		local hit = workspace:Raycast(origin, dir * probeDistance, self._raycastParams)
-		if not hit then
-			clearHeight = height
-			break
-		end
-		blockDistance = math.min(blockDistance, hit.Distance)
-	end
-
-	-- Blocked at every sampled height up to MaxStepHeight: this is a wall (or an
-	-- obstacle taller than we are allowed to climb), so do not step up.
-	if not clearHeight then
-		return nil
-	end
-
-	-- Clear at the very first sample means there is nothing in front at all.
-	if clearHeight < STEP_PROBE_MIN_STEP then
-		return nil
-	end
-
-	-- Find the actual top surface just past where the lowest blocked ray stopped.
-	--
-	-- A SINGLE downward ray is not enough, and that was the second real
-	-- step-up bug: the ray is one mathematical line, so it misses a step whose
-	-- tread is narrow, and it misses entirely when the clamp lands it on the
-	-- floor in front of the riser. Instead we sample a short series of distances
-	-- across the tread and keep the best surface that is a valid step height.
-	local maxSlopeCos = math.cos(math.rad(MovementConfig.MaxSlopeAngleDeg))
-	local bestHeight: number? = nil
-	local bestDistance = 0
-	local DROP_SAMPLES = 4
-
-	for sample = 0, DROP_SAMPLES do
-		local frac = sample / DROP_SAMPLES
-		local dropDistance = math.min(
-			blockDistance + TREAD_CLEARANCE + (probeDistance - blockDistance) * frac,
-			probeDistance
-		)
-		local downOrigin = Vector3.new(
-			rootPart.Position.X + dirX * dropDistance,
-			feetY + maxStep + 0.4,
-			rootPart.Position.Z + dirZ * dropDistance
-		)
-		local surfaceHit =
-			workspace:Raycast(downOrigin, Vector3.new(0, -(maxStep + 0.8), 0), self._raycastParams)
-		if surfaceHit and surfaceHit.Normal.Y >= maxSlopeCos then
-			local candidate = surfaceHit.Position.Y - feetY
-			-- Accept the HIGHEST surface that is still a legal step: that is the
-			-- tread of the step being climbed, not the floor we came from.
-			if candidate > 0.02 and candidate <= maxStep + 1e-3 then
-				if not bestHeight or candidate > bestHeight then
-					bestHeight = candidate
-					bestDistance = dropDistance
-				end
-			end
-		end
-	end
-
-	if not bestHeight then
-		return nil
-	end
-	local stepHeight = bestHeight
-	local surfaceHit = {
-		Position = Vector3.new(
-			rootPart.Position.X + dirX * bestDistance,
-			feetY + stepHeight,
-			rootPart.Position.Z + dirZ * bestDistance
-		),
-	}
-
-	-- Confirm the whole R6 body fits on the new surface, not just its centre.
-	local headroomOrigin =
-		Vector3.new(surfaceHit.Position.X, surfaceHit.Position.Y + 0.1, surfaceHit.Position.Z)
-	local headroomHit =
-		workspace:Raycast(headroomOrigin, Vector3.new(0, R6_BODY_HEIGHT, 0), self._raycastParams)
-	if headroomHit then
-		return nil
-	end
-
-	return stepHeight
-end
-
---[=[
-	Step-down snap.
-
-	Without this, walking DOWN a staircase makes the character briefly airborne on
-	every tread: the ground probe misses, the controller drops into the air branch,
-	and descending feels like falling. DOOM has no such problem because floor height
-	is resolved continuously.
-
-	When grounded and moving, we look for the floor just below the soles and snap
-	the root down onto it, as long as the drop is no deeper than MaxStepHeight. A
-	plain downward ray is used rather than a spherecast, because a sphere centred
-	near the soles overlaps the floor it is standing on and would always hit.
-
-	Returns the vertical offset to apply (negative), or nil.
-]=]
-function GoldSrcController._tryStepDown(
-	self: InternalMovementController,
-	rootPart: BasePart
-): number?
-	if not MovementConfig.StepDownEnabled then
-		return nil
-	end
-
-	local feetY = rootPart.Position.Y - self._feetOffset
-	local origin = Vector3.new(rootPart.Position.X, feetY + 0.25, rootPart.Position.Z)
-	local snapDistance = MovementConfig.MaxStepHeight + 0.6
-
-	local hit = workspace:Raycast(origin, Vector3.new(0, -snapDistance, 0), self._raycastParams)
-	if not hit then
-		return nil
-	end
-
-	local maxSlopeCos = math.cos(math.rad(MovementConfig.MaxSlopeAngleDeg))
-	if hit.Normal.Y < maxSlopeCos then
-		return nil
-	end
-
-	local drop = hit.Position.Y - feetY
-	-- Only snap for genuine small drops; a real ledge must stay a real fall.
-	if drop < -0.02 and drop >= -MovementConfig.MaxStepHeight then
-		return drop
-	end
-
-	return nil
-end
-
-function GoldSrcController._resolveWallSlides(
-	self: InternalMovementController,
-	rootPart: BasePart,
-	vx: number,
-	vz: number,
-	dt: number
-): (number, number)
-	local currentVx = vx
-	local currentVz = vz
-	local maxSlopeCos = math.cos(math.rad(MovementConfig.MaxSlopeAngleDeg))
-
-	for _ = 1, MovementConfig.MaxWallSlideIterations do
-		local speed = math.sqrt(currentVx * currentVx + currentVz * currentVz)
-		if speed < 0.05 then
-			break
-		end
-
-		local dirX = currentVx / speed
-		local dirZ = currentVz / speed
-		local probeDistance = math.max(MovementConfig.WallProbeLookahead, speed * dt)
-
-		local result = workspace:Spherecast(
-			rootPart.Position,
-			self._bodyRadius,
-			Vector3.new(dirX * probeDistance, 0, dirZ * probeDistance),
-			self._raycastParams
-		)
-
-		if not result then
-			break
-		end
-
-		-- Only near-vertical surfaces are walls; ignore walkable floors.
-		if result.Normal.Y >= maxSlopeCos then
-			break
-		end
-
-		currentVx, currentVz = MovementMath.clipVelocityAgainstWall(
-			currentVx,
-			currentVz,
-			result.Normal.X,
-			result.Normal.Z
-		)
-	end
-
-	return currentVx, currentVz
-end
-
---[=[
-	One fixed simulation step. `mouseDeltaX/Y` is this step's equal slice of the
-	frame's mouse movement, applied before the wish direction is built.
-
-	The step is the engine's, in the engine's units:
-
-	  * the inputs cross into map units the way the GoldSrc client sends them --
-	    a full key is +-400 (cl_forwardspeed), which PM_CheckParameters turns
-	    into the weapon's max speed; the duck is a BUTTON, and PM_Duck owns the
-	    0.4 s transition and the x0.333 speed multiplier;
-	  * velocities live in map units in `_engineState` and only become studs at
-	    the two places Roblox needs them (the root's velocity and the probes);
-	  * vertical velocity is the engine's: PM_Jump writes it, the ground zeroes
-	    it, and between those Roblox integrates gravity.
-
-	There is no jump buffer and no coyote time any more. Both were invented for a
-	DOOM-derived controller; in CS a jump happens only while the key is down and
-	only when the player is on the ground, and `oldbuttons` makes you release the
-	key before the next one. The campaign keeps its auto-hop by faking that
-	release (profile.AutoBhop), which is the only difference between the modes
-	here.
+	Body physics is therefore deterministic and identical offline and in Studio;
+	Roblox no longer resolves any of the player's own collision.
 ]=]
 function GoldSrcController._simulateStep(
 	self: InternalMovementController,
@@ -882,20 +558,9 @@ function GoldSrcController._simulateStep(
 	-- Getting this wrong turns every air-strafe into a ground-speed strafe.
 	local gsYaw = yaw + math.pi / 2
 
-	-- 1. Ground, edge and headroom probes, all in studs.
-	local isGrounded = self:_probeGrounded(rootPart)
-	local groundAhead = isGrounded and self:_probeGroundAhead(rootPart, self._vx, self._vz)
-	local canStand = self:_canStand(rootPart)
-
-	self._isGrounded = isGrounded
-	if isGrounded and self._airborne then
-		self._airborne = false
-		self._jumpsThisAirborne = 0
-	end
-
-	-- 2. Build the command exactly as the client does: +-400 per key.
-	-- A pressed duck multiplies BOTH horizontal axes by PLAYER_DUCKING_MULTIPLIER
-	-- inside PM_Duck, so the raw +-400 is what has to be sent.
+	-- 1. The command, exactly as the client sends it: +-400 per key. PM_Duck
+	-- applies the x0.333 multiplier to this raw value, so scaling it here would
+	-- apply the duck penalty twice.
 	local cmd = {
 		forward = self._forwardInput * 400,
 		side = self._strafeInput * 400,
@@ -904,85 +569,63 @@ function GoldSrcController._simulateStep(
 		duck = self._duckHeld,
 	}
 
-	-- 3. Auto-bhop (campaign only): fake a key release on the landing frame so
-	-- PM_Jump's oldbuttons gate lets the jump through. A CS hop cannot use this;
-	-- that is the whole skill.
-	if profile.AutoBhop and self._jumpHeld and isGrounded then
+	-- 2. Auto-bhop (campaign only): fake a key release so PM_Jump's oldbuttons
+	-- gate lets the jump through. A CS hop cannot use this; that is the skill.
+	if profile.AutoBhop and self._jumpHeld then
 		state.jumpHeldLastStep = false
 	end
 
-	local world = {
-		onGround = isGrounded,
-		groundAhead = if isGrounded then groundAhead else false,
-		canStand = canStand,
-	}
+	-- 3. The world. Rebuilt by the adapter when geometry changes; nil only if the
+	-- adapter was never attached, in which case there is nothing to stand on.
+	local world = self._collisionWorld
+	if not world then
+		return
+	end
 
-	local result = GoldSrcMovement.step(state, cmd, vars, world, dt)
+	-- 4. Run the engine step. `state.oz` is the hull CENTRE in map units, so the
+	-- feet are at oz - hullHeight/2 and the body's centre is the same point.
+	local result = GoldSrcPlayerMove.step(world, state, cmd, vars, dt)
 	state = result.state
 	self._engineState = state
 	self._hullHeightUnits = result.hullHeightUnits
-	self._lastModel = if isGrounded then "GoldSrcGround" else "GoldSrcAir"
+	self._isGrounded = state.onGround
+	self._lastModel = if state.onGround then "GoldSrcGround" else "GoldSrcAir"
 
-	-- 4. Duck transition: the engine moves the origin, not the body. On the
-	-- frame the hull changes size the feet stay put and the centre shifts 18
-	-- units (1.3636 studs). Skipping this makes the player sink into the floor
-	-- when crouching and clip the ceiling when standing up.
-	local originShiftStuds = result.events.duckOriginDeltaUnits * studsPerUnit
-	if originShiftStuds ~= 0 then
-		local shifted = rootPart.Position + Vector3.new(0, originShiftStuds, 0)
-		rootPart.CFrame = CFrame.new(shifted) * CFrame.Angles(0, yaw, 0)
-		if self._singlePartBody then
-			self._singlePartBody:SetHeight(
-				result.hullHeightUnits * studsPerUnit,
-				result.hullHeightUnits * studsPerUnit * 0.5
-			)
-			self._feetOffset = result.hullHeightUnits * studsPerUnit * 0.5
-		end
+	if state.onGround then
+		self._airborne = false
+		self._jumpsThisAirborne = 0
+	else
+		self._airborne = true
 	end
-
-	-- 5. The jump: one exact impulse, written straight into vertical velocity.
-	local currentVy = rootPart.AssemblyLinearVelocity.Y
-	local nextVy = currentVy
 	if result.events.jumped then
-		nextVy = state.vz * studsPerUnit
-		self._speedAtJumpStart = math.sqrt(self._vx * self._vx + self._vz * self._vz)
+		self._speedAtJumpStart = math.sqrt(state.vx * state.vx + state.vy * state.vy)
 		self._jumpsThisAirborne += 1
 		self._airborne = true
-		self._isGrounded = false
 	end
 
-	-- 6. Horizontal velocity in studs, and the Roblox-side obstacles.
-	local nextVx = state.vx * studsPerUnit
-	local nextVz = state.vy * studsPerUnit
+	-- 5. Position. The core already resolved floor, ceiling and walls through
+	-- PM_FlyMove, so this is a straight copy, not a second integration.
+	--
+	-- Axis mapping between the engine and Roblox, used consistently in every
+	-- file in this project: engine +X -> world +X, engine +Y -> world +Z, and
+	-- vertical is Y in both. (The engine's Y is the lateral axis.)
+	local worldX = state.ox * studsPerUnit
+	local worldZ = state.oy * studsPerUnit
+	local worldY = state.oz * studsPerUnit
 
-	-- The horizontal axes: engine +X is Roblox -Z, engine +Y is Roblox +X.
-	-- Applying the engine vector without this swap makes WASD strafe-relative.
-	local worldVx = nextVz
-	local worldVz = nextVx
+	rootPart.CFrame = CFrame.new(Vector3.new(worldX, worldY, worldZ)) * CFrame.Angles(0, yaw, 0)
+	rootPart.AssemblyAngularVelocity = Vector3.zero
+	rootPart.AssemblyLinearVelocity =
+		Vector3.new(state.vx * studsPerUnit, state.vz * studsPerUnit, state.vy * studsPerUnit)
 
-	if isGrounded then
-		local stepDelta = self:_tryStepUp(rootPart, worldVx, worldVz)
-		if stepDelta then
-			rootPart.CFrame = rootPart.CFrame + Vector3.new(0, stepDelta + 0.02, 0)
-		else
-			worldVx, worldVz = self:_resolveWallSlides(rootPart, worldVx, worldVz, dt)
-			local stepDown = self:_tryStepDown(rootPart)
-			if stepDown then
-				rootPart.CFrame = rootPart.CFrame + Vector3.new(0, stepDown, 0)
-			end
-		end
-	else
-		worldVx, worldVz = self:_resolveWallSlides(rootPart, worldVx, worldVz, dt)
+	local collider = self._bodyCollider
+	if collider then
+		collider:Sync(rootPart, self._feetOffset)
 	end
 
-	-- Convert back to engine axes for the state so the next step starts from
-	-- whatever the collision resolution actually allowed.
-	state.vx = worldVz / studsPerUnit
-	state.vy = worldVx / studsPerUnit
-
-	self._vx = worldVx
-	self._vz = worldVz
-
+	-- 6. Telemetry for the debug HUD and the air-strafe readout.
+	self._vx = state.vx * studsPerUnit
+	self._vz = state.vy * studsPerUnit
 	self._airAddSpeed = result.airAddSpeed * studsPerUnit
 	self._airAccelSpeed = result.airAccelSpeed * studsPerUnit
 	self._airWishSpeedCapped = if result.airAddSpeed > 0
@@ -991,14 +634,6 @@ function GoldSrcController._simulateStep(
 	self._isAirStrafing = result.airAccelSpeed > 0
 		and self._forwardInput == 0
 		and self._strafeInput ~= 0
-
-	rootPart.AssemblyLinearVelocity = Vector3.new(worldVx, nextVy, worldVz)
-	rootPart.CFrame = CFrame.new(rootPart.Position) * CFrame.Angles(0, yaw, 0)
-	rootPart.AssemblyAngularVelocity = Vector3.zero
-
-	if self._bodyCollider then
-		self._bodyCollider:Sync(rootPart, self._feetOffset)
-	end
 
 	-- 7. The camera reads this: view_ofs above the hull centre, in studs.
 	-- Standing 28/72 of the way up a 72-unit hull is 0.3889 -> the eye sits
@@ -1011,7 +646,6 @@ function GoldSrcController._simulateStep(
 		rootPart:SetAttribute("GodlikeEyeRatio", (eyeUnits / result.hullHeightUnits) + 0.5)
 	end
 end
-
 function GoldSrcController._onPreSimulation(self: InternalMovementController, frameDt: number)
 	local rootPart = self._rootPart
 	local humanoid = self._humanoid

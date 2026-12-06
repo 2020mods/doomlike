@@ -24,7 +24,7 @@
 	  Quake's 320 u/s wish speed is mapped onto our 48.61 studs/s run speed, so
 	  `AirAccelerate` keeps Quake's dimensionless value of 10 and the 30 u/s
 	  addspeed cap becomes 30/320 = 9.375% of run speed (4.56 studs/s).
-	  The formula is reproduced exactly in MovementMath.stepAirAccelerate.
+	  The formula is reproduced exactly in GoldSrcMovement.airAccelerate.
 
 	Jumps — custom adaptation, clearly labelled (spec 3.1 item 5)
 	------------------------------------------------------------
