@@ -9,6 +9,14 @@ A standalone Roblox **R6** place with **two playable modes** that share one math
 
 Everything that differs between the modes lives in a **profile table** (`MovementProfiles`), never in `if mode == ...` branches inside the controller.
 
+### One collider, not six
+
+Roblox's R6 body is six visible parts plus an invisible root, each `CanCollide = true`. The movement controller is kinematic — it writes position and velocity every fixed step — but the engine also simulates those parts, so the two fight and the symptoms are "step-up works wrong" and "the character sticks". `R6BodyCollider` disables collision on every visual part and creates a single hidden hull sized from the active profile (GoldSrc: 32×32×72 units = 2.42×2.42×5.45 studs). That is the same design Quake and GoldSrc use for the player.
+
+### Gravity is owned by the project, and set on the client too
+
+The jump impulse is derived from **our** gravity (800 units/s² = 60.6 studs/s²), not Roblox's 196.2. If only the server set `Workspace.Gravity`, a client still running at 196.2 would apply the same impulse against 3.2× the pull and get a **0.33-stud hop** instead of the designed apex — which is exactly the "the jump is tiny" report. The controller therefore sets gravity on attach and re-asserts it every frame.
+
 ### Scale: the midpoint of two specifications
 
 The project was specified twice with different unit scales (12 and 14.4 map units per stud). Rather than pick one and distort a whole movement family, the scale is the midpoint:
@@ -50,6 +58,7 @@ Every table below stores **original DOOM values** in DOOM units (map units, tics
 - `src/shared/config/ScaleConfig.luau` — Map units ↔ studs and tics ↔ seconds conversion (`MapUnitsPerStud = 13.2`), plus derived reference speeds for both families.
 - `src/shared/config/MovementProfiles.luau` — The two modes as data: `RETRO_CAMPAIGN`, `CS_PARKOUR`, `CS_PARKOUR_SURF`, with a validator that rejects NaN, infinity, out-of-range values and illegal identity changes. Any custom override is demoted to unranked.
 - `src/server/config/PhysicsRuntime.server.luau` — Sets `Workspace.Gravity` from the same derived constant, so the engine and the model cannot disagree.
+- `src/client/movement/R6BodyCollider.luau` — Turns the six-part R6 rig (**7** instances including the invisible root) into **one** kinematic hull, GoldSrc style. The visual parts stop colliding and keep animating; a hidden hull does the physical work. This is what stops the legs catching on step edges and the character wedging in corners.
 - `src/shared/data/WeaponData.luau` — Weapon table: damage rolls, pellet counts, tic-accurate fire rates, ammo types and caps, pickup ammo, backpack caps, MVP scope flags.
 - `src/shared/data/EnemyData.luau` — Monster table (zombieman, shotgun guy, imp, demon): hit points, per-frame speeds, pain chances, attacks, drops, plus imp fireball data.
 - `src/shared/data/PickupData.luau` — Pickup table and the rule engine for grants/refusals (health caps, armor absorption, backpack doubling).
@@ -76,7 +85,7 @@ Every table below stores **original DOOM values** in DOOM units (map units, tics
 | Air model | Quake `PM_AirAccelerate`, 30/320 cap = 9.375% of run | GoldSrc air accelerate, wish capped at maxspeed |
 | `sv_maxvelocity` equivalent | 6.25× run = **276 studs/s** | 2000 u/s = **151.5 studs/s** |
 | Gravity | 800 u/s² = **60.61 studs/s²** | same |
-| Jump | 11.42 studs/s → apex **1.075 studs**, 0.377 s air | 268.328 u/s → apex **3.41 studs**, 0.671 s air |
+| Jump | 17.41 studs/s → apex **2.5 studs**, 0.574 s air, 25.4-stud reach | 268.328 u/s → apex **3.41 studs**, 0.671 s air |
 | Auto-bhop | on | **off** — a CS hop has to be timed |
 | Crouch | off | on (duck hull 36 u = 2.73 studs) |
 | Step height | 18 u = **1.364 studs** (shared) | 18 u = **1.364 studs** (shared) |
@@ -97,6 +106,7 @@ in Roblox.
 - The GoldSrc profile is checked against the real engine curve: 0→320 u/s in ~0.15 s, 100 u/s coasts to 60 u/s in 0.1 s, `sv_maxvelocity` clamps magnitude without changing direction, and holding W in the air cannot exceed maxspeed while a rotating strafe does.
 - Profile validation rejects NaN, ±infinity, out-of-range values, unknown families and illegal identity changes; any override is demoted to unranked.
 - `node tests/check_project_structure.mjs` verifies the Rojo mapping, script naming, absence of external asset IDs, and that the client tree is mapped to **StarterCharacterScripts**.
+- The R6 geometry suite pins the body plan: soles 3 studs below the root, standing clearance 4 studs (soles → top of head, **not** to the root), total stature 5, probe reach past the 2-stud torso, and a multi-distance drop sampler that finds narrow treads (the single-ray version missed them).
 - Frame-rate independence: 120 Hz and 240 Hz runs agree to 1e-6 at equal total time; the fixed-step accumulator runs 2 steps per 60 FPS frame and loses no time at 240 FPS.
 - `PM_AirAccelerate` is checked term by term: the 30 u/s cap applies only to `addSpeed`; `accelSpeed` uses the uncapped wish speed; the `accelSpeed > addSpeed` clamp works; holding W above the cap adds exactly nothing.
 - Circle-jumping: 8 jumps grow speed monotonically (48.6 → 99.6 studs/s, **+105%**), matching the spirit of the Quake 250 → ~825 reference.
@@ -119,7 +129,7 @@ in Roblox.
 - The 1.5 and 2.0-stud platforms must require a jump; the 0.5-stud lip and every 1-stud riser must be walked without one.
 - Wall sliding in corners and bunny-hop feel.
 - Whether 44.19 studs/s reads as "DOOM speed" on screen, and whether the CS profile reads as Counter-Strike (the numbers are right; the *feel* needs a human).
-- Campaign jump is now **lower than the step height** (1.075 vs 1.364) — intentional and GoldSrc-faithful, but it means the campaign has no vertical jump; confirm it still feels usable on the arena.
+- The campaign jump is **2.5 studs** (raised from 1.075 after a play-test) and clears the shared 1.364-stud step. Confirm that is enough for the jump course and not too floaty.
 - Auto-bhop timing on an actual landing frame, and whether the 4.5-stud jump clears the 14-stud gap comfortably in practice.
 - `MovementDebugHud` readouts (Quake units/s, addspeed, accel, per-jump gain) against real gameplay.
 - Automap rendering fidelity and leaderboard layout on different screen sizes.
