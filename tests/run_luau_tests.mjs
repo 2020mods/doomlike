@@ -1201,6 +1201,133 @@ do
 	assertNear(floating[3], 100, 1e-6, "a hull with no floor below must not be moved")
 end
 
+-- 6f. The PROFILE must produce the same jump as the CS 1.6 reference.
+--
+-- Test 3 below asserts a 45-unit apex, but it runs on defaultVars(), which
+-- hardcodes jumpHeightUnits = 45. That is why a real bug survived: the profile
+-- conversion computed
+--     JumpVelocityStudsPerSecond^2 / (2 * gravity) / STUDS_PER_UNIT
+-- which converts studs to units a SECOND time inside an already-squared
+-- studs value. It produced jumpHeightUnits = 3.409 and a jump impulse of
+-- 73.85 u/s instead of 268.33 -- a jump 3.63x too weak, apex 0.26 studs
+-- instead of 3.41. Every test passed, because every test used the hardcoded
+-- table. This test starts from the profile the game actually runs.
+do
+	local profile = MovementProfiles.get("CS_PARKOUR")
+	local pv = MovementProfiles.toMoveVars(profile)
+
+	-- v = sqrt(2 g h) with g = 800 and h = 45 gives the engine's own impulse.
+	assertNear(pv.jumpHeightUnits, 45, 1e-6, "profile jump height must be 45 map units")
+	assertNear(
+		GoldSrcMovement.jumpVelocity(pv),
+		math.sqrt(2 * 800 * 45),
+		1e-6,
+		"profile jump impulse must be sqrt(2*800*45) = 268.3282 u/s"
+	)
+
+	-- And the apex that actually comes out of the stepper, from the profile.
+	local floor = CollisionWorld.new({ { id = 1, mins = { -4000, -4000, -32 }, maxs = { 4000, 4000, 0 } } })
+	local st = GoldSrcMovement.newState(0, 0, 0, true)
+	st.ox, st.oy, st.oz = 0, 0, 36
+	local apex = 0
+	for i = 1, 300 do
+		local r = GoldSrcPlayerMove.step(
+			floor,
+			st,
+			{ forward = 0, side = 0, yaw = 0, jump = (i == 1), duck = false },
+			pv,
+			0.01
+		)
+		st = r.state
+		apex = math.max(apex, st.oz - 36)
+		if r.events.landed and i > 2 then
+			break
+		end
+	end
+	assertNear(apex, 45, 2.0, "profile standing jump apex")
+
+	-- The two profiles must agree with each other: a campaign jump is a CS jump.
+	local campaignVars = MovementProfiles.toMoveVars(MovementProfiles.get("RETRO_CAMPAIGN"))
+	assertNear(
+		campaignVars.jumpHeightUnits,
+		45,
+		1e-6,
+		"campaign jump height must also be 45 map units (CS physics in both modes)"
+	)
+end
+
+-- 6e. THE INPUT AXES. Pressing W must walk where the camera looks, and D must
+-- walk to the camera's right, at EVERY yaw. This is the bug that survived three
+-- play-tests because the two candidate formulas agree at +-90 degrees and differ
+-- by a sign flip at 0 and 180: a player who always faces along X sees nothing,
+-- and a player facing along Z gets pure reverse -- "W pulls back, S pulls
+-- forward".
+--
+-- The test reproduces the controller's own conversion, not an abstract one:
+--   gsYaw = -(robloxYaw + pi/2),  side = -strafeInput
+-- and checks the RESULT against the camera's basis in Roblox axes.
+do
+	local floor = CollisionWorld.new({ { id = 1, mins = { -9000, -9000, -32 }, maxs = { 9000, 9000, 0 } } })
+
+	-- Walk one direction for 0.4 s and return the engine displacement.
+	local function walk(yawDeg, forward, strafe)
+		local st = GoldSrcMovement.newState(0, 0, 0, true)
+		st.ox, st.oy, st.oz = 0, 0, 36
+		local robloxYaw = math.rad(yawDeg)
+		local cmd = {
+			forward = forward,
+			-- The controller negates this; the test must too, or it would be
+			-- testing a controller that does not exist.
+			side = -strafe,
+			yaw = -(robloxYaw + math.pi / 2),
+			jump = false,
+			duck = false,
+		}
+		for _ = 1, 40 do
+			st = GoldSrcPlayerMove.step(floor, st, cmd, vars, 0.01).state
+		end
+		-- Engine +X -> world +X, engine +Y -> world +Z.
+		return st.ox, st.oy, robloxYaw
+	end
+
+	for _, yawDeg in { 0, 45, 90, 135, 180, -45, -90, -135 } do
+		local dx, dz, t = walk(yawDeg, 400, 0)
+		local lookX, lookZ = -math.sin(t), -math.cos(t)
+		local alongLook = dx * lookX + dz * lookZ
+		assert(
+			alongLook > 1,
+			string.format(
+				"W must walk forward at yaw %.0f deg (got %.2f units along the look vector)",
+				yawDeg,
+				alongLook
+			)
+		)
+
+		local sx, sz = walk(yawDeg, 0, 400)
+		-- Roblox right for yaw t is (cos t, 0, -sin t).
+		local rightX, rightZ = math.cos(t), -math.sin(t)
+		local alongRight = sx * rightX + sz * rightZ
+		assert(
+			alongRight > 1,
+			string.format(
+				"D must walk right at yaw %.0f deg (got %.2f units along the right vector)",
+				yawDeg,
+				alongRight
+			)
+		)
+	end
+
+	-- A diagonal must keep both components: W+D is forward AND right, never
+	-- backwards-left, which is what the double sign error produced.
+	do
+		local dx, dz, t = walk(45, 400, 400)
+		local lookX, lookZ = -math.sin(t), -math.cos(t)
+		local rightX, rightZ = math.cos(t), -math.sin(t)
+		assert(dx * lookX + dz * lookZ > 1, "W+D must have a forward component")
+		assert(dx * rightX + dz * rightZ > 1, "W+D must have a rightward component")
+	end
+end
+
 -- 7. Edge friction: a player who sprints off a ledge is slowed before leaving
 -- the lip, so a 16-unit-wide platform is not a launch pad. This is the
 -- groundAhead probe multiplied by sv_edgefriction.

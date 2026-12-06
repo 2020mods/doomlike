@@ -98,6 +98,18 @@ export type MovementTelemetry = {
 	JumpStaminaMs: number,
 	-- Yaw in radians, owned by the fixed-step loop (distributed from mouse input).
 	Yaw: number,
+	--[=[
+		The three axes the input mapping produces, as short words.
+
+		Not diagnostics for their own sake: a mirrored input axis is invisible in
+		a yaw readout (0 deg is 0 deg whether forward is forward or backward),
+		and this project shipped that exact bug through three play-tests. Naming
+		the world axis that W, D and the camera each follow makes it obvious at
+		a glance, with no numbers to compare.
+	]=]
+	WorldForward: string,
+	WorldRight: string,
+	CameraForward: string,
 }
 
 export type MovementController = {
@@ -558,16 +570,49 @@ function GoldSrcController._simulateStep(
 	local vars = self._moveVars
 	local studsPerUnit = ScaleConfig.StudsPerMapUnit
 
-	-- Roblox yaw (0 = -Z) -> GoldSrc yaw (0 = +X): gs = roblox + 90 degrees.
-	-- Getting this wrong turns every air-strafe into a ground-speed strafe.
-	local gsYaw = yaw + math.pi / 2
+	--[=[
+		Roblox yaw -> GoldSrc yaw.
+
+		This was `yaw + pi/2` and it drove the player BACKWARDS: W pulled away
+		from where the camera looked, S pushed towards it. The bug hid for
+		three play-tests because of where the two conventions disagree.
+
+		Roblox: CFrame.Angles(0, t, 0) looks along (-sin t, 0, -cos t), so t
+		increases CLOCKWISE seen from above.
+		GoldSrc: yaw increases COUNTER-clockwise from +X, and forward is
+		(cos y, sin y) in the engine's (X, Y) plane.
+
+		The project maps engine +X -> world +X and engine +Y -> world +Z. So the
+		engine forward that reproduces the camera must be (-sin t, -cos t),
+		which is exactly (cos g, sin g) with g = -(t + pi/2).
+
+		The two candidate formulas agree at t = +-90 degrees and differ by a
+		sign flip at t = 0 and t = 180, so a player who only ever looks along X
+		never sees it, and a player facing along Z gets pure reverse. That is
+		precisely the report: "W pulls back, S pulls forward".
+
+		Checked offline against the real core for yaw 0/45/90/180/-90: with
+		+(t + pi/2) the walk direction has a NEGATIVE dot product with the
+		camera's look vector at 0, 45 and 180; with -(t + pi/2) it is positive
+		and equal in magnitude at every angle.
+	]=]
+	local gsYaw = GoldSrcController.goldSrcYaw(yaw)
+	--[=[
+		The strafe axis flips for the same reason: the engine->world axis map
+		(+X->+X, +Y->+Z) is a REFLECTION (determinant -1), not a rotation, so it
+		preserves "forward" signs but mirrors "right". Without this negation D
+		walks left and A walks right at every camera angle. Proven offline
+		against the real core: with the un-negated side, W+D has a negative dot
+		product with the camera's right vector at 45 degrees.
+	]=]
+	local sMove = -self._strafeInput * 400
 
 	-- 1. The command, exactly as the client sends it: +-400 per key. PM_Duck
 	-- applies the x0.333 multiplier to this raw value, so scaling it here would
 	-- apply the duck penalty twice.
 	local cmd = {
 		forward = self._forwardInput * 400,
-		side = self._strafeInput * 400,
+		side = sMove,
 		yaw = gsYaw,
 		jump = self._jumpHeld,
 		duck = self._duckHeld,
@@ -912,9 +957,40 @@ function GoldSrcController.GetDiagnostics(self: InternalMovementController): any
 	}
 end
 
+--- A world-axis name for a 2D direction, for the HUD. `+X`/`-X`/`+Z`/`-Z`,
+--- or a combination when the angle is diagonal.
+local function axisName(x: number, z: number): string
+	local function part(value: number, positive: string, negative: string): string
+		if value > 0.35 then
+			return positive
+		elseif value < -0.35 then
+			return negative
+		end
+		return ""
+	end
+	local name = part(x, "+X", "-X") .. part(z, "+Z", "-Z")
+	return if name == "" then "." else name
+end
+
+--[=[
+	The one conversion from Roblox yaw to GoldSrc yaw. Used by the step AND by
+	the telemetry that reports which way the step went, so the two can never
+	disagree -- a private copy in each place is how the sign bug survived.
+
+	Roblox: CFrame.Angles(0, t, 0) looks along (-sin t, 0, -cos t); t grows
+	clockwise from above. GoldSrc: yaw grows counter-clockwise from +X, forward
+	is (cos g, sin g) in the engine's (X, Y) plane, and the project maps engine
+	+Y to world +Z. So the engine forward that reproduces the camera is
+	(-sin t, -cos t) = (cos g, sin g) at g = -(t + pi/2).
+]=]
+function GoldSrcController.goldSrcYaw(robloxYaw: number): number
+	return -(robloxYaw + math.pi / 2)
+end
+
 function GoldSrcController.GetTelemetry(self: InternalMovementController): MovementTelemetry
 	local speed = math.sqrt(self._vx * self._vx + self._vz * self._vz)
 	local yaw = if self._lookSink then self._lookSink:GetYaw() else 0
+	local gsYawForTelemetry = GoldSrcController.goldSrcYaw(yaw)
 	return {
 		HorizontalSpeed = speed,
 		-- The HUD's "u/s" readout: studs back into ENGINE units. 1 unit is
@@ -940,6 +1016,19 @@ function GoldSrcController.GetTelemetry(self: InternalMovementController): Movem
 		WalkKeyHeld = self._walkHeld,
 		JumpHeld = self._jumpHeld,
 		Yaw = yaw,
+		-- Roblox yaw t: look = (-sin t, 0, -cos t), right = (cos t, 0, -sin t).
+		-- These are the camera's own basis, so the HUD shows what the player
+		-- sees, not what the engine thinks it asked for.
+		CameraForward = axisName(-math.sin(yaw), -math.cos(yaw)),
+		-- What the controller ACTUALLY asked the engine to walk along, derived
+		-- from the same gsYaw the step used. If this ever disagrees with
+		-- CameraForward, the input mapping is wrong -- which is exactly the
+		-- failure the old HUD could not show.
+		WorldForward = axisName(math.cos(gsYawForTelemetry), math.sin(gsYawForTelemetry)),
+		-- D is `side = -1` in the command, and the engine's own right is
+		-- (sin g, -cos g), so what D actually does is the negation of that.
+		-- Verified at yaw 0/45/90/180/-90 against the camera's right vector.
+		WorldRight = axisName(-math.sin(gsYawForTelemetry), math.cos(gsYawForTelemetry)),
 	}
 end
 

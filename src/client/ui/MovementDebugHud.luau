@@ -24,6 +24,9 @@ export type TelemetryProvider = (
 	LastFrameSteps: number,
 	WalkKeyHeld: boolean,
 	YawDeg: number,
+	WorldForward: string,
+	WorldRight: string,
+	CameraForward: string,
 	PitchDeg: number,
 	MouseLocked: boolean,
 }
@@ -129,6 +132,7 @@ function MovementDebugHud.new(provider: TelemetryProvider): DebugHud
 					.. "        cap %5.2f  %s\n"
 					.. "Jump  : #%d  gain %+6.2f studs/s\n"
 					.. "Look  : Yaw %+6.1f  Pitch %+5.1f\n"
+					.. "Dir   : %s\n"
 					.. "Mouse : %s [Hold LAlt unlock]\n"
 					.. "FPS   : %3.0f",
 				t.HorizontalSpeed,
@@ -149,6 +153,22 @@ function MovementDebugHud.new(provider: TelemetryProvider): DebugHud
 				t.LastJumpSpeedGain,
 				t.YawDeg,
 				t.PitchDeg,
+				--[=[
+					The three axes in words, not numbers.
+
+					The sign bug in the yaw conversion hid for three play-tests
+					partly because the HUD printed `Yaw 0` whether forward was
+					forward or backward: the yaw is legitimately 0 either way.
+					Spelling out which world axis W, D and the camera point along
+					makes a mirrored mapping visible in one glance, without
+					reading any code.
+				]=]
+				string.format(
+					"W->%s  D->%s  cam->%s",
+					t.WorldForward,
+					t.WorldRight,
+					t.CameraForward
+				),
 				if t.MouseLocked then "LOCKED" else "FREE  ",
 				self._smoothedFps
 			)
