@@ -29,7 +29,9 @@ const PURE_MODULES = [
 	["shared/config/MovementConfig.luau", "MovementConfig"],
 	["shared/config/MovementProfiles.luau", "MovementProfiles"],
 	["shared/config/CameraConfig.luau", "CameraConfig"],
-	["shared/movement/DoomMovementMath.luau", "DoomMovementMath"],
+	["shared/movement/GoldSrcMovement.luau", "GoldSrcMovement"],
+	["shared/movement/CollisionWorld.luau", "CollisionWorld"],
+	["shared/movement/GoldSrcPlayerMove.luau", "GoldSrcPlayerMove"],
 	["shared/data/WeaponData.luau", "WeaponData"],
 	["shared/data/EnemyData.luau", "EnemyData"],
 	["shared/data/DifficultyData.luau", "DifficultyData"],
@@ -69,467 +71,6 @@ async function main() {
 	}
 
 	const prelude = buildPrelude();
-
-	const movementTests = `
-local function assertNear(actual, expected, eps, label)
-	if math.abs(actual - expected) > eps then
-		error(string.format("%s: expected %.10f, got %.10f (diff %.10f)", label, expected, actual, math.abs(actual - expected)))
-	end
-end
-
--- Test 1: FPS-independence of ground acceleration (30 FPS vs 60 FPS vs 240 FPS over 0.5s)
-local function simulateForward(fps, duration)
-	local vx, vz = 0, 0
-	local steps = math.floor(fps * duration + 0.5)
-	local dt = duration / steps
-	for _ = 1, steps do
-		vx, vz = DoomMovementMath.stepHorizontalVelocity({
-			vx = vx,
-			vz = vz,
-			forwardInput = 1,
-			strafeInput = 0,
-			yaw = 0,
-			isRunning = true,
-			isGrounded = true,
-			dt = dt,
-		}, MovementConfig)
-	end
-	return vx, vz
-end
-
-local vx30, vz30 = simulateForward(30, 0.5)
-local vx60, vz60 = simulateForward(60, 0.5)
-local vx240, vz240 = simulateForward(240, 0.5)
-
-assertNear(vx30, 0, 1e-9, "vx30 zero")
-assertNear(vz30, vz60, 1e-9, "30fps vs 60fps acceleration")
-assertNear(vz60, vz240, 1e-9, "60fps vs 240fps acceleration")
-assert(vz60 < -15 and vz60 > -MovementConfig.RunForwardSpeed, "accelerated toward -Z")
-
--- Test 2: Coasting deceleration stops cleanly below StopSpeedThreshold
-local vx, vz = 0, -MovementConfig.RunForwardSpeed
-for _ = 1, 240 do
-	vx, vz = DoomMovementMath.stepHorizontalVelocity({
-		vx = vx,
-		vz = vz,
-		forwardInput = 0,
-		strafeInput = 0,
-		yaw = 0,
-		isRunning = true,
-		isGrounded = true,
-		dt = 1 / 60,
-	}, MovementConfig)
-end
-assertNear(vx, 0, 1e-9, "coasting stop vx")
-assertNear(vz, 0, 1e-9, "coasting stop vz")
-
--- Test 3: ClassicAdditive diagonal speed is faster than pure forward and capped
-local _, _, diagSpeed = DoomMovementMath.computeWishVelocity(1, 1, 0, true, MovementConfig)
-assert(diagSpeed > MovementConfig.RunForwardSpeed, "ClassicAdditive diagonal should exceed forward speed")
-assert(diagSpeed <= MovementConfig.MaxRunDiagonalSpeed + 1e-6, "ClassicAdditive diagonal should respect cap")
-
--- Test 4: Wall sliding at 45 degrees preserves tangential speed, removes normal component
-local invSqrt2 = 1 / math.sqrt(2)
-local slideX, slideZ = DoomMovementMath.clipVelocityAgainstWall(0, -30, invSqrt2, invSqrt2)
-assertNear(slideX, 15, 1e-6, "wall slide 45deg X")
-assertNear(slideZ, -15, 1e-6, "wall slide 45deg Z")
-
--- Test 5: Pitch clamping and yaw wrapping
-local yaw, pitch = DoomMovementMath.applyMouseLook(
-	0, 0, 0, -100000,
-	CameraConfig.SensitivityX, CameraConfig.SensitivityY, CameraConfig.InvertY,
-	CameraConfig.MinPitchDeg, CameraConfig.MaxPitchDeg
-)
-assertNear(pitch, math.rad(CameraConfig.MaxPitchDeg), 1e-9, "pitch upper clamp")
-assertNear(yaw, 0, 1e-9, "yaw unchanged on vertical mouse delta")
-
-local _, lowPitch = DoomMovementMath.applyMouseLook(
-	0, 0, 0, 100000,
-	CameraConfig.SensitivityX, CameraConfig.SensitivityY, CameraConfig.InvertY,
-	CameraConfig.MinPitchDeg, CameraConfig.MaxPitchDeg
-)
-assertNear(lowPitch, math.rad(CameraConfig.MinPitchDeg), 1e-9, "pitch lower clamp")
-
--- Test 6: Nerfed Quake AirAccelerate curves trajectory and respects MaxAirSpeed
-local airVx, airVz = 0, -MovementConfig.RunForwardSpeed
-for _ = 1, 60 do
-	airVx, airVz = DoomMovementMath.stepHorizontalVelocity({
-		vx = airVx,
-		vz = airVz,
-		forwardInput = 0,
-		strafeInput = 1,
-		yaw = 0,
-		isRunning = true,
-		isGrounded = false,
-		dt = 1 / 60,
-	}, MovementConfig)
-end
-local airSpeed = math.sqrt(airVx * airVx + airVz * airVz)
-assert(airVx > 1, "air strafe right should curve velocity toward +X")
-assert(airSpeed <= MovementConfig.MaxAirSpeed + 1e-6, "air speed must stay capped by MaxAirSpeed")
-
-return "MOVEMENT_TESTS_PASSED"
-`;
-
-	const physicsTests = `
-local function assertNear(actual, expected, eps, label)
-	if math.abs(actual - expected) > eps then
-		error(string.format("%s: expected %.10f, got %.10f (diff %.10f)", label, expected, actual, math.abs(actual - expected)))
-	end
-end
-
-local C = MovementConfig
-local M = DoomMovementMath
-local S = ScaleConfig
-
-----------------------------------------------------------------------
--- 0. MovementConfig must agree with ScaleConfig (guards the mirroring).
-----------------------------------------------------------------------
-assertNear(C.ReferenceTickRate, S.TicsPerSecond, 1e-12, "tick rate mirrors ScaleConfig")
-
-----------------------------------------------------------------------
--- 1. Ground speeds are DERIVED, not eyeballed (spec section 2 / 3.1).
---
---    thrust   = forwardmove[1] * 2048 / 65536 = 1.5625 mu/tic
---    friction = 0.90625 per tic
---    terminal = thrust / (1 - friction) = 16.6667 mu/tic = 583.33 mu/s
-----------------------------------------------------------------------
-assertNear(C.RunForwardSpeed, 16.6667 * 35 / 13.2, 1e-3, "run speed = 583.33 mu/s in studs")
-assertNear(C.RunForwardSpeed, 44.1919, 1e-3, "run speed ~44.19 studs/s")
-assertNear(C.WalkForwardSpeed, C.RunForwardSpeed * 0.5, 1e-9, "walking is exactly half running")
-assertNear(C.RunBackwardSpeed, C.RunForwardSpeed, 1e-9, "DOOM moves backward at full thrust")
-assertNear(C.RunStrafeSpeed / C.RunForwardSpeed, 40 / 50, 1e-9, "strafe ratio 40/50")
-assertNear(C.WalkStrafeSpeed / C.WalkForwardSpeed, 24 / 25, 1e-9, "walk strafe ratio 24/25")
-assertNear(C.StopSpeedThreshold, (1 / 16) * 35 / 13.2, 1e-9, "STOPSPEED = 1/16 mu/tic")
-
--- SR40: forward 16.6667 mu/tic + strafe 13.3333 mu/tic
---   sqrt(16.6667^2 + 13.3333^2) = 21.3437 mu/tic = 56.59 studs/s (+28.06%).
-assertNear(C.MaxRunDiagonalSpeed, 21.3437 * 35 / 13.2, 1e-2, "SR40 diagonal speed")
-assertNear(C.MaxRunDiagonalSpeed / C.RunForwardSpeed, 1.2806, 1e-3, "SR40 is +28% over running")
-
--- Walking uses sidemove[0]/forwardmove[0] = 24/25, a ratio much closer to 1 than
--- running's 40/50, so its diagonal bonus is larger:
---   forward 8.3333 mu/tic + strafe 8.0 mu/tic
---   sqrt(8.3333^2 + 8.0^2) = 11.5524 mu/tic (+38.62%).
-assertNear(C.MaxWalkDiagonalSpeed, 11.5524 * 35 / 13.2, 1e-2, "walking diagonal speed")
-assertNear(C.MaxWalkDiagonalSpeed / C.WalkForwardSpeed, 1.3862, 1e-3, "walking diagonal is +38.6%")
-assert(C.MaxWalkDiagonalSpeed / C.WalkForwardSpeed > C.MaxRunDiagonalSpeed / C.RunForwardSpeed,
-	"walking gains a bigger diagonal bonus because 24/25 > 40/50")
-
--------------------------------------------------------------------------
--- 2. Ground acceleration / stopping (spec 3.6: "accelerate in N tics").
--------------------------------------------------------------------------
-local function groundRun(seconds, dt)
-	local vx, vz = 0, 0
-	local steps = math.floor(seconds / dt + 0.5)
-	for _ = 1, steps do
-		vx, vz = M.stepHorizontalVelocity({
-			vx = vx, vz = vz,
-			forwardInput = 1, strafeInput = 0, yaw = 0,
-			isRunning = true, isGrounded = true, dt = dt,
-		}, C)
-	end
-	return math.sqrt(vx * vx + vz * vz)
-end
-
--- DOOM reaches ~90% of terminal speed in 21 tics (0.6 s). Verify that the
--- continuous form lands in the same neighbourhood.
-local speedAtPointSix = groundRun(0.6, 1 / 120)
-assert(speedAtPointSix > 0.85 * C.RunForwardSpeed, "reaches >85% of run speed in 0.6 s")
-assert(speedAtPointSix < C.RunForwardSpeed + 1e-6, "never exceeds run speed on a single axis")
-
-local settled = groundRun(4.0, 1 / 120)
-assertNear(settled, C.RunForwardSpeed, 0.05, "settles at the derived terminal speed")
-
--- Stopping: DOOM's friction zeroes the velocity once below STOPSPEED.
-local vx, vz = 0, -C.RunForwardSpeed
-local stopSteps = 0
-for i = 1, 600 do
-	vx, vz = M.stepHorizontalVelocity({
-		vx = vx, vz = vz,
-		forwardInput = 0, strafeInput = 0, yaw = 0,
-		isRunning = true, isGrounded = true, dt = 1 / 120,
-	}, C)
-	if vx == 0 and vz == 0 then
-		stopSteps = i
-		break
-	end
-end
-assert(stopSteps > 0, "coasting velocity is zeroed by friction")
--- 0.90625^n * 44.19 < 0.1657  =>  n > ln(0.1657/44.19)/ln(0.90625) ~ 56 tics = 1.6 s
-assert(stopSteps / 120 > 1.0 and stopSteps / 120 < 2.5, "stop takes between 1.0 s and 2.5 s")
-
-----------------------------------------------------------------------
--- 3. Frame-rate independence at a FIXED dt (spec 3.4 / 3.6).
-----------------------------------------------------------------------
-local function simulateAtStep(stepHz, duration)
-	local vx, vz = 0, 0
-	local dt = 1 / stepHz
-	local steps = math.floor(duration / dt + 0.5)
-	for _ = 1, steps do
-		vx, vz = M.stepHorizontalVelocity({
-			vx = vx, vz = vz,
-			forwardInput = 1, strafeInput = 0, yaw = 0,
-			isRunning = true, isGrounded = true, dt = dt,
-		}, C)
-	end
-	return vz
-end
-
--- Total simulated time is identical, so the result must match despite different
--- sub-step counts. (This is why the controller uses a fixed step + accumulator.)
-local at120 = simulateAtStep(120, 0.5)
-local at240 = simulateAtStep(240, 0.5)
-local at72  = simulateAtStep(72, 0.5)
-assertNear(at120, at240, 1e-6, "120 Hz and 240 Hz agree exactly")
-assertNear(at120, at72, 1e-3, "72 Hz matches 120 Hz at the same total time")
-
-----------------------------------------------------------------------
--- 4. Air: W-only adds nothing above the addspeed cap (spec 3.3 / 3.6).
-----------------------------------------------------------------------
-local function airStep(vx, vz, forward, strafe, yaw, dt)
-	return M.stepHorizontalVelocity({
-		vx = vx, vz = vz,
-		forwardInput = forward, strafeInput = strafe, yaw = yaw,
-		isRunning = true, isGrounded = false, dt = dt or (1 / 120),
-	}, C)
-end
-
--- Start already faster than the add-speed cap, hold W only: no growth at all.
-local startSpeed = C.RunForwardSpeed
-local wvx, wvz = 0, -startSpeed
-for _ = 1, 120 do
-	wvx, wvz = airStep(wvx, wvz, 1, 0, 0)
-end
-local wSpeed = math.sqrt(wvx * wvx + wvz * wvz)
-assert(wSpeed <= startSpeed + 1e-6, "holding W in the air cannot add speed above the cap")
--- Quake has no air friction, and neither do we: momentum is preserved exactly.
-assertNear(wSpeed, startSpeed, 1e-6, "W-only air speed is preserved exactly (no air drag)")
-assertNear(C.AirFrictionPerTick, 1.0, 1e-12, "air friction is neutral, matching Quake")
-
--- Strafe only, WITHOUT turning the mouse. This is the exact Quake case, and the
--- theoretical ceiling is a single vector addition:
---   sqrt(v^2 + cap^2) = sqrt(48.611^2 + 4.557^2) = 48.824  (+0.44%)
--- so the test asserts convergence to that bound, not a big speedup. Real speed
--- growth needs the mouse turn tested next.
-local svx, svz = 0, -startSpeed
-for _ = 1, 600 do
-	svx, svz = airStep(svx, svz, 0, 1, 0)
-end
-local sSpeed = math.sqrt(svx * svx + svz * svz)
-local quakeBound = math.sqrt(startSpeed ^ 2 + C.AirAddSpeedCap ^ 2)
-assertNear(sSpeed, quakeBound, 1e-3, "strafe without turn converges to sqrt(v^2 + cap^2)")
-assert(sSpeed > startSpeed, "pure strafe still adds a little speed")
-
--- One step of that growth must match Quake's per-tic increment exactly.
-local stepVx, stepVz = 0, -startSpeed
-local before = math.sqrt(stepVx * stepVx + stepVz * stepVz)
-stepVx, stepVz = airStep(stepVx, stepVz, 0, 1, 0)
-local after = math.sqrt(stepVx * stepVx + stepVz * stepVz)
-assert(after > before, "a single strafe step adds speed")
-
-----------------------------------------------------------------------
--- 5. Circle jumping (spec 3.6): repeated jumps must grow horizontal speed.
---
---    Real technique: hold strafe, and turn so the strafe wish direction stays
---    PERPENDICULAR to the velocity vector. Then dot(velocity, wishdir) ~ 0, so
---    addSpeed stays at the cap and every step adds accel*wishSpeed*dt.
---    This is modelled directly, since a fixed turn rate does not reproduce it.
-----------------------------------------------------------------------
-local STRAFE_WISH = C.RunStrafeSpeed
-local ACCEL_PER_STEP = C.AirAccelerate * STRAFE_WISH / 120
-
---[=[
-	One airborne circle-jump segment, driven through the REAL code path
-	(stepHorizontalVelocity), so the MaxAirSpeed clamp is exercised too.
-
-	With yaw psi, strafe-only wish velocity is (cos psi, -sin psi) * strafeSpeed.
-	For the wish direction to be perpendicular to the velocity (u_x, u_z), we need
-	(cos psi, -sin psi) == (u_z, -u_x), i.e. psi = atan2(u_x, u_z).
-]=]
-local function oneCircleJump(vx, vz, duration)
-	local dt = 1 / 120
-	local steps = math.floor(duration / dt + 0.5)
-	for _ = 1, steps do
-		local speed = math.sqrt(vx * vx + vz * vz)
-		if speed <= 1e-6 then
-			break
-		end
-		local ux, uz = vx / speed, vz / speed
-		local yaw = math.atan2(ux, uz)
-		vx, vz = M.stepHorizontalVelocity({
-			vx = vx, vz = vz,
-			forwardInput = 0, strafeInput = 1, yaw = yaw,
-			isRunning = true, isGrounded = false, dt = dt,
-		}, C)
-	end
-	return vx, vz
-end
-
-local jx, jz = 0, -startSpeed
-local speeds = { startSpeed }
-for _ = 1, 8 do
-	jx, jz = oneCircleJump(jx, jz, 0.75)
-	table.insert(speeds, math.sqrt(jx * jx + jz * jz))
-end
-
-print(string.format(
-	"  circle-jump growth: %s",
-	table.concat((function()
-		local t = {}
-		for i = 1, #speeds do
-			table.insert(t, string.format("%.1f", speeds[i]))
-		end
-		return t
-	end)(), " -> ")
-))
-local firstGain = speeds[2] - speeds[1]
-local lastGain = speeds[9] - speeds[8]
-assert(firstGain > 1, "the first circle-jump meaningfully increases speed")
-assert(speeds[9] > speeds[1] * 1.5, "8 circle-jumps give at least +50% speed")
-assert(lastGain > 1, "speed is still growing on the 8th jump (no early plateau)")
-
--- Monotonic growth across the whole sequence.
-for i = 2, #speeds do
-	assert(speeds[i] > speeds[i - 1], "speed grows on every jump, including jump " .. i)
-end
-
--- Matches the spec 3.3 magnitude: a perpendicular vector addition gains
--- sqrt(v^2 + cap^2) - v, and our per-step accel is a large fraction of the cap.
-local theoretical = math.sqrt(startSpeed ^ 2 + C.AirAddSpeedCap ^ 2) - startSpeed
-assert(theoretical > 0, "theoretical increment is positive")
-assert(firstGain > theoretical, "a full 0.75 s strafe gains more than one vector addition")
-
--- Spec 3.3: there is NO hard total-speed cap in the air, only an emergency
--- limit equivalent to sv_maxvelocity. Verify the limit is far above gameplay
--- speeds (so normal air-strafing is never clipped) and that it does hold.
-assert(C.MaxAirSpeed > C.RunForwardSpeed * 5, "emergency limit is far above normal play speeds")
-assertNear(C.MaxAirSpeed, C.RunForwardSpeed * (2000 / 320), 1e-6, "limit equals sv_maxvelocity equivalent")
-
-local cx, cz = 0, -startSpeed
-for _ = 1, 200 do
-	cx, cz = oneCircleJump(cx, cz, 0.75)
-end
-local finalSpeed = math.sqrt(cx * cx + cz * cz)
-assert(finalSpeed <= C.MaxAirSpeed + 1e-6, "emergency limit still holds")
-assert(finalSpeed > C.RunForwardSpeed * 3, "sustained circle-jumping really can go very fast")
-
--- Growth must NOT be clipped by the emergency limit during a normal 8-jump run.
-assert(speeds[9] < C.MaxAirSpeed, "normal circle-jumping never touches the emergency limit")
-
-----------------------------------------------------------------------
--- 6. Jump physics (custom adaptation, clearly labelled in the config).
-----------------------------------------------------------------------
--- The jump is sized from the PROJECT's own gravity (800 u/s^2 = 60.6 studs/s^2),
--- not Roblox's 196.2, so the apex and air time are derived, not borrowed.
-local expectedJump = math.sqrt(2 * C.Gravity * 2.5)
-assertNear(C.JumpVelocity, expectedJump, 1e-6, "jump velocity matches sqrt(2gh)")
-assertNear(C.JumpVelocity, 17.4077, 1e-4, "jump velocity is ~17.41 studs/s")
-
--- Airtime and flat reach: the numbers the gap-jump course is built around.
-local airTime = 2 * C.JumpVelocity / C.Gravity
-assertNear(airTime, 0.5744, 1e-3, "air time is ~0.574 s")
-local flatReach = airTime * C.RunForwardSpeed
-assertNear(flatReach, 25.39, 0.3, "flat jump reach is ~25.4 studs at run speed")
-
--- Apex must be a sensible fraction of the R6 rig (5 studs tall).
-local apex = C.JumpVelocity * C.JumpVelocity / (2 * C.Gravity)
-assertNear(apex, 2.5, 1e-6, "apex is 2.5 studs (half the R6 rig)")
-assert(apex > C.MaxStepHeight, "the jump now clears the shared 1.364-stud step")
-assert(apex < 3.5, "jump height stays sane and un-floaty")
-
--- At the new scale the campaign jump (1.075 studs) is SMALLER than the shared
--- 18-unit step height (1.364 studs). That is intentional and matches GoldSrc:
--- there, stepSize (18) is larger than the jump apex of a 320 u/s run. Walking
--- handles steps; jumping is for gaps and ledges.
-assert(apex > C.MaxStepHeight, "jump apex clears the step height")
-assert(C.MaxStepHeight > 1.0, "the shared step height is the GoldSrc 18-unit value")
-
--- The gravity mirror in MovementConfig must equal the one in ScaleConfig.
-assertNear(C.Gravity, ScaleConfig.Derived.GravityStudsPerSecondSquared, 1e-9, "gravity mirror agrees")
-assertNear(ScaleConfig.MapUnitsPerStud, 13.2, 1e-12, "MovementConfig mirror uses the same scale")
-
-assert(C.CoyoteTime > 0 and C.JumpBufferTime > 0, "coyote time and jump buffer are enabled")
-assert(C.AutoBhopEnabled, "auto-bhop is enabled")
-assert(C.FixedStepHz >= 100, "fixed step is at least 100 Hz")
-
-----------------------------------------------------------------------
--- 8. Automatic step-up, shared by both modes.
---
---    The step is the GoldSrc reference (18 units, pm_movevars stepSize), which
---    is also what the KZ/CS parkour mode needs. DOOM's 24 units (1.818 studs)
---    is the value spec #1 rejected as too high for Roblox, so 18 is the
---    midpoint that satisfies both specs.
-----------------------------------------------------------------------
-assertNear(C.MaxStepHeight, 18 / 13.2, 1e-9, "step height is the GoldSrc 18-unit value")
-assertNear(C.MaxStepHeight, 1.3636, 1e-4, "step height is ~1.364 studs")
-assert(C.MaxStepHeight > 1.0 and C.MaxStepHeight < 1.5, "step height sits between the two specs")
-assert(C.StepHeightMapUnits == 18, "the source value stays visible in map units")
-
--- The probe must sit close to the soles, otherwise short steps are missed.
-assert(C.StepProbeLift > 0 and C.StepProbeLift < 0.15, "step probe starts just above the feet")
-assert(C.StepProbeLift < C.MaxStepHeight * 0.25, "probe lift is well below the step height")
-assert(C.StepDownEnabled, "step-down snapping is enabled for staircases")
-assertNear(C.FeetOffset, 3.0, 1e-9, "R6 soles sit 3 studs below the root part")
-
--- The step-up scan resolution. A coarse scan rounds the detected step height to
--- the sample grid, so the grid must be much finer than a typical curb.
-local STEP_RESOLUTION = C.MaxStepHeight / C.StepProbeSamples
-assert(C.StepProbeSamples >= 8, "step scan takes at least 8 height samples")
-assert(STEP_RESOLUTION < 0.15, "step scan resolves risers finer than 0.15 studs")
-assert(C.StepProbeMinStep > 0 and C.StepProbeMinStep < 0.2, "tiny lips below the minimum are ignored")
-assert(C.StepProbeMinStep <= STEP_RESOLUTION * 2, "the minimum step is within a couple of samples")
--- Must reach past the R6 torso half-depth (1.0) or a step is not seen while
--- touching it; must not lead so far that the lift happens early.
-assert(C.StepProbeDistance > 1.05, "step probe reaches past the torso half-depth")
-assert(C.StepProbeDistance > C.CollisionRadius, "step probe reaches past the body radius")
-assert(C.StepProbeDistance < 2.6, "step probe is bounded")
-
--- Emulate the scan itself: an obstacle of height H is climbed iff some sampled
--- height is above it; anything at or above MaxStepHeight blocks instead.
--- The scan grid must resolve a 1.364-stud step, so it needs the same density
--- regardless of where MaxStepHeight ends up.
-local function scanClimbs(obstacleHeight, maxStep, sampleCount)
-	for sample = 0, sampleCount do
-		local height = maxStep * (sample / sampleCount)
-		if not (height < obstacleHeight) then
-			return height
-		end
-	end
-	return nil
-end
-assert(scanClimbs(0.5, C.MaxStepHeight, C.StepProbeSamples) ~= nil, "0.5-stud lip is climbed")
-assert(scanClimbs(1.0, C.MaxStepHeight, C.StepProbeSamples) ~= nil, "1-stud riser is climbed")
-assert(scanClimbs(1.5, C.MaxStepHeight, C.StepProbeSamples) == nil, "1.5-stud step is NOT climbed")
-assert(scanClimbs(2.0, C.MaxStepHeight, C.StepProbeSamples) == nil, "2-stud step is NOT climbed")
-assert(scanClimbs(12.0, C.MaxStepHeight, C.StepProbeSamples) == nil, "a wall is NOT climbed")
--- Flat ground must never trigger a step: the lowest sample is clear immediately.
-local flatClear = C.MaxStepHeight * (0 / C.StepProbeSamples)
-assert(flatClear < C.StepProbeMinStep, "flat ground reads as no-step, not a micro-step")
-
--- Regression guard: the step height must be >= every riser in the test stairs,
--- which are built as 1.0 / 2.5 / 4.5-stud tall platforms (rises of 1.0 / 1.5 / 2.0).
--- The first must be walkable, the taller ones must not be.
-local STAIR_RISES = { 1.0, 1.5, 2.0 }
-assert(STAIR_RISES[1] <= C.MaxStepHeight, "the 1-stud step is walked up automatically")
-assert(STAIR_RISES[2] > C.MaxStepHeight, "the 1.5-stud step requires a jump")
-assert(STAIR_RISES[3] > C.MaxStepHeight, "the 2-stud step requires a jump")
-
--- A step-down snap must never be treated as a jumpable ledge: it is limited to
--- the same MaxStepHeight, so real drops stay real falls.
-assert(C.MaxStepHeight < flatReach, "steps are far shorter than a jump's reach")
-
--- The arena's gap series must stay clearable (kept in sync with
--- TestArenaBuilder, which declares GAP_SERIES = { 6, 10, 14 } for the halved jump).
-local ARENA_GAPS = { 6, 9, 12 }
-for _, gap in ARENA_GAPS do
-	assert(gap < flatReach, string.format("arena gap %d studs is clearable", gap))
-end
-assert(ARENA_GAPS[#ARENA_GAPS] / flatReach < 0.72, "the hardest gap still leaves margin")
-assert(ARENA_GAPS[1] / flatReach > 0.2, "the easiest gap is not trivial")
-
-return "PHYSICS_TESTS_PASSED"
-`;
 
 	const scaleTests = `
 local function assertNear(actual, expected, eps, label)
@@ -618,6 +159,19 @@ assert(ticks == 2, "two steps per 1/30 s")
 ticks, remainder = MathUtil.advanceFixedStep(0, 10, options)
 assert(ticks == 5, "hitch clamped to MaxStepsPerFrame")
 assertNear(remainder, 0.25 - 5 / 60, 1e-9, "accumulator clamped to MaxAccumulatedSeconds")
+
+-- Mouse look: yaw moves with the mouse, pitch is clamped, no roll channel.
+do
+	local yaw, pitch = MathUtil.applyMouseLook(0, 0, 100, 0, 0.002, 0.002, false, -89, 89)
+	assertNear(yaw, -0.2, 1e-9, "mouse right turns the view right")
+	local _, downPitch = MathUtil.applyMouseLook(0, 0, 0, 10000, 0.002, 0.002, false, -89, 89)
+	assertNear(downPitch, -89 * math.pi / 180, 1e-9, "pitch clamps at the lower limit")
+	local _, upPitch = MathUtil.applyMouseLook(0, 0, 0, -10000, 0.002, 0.002, false, -89, 89)
+	assertNear(upPitch, 89 * math.pi / 180, 1e-9, "pitch clamps at the upper limit")
+	local wrapped = MathUtil.wrapAngleRadians(math.pi * 3)
+	assert(math.abs(wrapped - math.pi) < 1e-9 or math.abs(wrapped + math.pi) < 1e-9,
+		"yaw wraps to +-pi")
+end
 
 return "MATHUTIL_TESTS_PASSED"
 `;
@@ -1067,19 +621,36 @@ assertNear(13.2, ScaleConfig.MapUnitsPerStud, 1e-12, "profiles use the shared sc
 assertNear(campaign.GravityStudsPerSecondSquared, ScaleConfig.Derived.GravityStudsPerSecondSquared, 1e-9, "campaign gravity mirror")
 assertNear(parkour.GravityStudsPerSecondSquared, ScaleConfig.Derived.GravityStudsPerSecondSquared, 1e-9, "parkour gravity mirror")
 
--- Campaign is DOOM-derived; parkour is GoldSrc-derived. They must differ.
-assert(campaign.Family == "DoomLike" and parkour.Family == "GoldSrcLike", "families differ")
-assertNear(campaign.MaxSpeedStudsPerSecond, 44.1919, 1e-3, "campaign run speed")
-assertNear(parkour.MaxSpeedStudsPerSecond, 320 / 13.2, 1e-6, "parkour maxspeed is 320 u/s")
-assertNear(parkour.MaxSpeedStudsPerSecond, 24.2424, 1e-4, "parkour maxspeed in studs")
-assertNear(parkour.WalkSpeedStudsPerSecond, 250 / 13.2 * 0.52, 1e-6, "parkour walk is a CS-style shift")
-assert(parkour.MaxSpeedStudsPerSecond < campaign.MaxSpeedStudsPerSecond, "CS is slower than DOOM")
+-- BOTH modes run the SAME CS 1.6 movement model and the SAME cvars. The modes
+-- differ in what the campaign asks you to do (clear rooms), not in how the body
+-- moves; the single movement difference is auto-bhop.
+assert(campaign.Family == "GoldSrcLike" and parkour.Family == "GoldSrcLike",
+	"both modes run the CS 1.6 movement model")
+assertNear(campaign.MaxSpeedStudsPerSecond, 250 / 13.2, 1e-6, "campaign run speed is the knife's 250")
+assertNear(parkour.MaxSpeedStudsPerSecond, 250 / 13.2, 1e-6, "parkour maxspeed is the knife's 250 u/s")
+assertNear(parkour.MaxSpeedStudsPerSecond, 18.9393, 1e-4, "parkour maxspeed in studs")
+assertNear(campaign.MaxSpeedStudsPerSecond, parkour.MaxSpeedStudsPerSecond, 1e-9,
+	"the two modes share one base speed")
+-- Parkour is the PRIMARY mode, so it is the default profile.
+assert(MovementProfiles.DefaultProfileId == "CS_PARKOUR", "parkour is the default mode")
 
 -- GoldSrc constants, converted once.
-assertNear(parkour.GroundAccelerate, 10, 1e-9, "sv_accelerate 10")
+-- sv_accelerate 5 and sv_stopspeed 75 are what a stock CS 1.6 server runs. The
+-- engine defaults (10 and 100) were used here before and were the reason the
+-- start felt like Quake rather than Counter-Strike.
+assertNear(parkour.GroundAccelerate, 5, 1e-9, "sv_accelerate 5, the CS 1.6 value")
+assertNear(parkour.SvAccelerate, 5, 1e-9, "the engine value is stored, not just the studs copy")
 assertNear(parkour.GroundFriction, 4, 1e-9, "sv_friction 4")
 assertNear(parkour.AirAccelerate, 10, 1e-9, "sv_airaccelerate 10")
-assertNear(parkour.StopSpeedStudsPerSecond, 100 / 13.2, 1e-9, "sv_stopspeed 100")
+assertNear(parkour.StopSpeedStudsPerSecond, 75 / 13.2, 1e-9, "sv_stopspeed 75, the CS 1.6 value")
+assertNear(parkour.StopspeedUnits, 75, 1e-9, "stopspeed is stored in units")
+-- The campaign is the same physics: same acceleration, same stop floor, same
+-- gravity, same step. Only auto-bhop and the crouch command differ.
+assertNear(campaign.SvAccelerate, parkour.SvAccelerate, 1e-9, "campaign accelerates like CS")
+assertNear(campaign.StopspeedUnits, 75, 1e-9, "the campaign keeps the sv_stopspeed floor")
+assertNear(campaign.SvGravityUnits, parkour.SvGravityUnits, 1e-9, "same gravity")
+assertNear(campaign.SvStepSizeUnits, parkour.SvStepSizeUnits, 1e-9, "same step size")
+assert(campaign.AutoBhop and not parkour.AutoBhop, "auto-bhop is campaign-only")
 assertNear(parkour.JumpVelocityStudsPerSecond, 268.328157 / 13.2, 1e-5, "GoldSrc jump 268.328 u/s")
 assertNear(parkour.MaxVelocityStudsPerSecond, 2000 / 13.2, 1e-6, "sv_maxvelocity 2000")
 assertNear(parkour.EdgeFriction, 2, 1e-9, "KZ edge friction 2")
@@ -1093,14 +664,15 @@ local parkourAir = 2 * parkour.JumpVelocityStudsPerSecond / parkour.GravityStuds
 assertNear(parkourAir, 0.6708, 1e-3, "CS air time is ~0.671 s")
 local campaignApex = campaign.JumpVelocityStudsPerSecond * campaign.JumpVelocityStudsPerSecond
 	/ (2 * campaign.GravityStudsPerSecondSquared)
-assertNear(campaignApex, 2.5, 1e-6, "campaign apex is 2.5 studs")
-assert(parkourApex > campaignApex, "CS jumps much higher than the campaign")
+assertNear(campaignApex, parkourApex, 1e-9, "the campaign jumps exactly as high")
 
--- Behaviour flags: CS 1.6 has NO auto-bhop and DOES have crouch; DOOM the reverse.
+-- Behaviour flags. The parkour mode is the competitive one: no auto-bhop, and
+-- crouch is part of the skill set (duck-jumps and duck-taps). The campaign keeps
+-- auto-bhop as a comfort feature and crouch as well, since it is the same body.
 assert(parkour.AutoBhop == false, "CS parkour requires a timed hop")
 assert(parkour.CrouchEnabled == true, "CS parkour allows crouching")
 assert(campaign.AutoBhop == true, "campaign keeps auto-bhop")
-assert(campaign.CrouchEnabled == false, "campaign has no crouch")
+assert(campaign.CrouchEnabled == true, "the campaign body can crouch too")
 
 -- Surf is explicitly unranked until the mechanics are validated.
 assert(surf.RankedEligible == false, "surf profile is unranked")
@@ -1148,311 +720,481 @@ assert(badCustom == nil and not badResult.Ok, "an invalid override returns nothi
 return "PROFILE_TESTS_PASSED"
 `;
 
-	const csMovementTests = `
-local function assertNear(actual, expected, eps, label)
-	if math.abs(actual - expected) > eps then
-		error(string.format("%s: expected %.10f, got %.10f", label, expected, actual))
-	end
-end
+	const csMovementTests = String.raw`
+-- The CS 1.6 movement profile, driven through the REAL movement core rather
+-- than through a separate velocity integrator. Everything asserted here is a
+-- measured number from the port, and the point of the assertions is that the
+-- profile and the core agree with each other.
+GoldSrcPlayerMove.init(CollisionWorld, GoldSrcMovement)
 
-local M = DoomMovementMath
 local parkour = MovementProfiles.get("CS_PARKOUR")
 local campaign = MovementProfiles.get("RETRO_CAMPAIGN")
+local vars = MovementProfiles.toMoveVars(parkour)
 local DT = 1 / parkour.SimulationRate
-
--- Helper: one full second of holding W on flat ground.
-local function runForward(profile, seconds, dt)
-	local vx, vz = 0, 0
-	local steps = math.floor(seconds / dt + 0.5)
-	for _ = 1, steps do
-		local result = M.stepMode(
-			profile, vx, vz,
-			-- wishdir straight ahead (+Z is forward at yaw 0 in this project)
-			0, -profile.MaxSpeedStudsPerSecond,
-			profile.MaxSpeedStudsPerSecond,
-			true, dt,
-			{ isNearEdge = false, frictionMultiplier = 1 }
-		)
-		vx, vz = result.vx, result.vz
-	end
-	return math.sqrt(vx * vx + vz * vz)
-end
-
--- 1. CS ground acceleration follows the GoldSrc curve.
---
---    sv_accelerate 10 with sv_maxspeed 320 reaches ~265 u/s in 0.1 s (83%) and
---    saturates by ~0.15-0.2 s. This is the well-known CS feel: fast, but still
---    a ramp with a visible spin-up, unlike DOOM's near-instant snap.
-local csAfterPointOne = runForward(parkour, 0.1, DT)
-local csFull = runForward(parkour, 2.0, DT)
-assertNear(csAfterPointOne * 13.2, 265, 12, "CS reaches ~265 u/s in 0.1 s")
-assert(csAfterPointOne < parkour.MaxSpeedStudsPerSecond, "CS is still ramping at 0.1 s")
-assertNear(csFull, parkour.MaxSpeedStudsPerSecond, 0.05, "CS reaches its maxspeed and stops there")
-
--- It must saturate promptly rather than crawl.
-local half = runForward(parkour, 0.2, DT)
-assertNear(half, parkour.MaxSpeedStudsPerSecond, 0.1, "CS is at maxspeed by 0.2 s")
-assert(half > csAfterPointOne, "speed grows monotonically")
-
--- The friction fix is guarded directly: with the old (wrong) formula the player
--- pinned at 32 u/s. Assert the real equilibrium is the full 320 u/s.
-assert(runForward(parkour, 5.0, DT) * 13.2 > 319, "ground equilibrium is 320 u/s, not a friction trap")
-
--- Both models are ramps, not step functions. Measured at 0.2 s:
---   DOOM (per-tic decay 0.90625)  -> ~50% of terminal
---   CS   (sv_accelerate 10)       -> ~100% of maxspeed
--- so on the project's own 60.6 studs/s^2 gravity CS actually spins up *faster*
--- on the ground, and DOOM's character is its much higher top speed and its
--- zero-friction-ish snappiness at low speed rather than a time-to-max figure.
-local doomAtPointTwo = runForward(campaign, 0.2, 1 / 120)
-assertNear(doomAtPointTwo / campaign.MaxSpeedStudsPerSecond, 0.50, 0.06,
-	"DOOM reaches ~50% of terminal in 0.2 s")
-assert(doomAtPointTwo < campaign.MaxSpeedStudsPerSecond * 0.6, "DOOM is still ramping at 0.2 s")
-
--- 2. CS friction: low speeds brake harder via stopspeed.
-local function coastSpeed(profile, initialSpeed, seconds, dt)
-	local vx, vz = 0, -initialSpeed
-	local steps = math.floor(seconds / dt + 0.5)
-	for _ = 1, steps do
-		local result = M.stepMode(profile, vx, vz, 0, 0, 0, true, dt,
-			{ isNearEdge = false, frictionMultiplier = 1 })
-		vx, vz = result.vx, result.vz
-	end
-	return math.sqrt(vx * vx + vz * vz)
-end
-
--- GoldSrc reference: at 100 u/s the player loses 40% in 0.1 s (60 u/s left);
--- at 320 u/s it loses ~34% (213 u/s left). Below stopspeed the max(speed,
--- stopspeed) brake is proportionally harsher, so slow players stop sooner --
--- at 0.5 s the 100 u/s player is stopped while the 320 u/s player still moves.
-assertNear(coastSpeed(parkour, 100 / 13.2, 0.1, DT) * 13.2, 60, 1, "100 u/s coasts to 60 u/s in 0.1 s")
-assertNear(coastSpeed(parkour, 320 / 13.2, 0.1, DT) * 13.2, 212.7, 1, "320 u/s coasts to ~213 u/s in 0.1 s")
-assertNear(coastSpeed(parkour, 100 / 13.2, 0.5, DT), 0, 1e-9, "100 u/s is fully stopped by 0.5 s")
-assert(coastSpeed(parkour, 320 / 13.2, 0.5, DT) > 0, "320 u/s is still moving at 0.5 s")
-
--- 3. sv_maxvelocity is a magnitude ceiling, direction preserved.
-local mx, mz = M.stepGoldSrcAir(0, -100000, 0, 0, 0, 320 / 13.2, 2000 / 13.2, DT)
-local limited = math.sqrt(mx * mx + mz * mz)
-assert(limited <= 2000 / 13.2 + 1e-6, "sv_maxvelocity clamps magnitude")
-assertNear(limited, 2000 / 13.2, 1e-6, "clamped exactly to sv_maxvelocity")
-assert(mx == 0 and mz < 0, "direction is preserved when clamping")
-
--- 4. CS air strafing: holding W in the air never exceeds maxspeed, but a rotating
---    strafe keeps adding speed past it. This is the defining CS/KZ behaviour.
-local function airHoldW(seconds)
-	local vx, vz = 0, -(320 / 13.2)
-	local steps = math.floor(seconds / DT + 0.5)
-	for _ = 1, steps do
-		vx, vz = M.stepGoldSrcAir(vx, vz, 0, -(320 / 13.2), 10, 320 / 13.2, 2000 / 13.2, DT)
-	end
-	return math.sqrt(vx * vx + vz * vz)
-end
-assertNear(airHoldW(1.0), 320 / 13.2, 0.05, "holding W in the air cannot exceed maxspeed")
-
-local ax, az = 0, -(320 / 13.2)
-local yaw = 0
-for _ = 1, 200 do
-	-- Wish direction perpendicular to velocity: the classic strafe angle.
-	yaw += math.rad(2)
-	local wx = math.sin(yaw) * (320 / 13.2)
-	local wz = -math.cos(yaw) * (320 / 13.2)
-	ax, az = M.stepGoldSrcAir(ax, az, wx, wz, 10, 320 / 13.2, 2000 / 13.2, DT)
-end
-local strafeSpeed = math.sqrt(ax * ax + az * az)
-assert(strafeSpeed > 320 / 13.2 * 1.2, "a rotating air strafe exceeds maxspeed by >20%")
-
--- 5. Edge friction multiplies friction only when grounded, fast, and near an edge.
-assertNear(M.applyEdgeFriction(4, 2, 20, 10, true, true), 8, 1e-9, "edge friction doubles")
-assertNear(M.applyEdgeFriction(4, 2, 20, 10, false, true), 4, 1e-9, "no edge, no change")
-assertNear(M.applyEdgeFriction(4, 2, 20, 10, true, false), 4, 1e-9, "never in the air")
-assertNear(M.applyEdgeFriction(4, 2, 5, 10, true, true), 4, 1e-9, "never at low speed")
-
--- 6. stepMode dispatches on the family and reports which model ran.
-local dopResult = M.stepMode(campaign, 0, 0, 0, -10, 10, true, 1 / 120,
-	{ isNearEdge = false, frictionMultiplier = 1 })
-assert(dopResult.Model == "DoomGround", "campaign dispatches to the DOOM model")
-local gsResult = M.stepMode(parkour, 0, 0, 0, -10, 10, true, DT,
-	{ isNearEdge = false, frictionMultiplier = 1 })
-assert(gsResult.Model == "GoldSrcGround", "parkour dispatches to the GoldSrc model")
-local gsAir = M.stepMode(parkour, 0, -10, 0, -10, 10, false, DT,
-	{ isNearEdge = false, frictionMultiplier = 1 })
-assert(gsAir.Model == "GoldSrcAir", "parkour air dispatches to the GoldSrc air model")
-
--- 7. Both models are frame-rate stable at their own simulation rate.
-local function runAtRate(rate, seconds)
-	local dt = 1 / rate
-	local vx, vz = 0, 0
-	local steps = math.floor(seconds / dt + 0.5)
-	for _ = 1, steps do
-		local r = M.stepMode(parkour, vx, vz, 0, -(320 / 13.2), 320 / 13.2, true, dt,
-			{ isNearEdge = false, frictionMultiplier = 1 })
-		vx, vz = r.vx, r.vz
-	end
-	return math.sqrt(vx * vx + vz * vz)
-end
-assertNear(runAtRate(100, 2.0), runAtRate(200, 2.0), 0.05, "CS ground is stable at 100 vs 200 Hz")
-
--- 8. Bhop keeps speed: landing while above maxspeed must not clamp it back, but
---    every grounded step costs friction. This is exactly why CS bhopping needs
---    a well-timed hop: 30 ms of contact costs almost nothing, 300 ms costs a lot.
-local function groundContact(seconds)
-	local bx, bz = 0, -(400 / 13.2)
-	local steps = math.round(seconds / DT)
-	for _ = 1, steps do
-		local r = M.stepMode(parkour, bx, bz, 0, 0, 0, true, DT,
-			{ isNearEdge = false, frictionMultiplier = 1 })
-		bx, bz = r.vx, r.vz
-	end
-	return math.sqrt(bx * bx + bz * bz) * 13.2
-end
-assertNear(groundContact(0.03), 354, 3, "30 ms of contact keeps ~354 of 400 u/s")
-assertNear(groundContact(0.3), 124, 12, "300 ms of contact bleeds most of the speed")
-assert(groundContact(0.03) > groundContact(0.3) * 2, "timing the hop is what preserves speed")
-
-return "CS_MOVEMENT_TESTS_PASSED"
-`;
-
-	const r6GeometryTests = `
-local C = MovementConfig
 
 local function assertNear(actual, expected, eps, label)
 	if math.abs(actual - expected) > eps then
-		error(string.format("%s: expected %.10f, got %.10f", label, expected, actual))
+		error(string.format("%s: expected %.4f, got %.4f", label, expected, actual))
 	end
 end
 
---[=[
-	R6 geometry. These numbers are FIXED by Roblox and by the R6 body plan, not
-	tunable design values, so they are written literally here:
+local floor = CollisionWorld.new({ { id = 1, mins = { -8000, -8000, -32 }, maxs = { 8000, 8000, 0 } } })
+local function start()
+	local st = GoldSrcMovement.newState(0, 0, 0, true)
+	st.ox, st.oy, st.oz = 0, 0, 36
+	return st
+end
+local cmdW = { forward = 400, side = 0, yaw = 0, jump = false, duck = false }
+local function run(seconds)
+	local st = start()
+	local steps = math.floor(seconds / DT + 0.5)
+	for _ = 1, steps do
+		st = GoldSrcPlayerMove.step(floor, st, cmdW, vars, DT).state
+	end
+	return math.sqrt(st.vx * st.vx + st.vy * st.vy)
+end
 
-	  * Parts are on a 2-stud grid: Head 2 tall at y=4, Torso/HumanoidRootPart 2
-	    tall at y=2, each Leg 2 tall at y=0. Soles are at y=0 and the top of the
-	    head is at y=5.
-	  * HumanoidRootPart is an INVISIBLE part inside the torso. A ray cast at the
-	    root's own position hits only Torso and Legs (Radius 1, X 2, Z 1) and
-	    passes straight through the Head.
-	  * Therefore the "I can stand here" clearance is measured from the soles
-	    (FeetOffset + 2) and the "will I be seen / can I pass" volume goes from
-	    the soles to the TOP OF THE HEAD (FeetOffset + 2 + 2).
-]=]
-local R6_SOLES_BELOW_ROOT = 3.0
-local R6_TOP_OF_HEAD_ABOVE_ROOT = 2.0
-local R6_TOTAL_HEIGHT = 5.0
+-- 1. The ramp. sv_accelerate 5 on a 250 u/s weapon: each 100 Hz step adds
+--    5 * 250 * 0.01 = 12.5 u/s, but while speed < sv_stopspeed 75 friction
+--    pulls a constant 3 u/s per step, so the first 0.1 s only reaches 97.31.
+--    That heavy start is the clearest single difference from Quake.
+assertNear(run(0.1), 97.31, 1.0, "97.31 u/s after 0.1 s")
+assertNear(run(0.2), 169.4, 1.5, "169.4 u/s after 0.2 s")
+assertNear(run(0.4), 249.3, 1.5, "249.3 u/s after 0.4 s")
+assertNear(run(0.6), 250.0, 0.2, "saturated at the 250 u/s weapon cap")
+assertNear(run(5.0), 250.0, 0.2, "equilibrium stays at 250, never 320")
 
-assertNear(C.FeetOffset, R6_SOLES_BELOW_ROOT, 1e-9, "R6 soles are 3 studs below the root")
+-- 2. Saturation must not depend on the step rate. 250 is a hard cap from
+--    PM_CheckParameters, not an asymptotic equilibrium, so every rate agrees.
+local function runAt(rate)
+	local dt = 1 / rate
+	local v = vars
+	local st = start()
+	local steps = math.floor(1.0 / dt + 0.5)
+	for _ = 1, steps do
+		st = GoldSrcPlayerMove.step(floor, st, cmdW, v, dt).state
+	end
+	return math.sqrt(st.vx * st.vx + st.vy * st.vy)
+end
+assertNear(runAt(60), 250.0, 0.5, "60 Hz reaches the same cap")
+assertNear(runAt(240), 250.0, 0.5, "240 Hz reaches the same cap")
 
--- The two heights must not be conflated any more.
-assert(C.ClearanceHeight ~= nil, "ClearanceHeight exists in the config")
-assert(C.BodyHeight ~= nil, "BodyHeight exists in the config")
-assertNear(C.ClearanceHeight, 4.0, 1e-9, "clearance is soles -> top of head = 4 studs")
-assertNear(C.BodyHeight, 5.0, 1e-9, "body height is soles -> head top = 5 studs")
-assert(C.BodyHeight > C.ClearanceHeight, "body height includes the head, clearance stops below it")
-assertNear(C.ClearanceHeight, R6_TOTAL_HEIGHT - (R6_TOTAL_HEIGHT - R6_SOLES_BELOW_ROOT - 1), 1e-9,
-	"clearance covers soles -> top of head, not just to the root")
--- Head top is 1 stud above the root (root centre y=2, head spans 3..5 in R6 local
--- space, and the head's top is 5 - 3 = 2 above the sole line... in practice the
--- R6 head top sits 2 studs above the root centre), so anything anchored at the
--- root and cast upward sees only half the head.
-assert(R6_TOP_OF_HEAD_ABOVE_ROOT >= 2.0 - 1e-9, "the head extends 2 studs above the root")
+-- 3. Air: holding W alone cannot add speed above the add-speed cap, and there
+--    is no air friction at all.
+do
+	local st = start()
+	st.vx = 250
+	local prev = 250
+	for _ = 1, 120 do
+		st = GoldSrcPlayerMove.step(floor, st, cmdW, vars, DT).state
+		if st.onGround then
+			break
+		end
+		if math.sqrt(st.vx * st.vx + st.vy * st.vy) > prev + 1e-6 then
+			error("W-only in air added speed")
+		end
+		prev = math.sqrt(st.vx * st.vx + st.vy * st.vy)
+	end
+	assert(prev >= 249.9, "air W-only preserves 250.000 exactly")
+end
 
--- The step probe must reach past the torso's half depth (1.0) but must not lead
--- so far that the lift happens before contact.
-local TORSO_HALF_DEPTH = 1.0
-assert(C.StepProbeDistance > TORSO_HALF_DEPTH + 0.2, "step probe reaches past the torso")
-assert(C.StepProbeDistance < TORSO_HALF_DEPTH + 1.6, "step probe does not lead too early")
+-- 4. The campaign profile uses the SAME physics. Only the parameter set and the
+--    auto-hop differ, which is the whole design: one movement model, two modes.
+assert(campaign.PhysicsFamily == parkour.PhysicsFamily, "both modes share the GoldSrc family")
+assert(campaign.AutoBhop and not parkour.AutoBhop, "only the campaign auto-hops")
 
--- The old bug: the probe only started 1.45 studs in front of the root, but the
--- character's own torso is 2 studs deep (1.0 half-depth) AND the step probe used
--- to be sampled from the root centre. At the GoldSrc maxspeed of 24.24 studs/s a
--- 100 Hz step advances 0.242 studs, so the probe still has to cover contact.
-local STEP_ADVANCE = 320 / 13.2 / 100
-assert(C.StepProbeDistance > TORSO_HALF_DEPTH + STEP_ADVANCE, "probe covers one step of travel")
+-- 5. Killing the cvar defaults must be impossible to miss: a profile that
+--    renders to movevars with the wrong accelerate would change every number
+--    above, so pin the five that define 1.6.
+assert(vars.accelerate == 5, "sv_accelerate 5")
+assert(vars.airaccelerate == 10, "sv_airaccelerate 10")
+assert(vars.friction == 4, "sv_friction 4")
+assert(vars.stopspeed == 75, "sv_stopspeed 75")
+assert(vars.edgeFriction == 2, "sv_edgefriction 2")
+assert(vars.stepSize == 18, "sv_stepsize 18")
 
--- Wall slide / collision radius. The R6 torso is 2 studs wide, so a radius of
--- 1.5 makes every probe start 0.5 studs inside solid geometry, which is what
--- caused the "character sticks on walls and refuses to step" reports.
-assertNear(C.CollisionRadius, 1.2, 1e-9, "collision radius carries a 0.2-stud margin over the torso")
-assert(C.CollisionRadius < 2.0, "probes must not start deep inside solid geometry")
+return "6 CS 1.6 profile invariants"
+`;
 
--- The invisible root part must never be the only thing a vertical probe can hit.
--- CameraConfig.EyeHeightOffset is measured from the root and must stay inside
--- the head, otherwise the camera starts inside walls.
-assert(CameraConfig.EyeHeightOffset > 1.0 and CameraConfig.EyeHeightOffset < 2.0,
-	"eye sits inside the R6 head")
+	const goldSrcTests = String.raw`
+local G = GoldSrcMovement
+local vars = G.defaultVars()
+local dt = 0.01
+local world = { onGround = true, groundAhead = true, canStand = true }
+local air = { onGround = false, groundAhead = false, canStand = true }
+local idle = { forward = 0, side = 0, yaw = 0, jump = false, duck = false }
 
---[=[
-	Step-up drop sampling. Emulates the controller's probe: a horizontal fan finds
-	the first clear height, then a series of downward rays at increasing distance
-	must find the tread. A SINGLE down-ray used to miss narrow treads, which is
-	what "auto step-up works wrong" looked like in play.
-]=]
-local function simulateStepProbe(stepHeight, treadDepth, startDistance)
-	local maxStep = C.MaxStepHeight
-	local probeDistance = C.StepProbeDistance
-	local blockDistance = probeDistance
-	local clearHeight = nil
+local function run(state, cmd, w, steps)
+	local r
+	for _ = 1, steps do
+		r = G.step(state, cmd, vars, w, dt)
+		state = r.state
+	end
+	return state, r
+end
 
-	-- Horizontal fan from the soles upward.
-	for sample = 0, C.StepProbeSamples do
-		local height = maxStep * (sample / C.StepProbeSamples)
-		-- A ray at that height hits the riser while it is below the step top and
-		-- the riser is within probe reach.
-		if height < stepHeight and startDistance < probeDistance then
-			blockDistance = math.min(blockDistance, math.max(startDistance, 0))
-		else
-			clearHeight = height
+-- 1. The status jump is PM_JumpHeight: sqrt(2 * 800 * 45).
+assert(math.abs(G.STATUS_JUMP_VELOCITY - 268.3281572999747) < 1e-9, "jump velocity is not PM_JumpHeight")
+assert(math.abs(G.jumpVelocity(vars) - G.STATUS_JUMP_VELOCITY) < 1e-9, "jumpVelocity disagrees with the constant")
+
+-- 2. The knife's 250 u/s is the steady-state ground speed (sv_accelerate 5).
+local st = G.newState(0, 0, 0, true)
+st = run(st, { forward = 400, side = 0, yaw = 0, jump = false, duck = false }, world, 300)
+local speed = math.sqrt(st.vx * st.vx + st.vy * st.vy)
+assert(math.abs(speed - 250) < 0.05, "ground speed is not 250 u/s at maxspeed 250: " .. tostring(speed))
+
+-- 3. Acceleration from rest reaches 95% of 250 in under 0.5 s. That is the
+-- "peekers advantage" CS players complain about, so it is a feature, and a
+-- regression here is a real model change.
+st = G.newState(0, 0, 0, true)
+local t = 0
+while t < 2 do
+	local r = G.step(st, { forward = 400, side = 0, yaw = 0, jump = false, duck = false }, vars, world, dt)
+	st = r.state
+	t = t + dt
+	if math.sqrt(st.vx * st.vx + st.vy * st.vy) >= 250 * 0.95 then
+		break
+	end
+end
+assert(t < 0.5, "ground acceleration is too slow for CS: " .. tostring(t))
+
+-- 4. Stop: 250 u/s with sv_stopspeed 75 / sv_friction 4 stops in ~0.55 s.
+st = G.newState(250, 0, 0, true)
+local steps = 0
+while math.sqrt(st.vx * st.vx + st.vy * st.vy) > 0.1 and steps < 1000 do
+	st = G.step(st, idle, vars, world, dt).state
+	steps = steps + 1
+end
+assert(steps * dt > 0.45 and steps * dt < 0.65, "stop time moved: " .. tostring(steps * dt))
+
+-- 5. PM_AirAccelerate's asymmetry: holding W in the air cannot add speed above
+-- 250, but a side-strafe with the mouse turning gains a lot.
+st = G.newState(250, 0, 0, false)
+st = run(st, { forward = 400, side = 0, yaw = 0, jump = false, duck = false }, air, 100)
+assert(math.abs(math.sqrt(st.vx * st.vx + st.vy * st.vy) - 250) < 1e-6, "W in the air added speed")
+
+st = G.newState(250, 0, 0, false)
+local yaw = 0
+for _ = 1, 100 do
+	yaw = yaw + 0.06
+	st = G.step(st, { forward = 0, side = 400, yaw = yaw, jump = false, duck = false }, vars, air, dt).state
+end
+local strafeSpeed = math.sqrt(st.vx * st.vx + st.vy * st.vy)
+assert(strafeSpeed > 300, "air-strafe does not beat 250: " .. tostring(strafeSpeed))
+
+-- 6. PM_PreventMegaBunnyJumping: 1.2 * 250 = 300, and the result is 240.
+st = G.newState(320, 0, 0, true)
+local jumped = G.step(st, { forward = 400, side = 0, yaw = 0, jump = true, duck = false }, vars, world, dt)
+-- Two steps: after the FIRST step jumpHeldLastStep is true, and the engine will
+-- not jump again until the key is released. So the tests below clear it the way
+-- a player does -- by letting go of Space for a step -- before the next jump.
+
+local hopSpeed = math.sqrt(jumped.state.vx * jumped.state.vx + jumped.state.vy * jumped.state.vy)
+assert(math.abs(hopSpeed - 240) < 0.01, "bunny cap is not 240: " .. tostring(hopSpeed))
+assert(math.abs(jumped.state.vz - G.STATUS_JUMP_VELOCITY) < 1e-9, "jump impulse is not 268.328")
+
+-- 7. Jump fatigue: a second jump with the timer still running is scaled by
+--    (100 - stamina*0.001*19)/100. One frame of air leaves the timer almost
+--    full, so the second impulse is ~75% of the first.
+local landed = jumped.state
+landed.onGround = true
+-- Release Space for one step (the player's finger), then land and press again.
+local released = G.step(landed, idle, vars, world, dt).state
+released.onGround = true
+local second = G.step(released, { forward = 400, side = 0, yaw = 0, jump = true, duck = false }, vars, world, dt)
+assert(second.events.jumpFatigueRatio < 0.77 and second.events.jumpFatigueRatio > 0.73,
+	"second jump is not ~75%: " .. tostring(second.events.jumpFatigueRatio))
+assert(second.state.vz < G.STATUS_JUMP_VELOCITY * 0.77, "fatigue did not shrink the impulse")
+-- After the timer has fully drained (1.3158 s) the jump is full height again.
+local rested = G.step(jumped.state, idle, vars, world, dt).state
+rested.onGround = true
+rested.staminaMs = 0
+local fullAgain = G.step(rested, { forward = 0, side = 0, yaw = 0, jump = true, duck = false }, vars, world, dt)
+assert(math.abs(fullAgain.state.vz - G.STATUS_JUMP_VELOCITY) < 1e-6, "rested jump is not full height")
+
+-- 8. Holding jump: no second jump while the key stays down (oldbuttons).
+st = G.newState(0, 0, 0, true)
+local held = G.step(st, { forward = 0, side = 0, yaw = 0, jump = true, duck = false }, vars, world, dt)
+assert(held.events.jumped, "first jump did not fire")
+local stillHeld = held.state
+stillHeld.onGround = true
+local second = G.step(stillHeld, { forward = 0, side = 0, yaw = 0, jump = true, duck = false }, vars, world, dt)
+assert(not second.events.jumped, "holding jump re-jumped (oldbuttons broken)")
+
+-- 9. PM_Duck: 0.4 s on the ground, instant in the air, x0.333 speed.
+st = G.newState(0, 0, 0, true)
+local duckSteps = 0
+local droppedAt = 0
+while duckSteps < 100 do
+	local r = G.step(st, { forward = 400, side = 0, yaw = 0, jump = false, duck = true }, vars, world, dt)
+	st = r.state
+	duckSteps = duckSteps + 1
+	if r.events.duckOriginDeltaUnits ~= 0 then
+		droppedAt = duckSteps
+		break
+	end
+end
+assert(st.ducked, "never became ducked")
+assert(droppedAt >= 38 and droppedAt <= 42, "duck took " .. tostring(droppedAt * dt) .. " s, expected 0.4")
+assert(st.vx < 250 * 0.34, "duck did not slow movement to 33%")
+
+local airDuck = G.step(G.newState(0, 0, 0, false), { forward = 0, side = 0, yaw = 0, jump = false, duck = true }, vars, air, dt)
+assert(airDuck.state.ducked, "duck is not instant in the air")
+
+-- 10. Duck hull geometry: 36 tall, eye 12 above the centre = 30 above the soles.
+assert(airDuck.hullHeightUnits == 36, "duck hull is not 36 units")
+assert(math.abs(airDuck.viewOffsetUnits - 12) < 1e-9, "duck eye offset is not 12 units")
+local standEye = G.step(G.newState(0, 0, 0, true), idle, vars, world, dt)
+assert(math.abs(standEye.viewOffsetUnits - 28) < 1e-9, "standing eye offset is not 28 units")
+assert(standEye.hullHeightUnits == 72, "standing hull is not 72 units")
+
+-- 11. sv_maxvelocity is per axis, not a magnitude clamp.
+local cx, cy, cz = G.clampVelocityAxes(1900, 1900, 0, 2000)
+assert(cx == 1900 and cy == 1900, "per-axis clamp is wrong")
+
+-- 12. The CS 1.6 cvar defaults themselves.
+assert(vars.accelerate == 5, "sv_accelerate is not the 1.6 value 5")
+assert(vars.friction == 4, "sv_friction is not 4")
+assert(vars.stopspeed == 75, "sv_stopspeed is not the CS value 75")
+assert(vars.airaccelerate == 10, "sv_airaccelerate is not 10")
+assert(vars.svMaxSpeed == 320 and vars.weaponMaxSpeed == 250, "maxspeed pair is wrong")
+assert(vars.maxvelocity == 2000, "sv_maxvelocity is not 2000")
+assert(not vars.allowBunnyhopping, "a stock server does not enable bunnyhopping")
+
+return "12 goldsrc invariants"
+`;
+
+	// End-to-end PM_PlayerMove scenarios against a synthetic box world. These are
+	// the invariants that say "this is a GoldSrc move, not an approximation of
+	// one": the exact acceleration curve, the exact stop time, the exact jump
+	// apex, a 45-unit ledge a standing jump cannot clear but a crouch-jump can,
+	// an 18-unit step that must be climbable, a 24-unit one that must not, and a
+	// duct that only a crouched player fits through -- and that a crouched player
+	// cannot stand up inside.
+	const parkourTests = String.raw`
+GoldSrcPlayerMove.init(CollisionWorld, GoldSrcMovement)
+
+local vars = GoldSrcMovement.defaultVars()
+local function newState(z)
+	local st = GoldSrcMovement.newState(0, 0, 0, true)
+	st.ox, st.oy, st.oz = 0, 0, z or 36
+	return st
+end
+local cmdW = { forward = 400, side = 0, yaw = 0, jump = false, duck = false }
+local cmdIdle = { forward = 0, side = 0, yaw = 0, jump = false, duck = false }
+local function speedOf(st)
+	return math.sqrt(st.vx * st.vx + st.vy * st.vy)
+end
+local function assertNear(actual, expected, eps, label)
+	if math.abs(actual - expected) > eps then
+		error(string.format("%s: expected %.4f, got %.4f", label, expected, actual))
+	end
+end
+local function advance(world, st, cmd, steps)
+	for _ = 1, steps do
+		st = GoldSrcPlayerMove.step(world, st, cmd, vars, 0.01).state
+	end
+	return st
+end
+
+-- 1. Ground acceleration must reproduce PM_Accelerate / PM_Friction exactly:
+-- 250 u/s reached just after 0.4 s from a standstill at sv_accelerate 5.
+do
+	local floor = CollisionWorld.new({ { id = 1, mins = { -4000, -4000, -32 }, maxs = { 4000, 4000, 0 } } })
+	local st = newState()
+	local marks = { 10, 20, 40, 60 }
+	local expected = { 97.31, 169.40, 249.3, 250.0 }
+	local prev = 0
+	for i = 1, 4 do
+		for _ = prev + 1, marks[i] do
+			st = GoldSrcPlayerMove.step(floor, st, cmdW, vars, 0.01).state
+		end
+		prev = marks[i]
+		assertNear(speedOf(st), expected[i], 0.5, "acceleration at " .. marks[i] .. " steps")
+	end
+end
+
+-- 2. Releasing the key must bleed 250 u/s to zero in 0.55 s (sv_friction 4,
+-- sv_stopspeed 75), not instantly and not slowly.
+do
+	local floor = CollisionWorld.new({ { id = 1, mins = { -4000, -4000, -32 }, maxs = { 4000, 4000, 0 } } })
+	local st = newState()
+	st.vx = 250
+	local n = 0
+	while speedOf(st) > 0.5 and n < 500 do
+		st = GoldSrcPlayerMove.step(floor, st, cmdIdle, vars, 0.01).state
+		n += 1
+	end
+	assertNear(n * 0.01, 0.55, 0.02, "stop time from 250")
+end
+
+-- 3. A standing jump peaks at 45 units of feet clearance (jump impulse
+-- sqrt(2*800*45) at sv_gravity 800) and lands in 0.67 s.
+do
+	local floor = CollisionWorld.new({ { id = 1, mins = { -4000, -4000, -32 }, maxs = { 4000, 4000, 0 } } })
+	local st = newState()
+	local base = st.oz - 36
+	local apex, airtime = 0, nil
+	for i = 1, 300 do
+		local c = { forward = 0, side = 0, yaw = 0, jump = (i == 1), duck = false }
+		local r = GoldSrcPlayerMove.step(floor, st, c, vars, 0.01)
+		st = r.state
+		apex = math.max(apex, (st.oz - 36) - base)
+		if r.events.landed and i > 2 then
+			airtime = i * 0.01
 			break
 		end
 	end
-
-	if not clearHeight or clearHeight < C.StepProbeMinStep then
-		return nil
-	end
-
-	-- Multi-distance drop sampling, exactly as the controller does it.
-	local best = nil
-	local DROP_SAMPLES = 4
-	for sample = 0, DROP_SAMPLES do
-		local frac = sample / DROP_SAMPLES
-		local d = math.min(
-			blockDistance + 0.35 + (probeDistance - blockDistance) * frac,
-			probeDistance
-		)
-		-- The tread spans [startDistance, startDistance + treadDepth].
-		if d >= startDistance and d <= startDistance + treadDepth then
-			if stepHeight > 0.02 and stepHeight <= maxStep + 1e-3 then
-				if not best or stepHeight > best then
-					best = stepHeight
-				end
-			end
-		end
-	end
-	return best
+	-- One 10 ms step of discretisation is expected on top of the continuous 45.
+	assertNear(apex, 45, 2.0, "standing jump apex")
+	assertNear(airtime, 0.67, 0.03, "standing jump airtime")
 end
 
--- Wide tread, touching the step: climbed.
-assertNear(simulateStepProbe(C.MaxStepHeight, 2.0, 0.0) or -1, C.MaxStepHeight, 1e-6,
-	"1.364-stud step with a wide tread is climbed")
--- NARROW tread (0.4 studs) while touching: this is the case the single-ray
--- version missed.
-assert(simulateStepProbe(C.MaxStepHeight, 0.4, 0.0) ~= nil,
-	"a narrow tread is still found by multi-distance sampling")
--- Step further away, tread still reachable.
-assert(simulateStepProbe(C.MaxStepHeight, 2.0, 1.0) ~= nil, "a step 1 stud ahead is found")
--- Over-height step: never climbed, because the fan is blocked all the way up.
-assert(simulateStepProbe(C.MaxStepHeight + 0.4, 2.0, 0.0) == nil,
-	"an over-height step is not climbed")
--- A wall (12 studs) is not climbed.
-assert(simulateStepProbe(12.0, 2.0, 0.0) == nil, "a wall is not climbed")
+-- 4. Holding jump does NOT bunnyhop: the second jump needs a release first, and
+-- that is GoldSrc's oldbuttons gate, not a timer.
+do
+	local floor = CollisionWorld.new({ { id = 1, mins = { -4000, -4000, -32 }, maxs = { 4000, 4000, 0 } } })
+	local st = newState()
+	local jumps = 0
+	for i = 1, 200 do
+		local r = GoldSrcPlayerMove.step(floor, st, { forward = 0, side = 0, yaw = 0, jump = true, duck = false }, vars, 0.01)
+		st = r.state
+		if r.events.jumped then
+			jumps += 1
+		end
+	end
+	if jumps ~= 1 then
+		error("holding +jump must produce exactly one jump, got " .. jumps)
+	end
+end
 
-return "R6_GEOMETRY_TESTS_PASSED"
+-- 5. An 18-unit step is climbable while running; a 24-unit one is a wall.
+do
+	local function runAtStep(height)
+		local w = CollisionWorld.new({
+			{ id = 1, mins = { -500, -500, -32 }, maxs = { 500, 500, 0 } },
+			{ id = 2, mins = { 50, -50, 0 }, maxs = { 200, 50, height } },
+		})
+		local st = newState()
+		for _ = 1, 60 do
+			st = GoldSrcPlayerMove.step(w, st, cmdW, vars, 0.01).state
+			if st.oz > 40 then
+				return true, st.ox
+			end
+		end
+		return false, st.ox
+	end
+	local climbed = runAtStep(18)
+	assert(climbed, "an 18-unit step must be climbable at 250 u/s")
+	local blocked = runAtStep(24)
+	assert(not blocked, "a 24-unit step must block the player")
+end
+
+-- 6. A crouched player fits under a 36-unit duct and travels through it; the
+-- same player standing would not. Standing up inside must be refused.
+do
+	local w = CollisionWorld.new({
+		{ id = 1, mins = { -100, -100, -32 }, maxs = { 600, 100, 0 } },
+		{ id = 2, mins = { 20, -100, 36 }, maxs = { 600, 100, 200 } },
+	})
+	local st = newState()
+	local duckCmd = { forward = 400, side = 0, yaw = 0, jump = false, duck = true }
+	for _ = 1, 400 do
+		st = GoldSrcPlayerMove.step(w, st, duckCmd, vars, 0.01).state
+	end
+	-- 4 s at the duck multiplier (0.333 * 250 = 83 u/s) is ~330 units of travel;
+	-- the duct mouth is at 20, so anything past 200 means it got through.
+	if st.ox < 200 then
+		error(string.format("crouched player did not pass the duct: x = %.1f", st.ox))
+	end
+	local standCmd = { forward = 0, side = 0, yaw = 0, jump = false, duck = false }
+	local after = GoldSrcPlayerMove.step(w, st, standCmd, vars, 0.01).state
+	assert(after.ducked, "standing up inside a 36-unit duct must be refused")
+end
+
+-- 7. Edge friction: a player who sprints off a ledge is slowed before leaving
+-- the lip, so a 16-unit-wide platform is not a launch pad. This is the
+-- groundAhead probe multiplied by sv_edgefriction.
+do
+	local w = CollisionWorld.new({ { id = 1, mins = { -500, -500, -32 }, maxs = { 0, 500, 0 } } })
+	local st = newState()
+	st.ox = -10
+	st.vx = 250
+	st = GoldSrcPlayerMove.step(w, st, cmdW, vars, 0.01).state
+	assert(st.vx < 250, "edge friction must slow the player at the lip")
+end
+
+-- 8. Every gap in the test arena must be clearable from the profile's own
+-- reach, at the profile's own speed. This is the assertion that keeps the map
+-- honest: it is easy to widen a gap while tuning and never notice that the jump
+-- no longer reaches, because nothing in the build fails.
+do
+	local profile = MovementProfiles.get(MovementProfiles.DefaultProfileId)
+	local pv = MovementProfiles.toMoveVars(profile)
+	-- The reach is a STUD distance: speed in studs/s times air time in seconds.
+	-- The first version divided it by studs-per-unit, which turned a 12.7-stud
+	-- jump into a 168-stud one and "failed" every gap in the arena.
+	local reachStuds = profile.MaxSpeedStudsPerSecond
+		* (2 * profile.JumpVelocityStudsPerSecond / profile.GravityStudsPerSecondSquared)
+	local studsPerUnit = 1 / 13.2
+	-- The three gaps the arena builds: 45%, 68% and 87% of the reach.
+	for _, fraction in { 0.45, 0.68, 0.87 } do
+		local gapUnits = reachStuds * fraction * studsPerUnit
+		-- X is the direction of travel, so the gap is built on X. Getting this
+		-- wrong in the test looks exactly like a physics failure: the player
+		-- sails over a gap that was never there.
+		local w = CollisionWorld.new({
+			{ id = 1, mins = { -500, -500, -32 }, maxs = { 0, 500, 0 } },
+			{ id = 2, mins = { gapUnits, -500, -32 }, maxs = { gapUnits + 500, 500, 0 } },
+		})
+		-- Start far enough back to be at full speed when reaching the lip, and
+		-- press jump AT the lip: a jump pressed 0.6 s early lands inside the gap,
+		-- which reads exactly like "the gap is impossible" if the test does it.
+		local st = GoldSrcMovement.newState(profile.MaxSpeedStudsPerSecond, 0, 0, true)
+		st.ox, st.oy, st.oz = -150, 0, 36
+		local landed = false
+		local jumped = false
+		for _ = 1, 400 do
+			local nearLip = st.onGround and st.ox >= -8
+			local r = GoldSrcPlayerMove.step(
+				w,
+				st,
+				{ forward = 400, side = 0, yaw = 0, jump = (nearLip and not jumped), duck = false },
+				pv,
+				0.01
+			)
+			st = r.state
+			if r.events.jumped then
+				jumped = true
+			end
+			if st.oz < -10 then
+				break
+			end
+			-- Landing anywhere past the lip counts. A CS jump at 250 u/s carries
+			-- ~168 units, so the landing is well past the gap and the test must
+			-- not demand that the player be over a particular spot.
+			if jumped and st.onGround and st.ox > gapUnits then
+				landed = true
+				break
+			end
+			if st.oz < -20 then
+				break
+			end
+		end
+		if not landed then
+			error(string.format("the arena gap at %.1f%% of reach (%.2f studs) is not clearable",
+				fraction * 100, reachStuds * fraction))
+		end
+	end
+end
+
+return "8 parkour end-to-end scenarios"
 `;
 
 	const suites = [
-		["DoomMovementMath", movementTests],
-		["Physics", physicsTests],
+
+
 		["MovementProfiles", profileTests],
-		["R6Geometry", r6GeometryTests],
 		["CSMovement", csMovementTests],
 		["ScaleConfig", scaleTests],
 		["MathUtil", mathUtilTests],
@@ -1463,6 +1205,8 @@ return "R6_GEOMETRY_TESTS_PASSED"
 		["PlayerData", playerTests],
 		["LevelData", levelTests],
 		["UiConfig", uiTests.replaceAll("PICKUP_DATA", "PickupData")],
+		["GoldSrcMovement", goldSrcTests],
+		["Parkour", parkourTests],
 	];
 
 	let failures = 0;

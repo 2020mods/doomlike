@@ -71,19 +71,27 @@ local ScaleConfig = {
 	PlayerWalkSpeedMapUnitsPerTick = 25 / 3,
 
 	--[=[
-		Quake reference. Quake units are NOT map units, and Quake's 320 u/s run
-		speed is much slower than DOOM's ~583 mu/s. Rather than mixing the two
-		unit systems at face value, the project maps Quake's reference wish speed
-		(sv_maxspeed = 320 u/s) onto THIS project's DOOM ground run speed, so every
-		relative Quake constant keeps its original ratio:
+		Air-movement reference.
 
-		    air addspeed cap  30 / 320 = 9.375% of run speed
-		    airaccelerate     10 (dimensionless per second)
+		The campaign's ground model is DOOM; its AIR model is Quake/Source
+		`PM_AirAccelerate`. One constant has to be chosen: the addspeed cap.
 
-		That keeps air-strafing exactly as strong relative to ground speed as it
-		is in Quake/Source, which is the whole point of the hybrid.
+		Quake uses 30 u/s, which is 30/320 = 9.4% of sv_maxspeed. Scaling that
+		ratio onto DOOM's 583 mu/s run would give ~55 mu/s, i.e. 4.14 studs/s,
+		and that is what this project did first. It is wrong for this game:
+
+		  * in Quake, 30 u/s of cap on a 320 u/s run still lets air-strafing ADD
+		    speed past the ground maximum. That is the whole point of it;
+		  * in the campaign the ground maximum is 583 mu/s = 44.2 studs/s, so a
+		    4.14 studs/s cap can never add anything on top of a normal jump.
+		    Air-strafing was dead in the campaign, and the note claiming "the same
+		    proportion as Quake" described a proportion that does not function.
+
+		The cap is therefore ABSOLUTE Quake units (30 u/s, the real number from
+		sv_airaccelerate-era Quake / HL2DM), not a ratio. It sits far below the
+		campaign ground speed by design, which is also what GoldSrc does: its air
+		cap is a fixed 30 while ground speed is 250-320.
 	]=]
-	QuakeReferenceWishSpeedUnitsPerSecond = 320,
 	QuakeDefaultAirAccelerate = 10,
 	QuakeDefaultAirAddSpeedCapUnits = 30,
 
@@ -96,9 +104,24 @@ local ScaleConfig = {
 	GibHealthFraction = 1, -- gibbed when health < -spawnhealth
 }
 
--- Quake units per Roblox stud, chosen so 320 Quake u/s == the DOOM run speed.
-ScaleConfig.QuakeUnitsPerStud = 320
-	/ (ScaleConfig.PlayerRunSpeedMapUnitsPerTick * TICRATE * ScaleConfig.StudsPerMapUnit)
+--[=[
+	Quake units -> studs.
+
+	This used to be `320 / run_speed_studs`, i.e. it assumed "320 Quake units/s
+	equals the DOOM run speed" and used that to reproduce the addspeed ratio.
+	Two problems:
+
+	  * it made a Quake unit 7.24 studs. The parkour mode runs at the REAL
+	    GoldSrc 320 u/s = 24.24 studs/s, and through that factor the HUD printed
+	    it as 175 u/s -- a number that matches nothing;
+	  * the ratio it was there to preserve is gone (see the addspeed note above).
+
+	A Quake unit is a map unit: same 32-unit-wide player corridor, same 8 units
+	to a foot, same 16-unit step. GoldSrc IS Quake's successor and its hull is
+	32x32x72, exactly the size the parkour mode already uses. So:
+	    1 Quake unit = 1 map unit = 1/13.2 stud.
+]=]
+ScaleConfig.QuakeUnitsPerStud = ScaleConfig.MapUnitsPerStud
 
 -- Derived Roblox-facing values, computed once so nothing drifts.
 ScaleConfig.Derived = {
@@ -108,10 +131,8 @@ ScaleConfig.Derived = {
 	PlayerWalkSpeedStudsPerSecond = ScaleConfig.PlayerWalkSpeedMapUnitsPerTick
 		* TICRATE
 		* ScaleConfig.StudsPerMapUnit,
-	-- Only meaningful if you *were* to read Quake units as map units; the real
-	-- conversion used by the project is QuakeWishSpeedStudsPerSecond below.
-	QuakeSvMaxSpeedStudsIfUnitsWereMapUnits = ScaleConfig.QuakeReferenceWishSpeedUnitsPerSecond
-		* ScaleConfig.StudsPerMapUnit,
+	-- sv_maxspeed 320 Quake units/s in studs, now that a Quake unit is a map unit.
+	QuakeSvMaxSpeedStudsPerSecond = 320 * ScaleConfig.StudsPerMapUnit,
 	MissileRangeStuds = ScaleConfig.MissileRangeMapUnits * ScaleConfig.StudsPerMapUnit,
 	-- 800 units/s^2 -> 60.606 studs/s^2, shared by both movement families.
 	GravityStudsPerSecondSquared = ScaleConfig.GravityMapUnitsPerSecondSquared
@@ -123,9 +144,8 @@ ScaleConfig.Derived = {
 	GoldSrcStepHeightStuds = 18 * ScaleConfig.StudsPerMapUnit,
 	MeleeRangeStuds = ScaleConfig.MeleeRangeMapUnits * ScaleConfig.StudsPerMapUnit,
 	BarrelBlastRadiusStuds = ScaleConfig.BarrelBlastRadiusMapUnits * ScaleConfig.StudsPerMapUnit,
-	-- Quake constants expressed in studs, derived from the ratio above.
-	QuakeWishSpeedStudsPerSecond = ScaleConfig.QuakeReferenceWishSpeedUnitsPerSecond
-		/ ScaleConfig.QuakeUnitsPerStud,
+	-- Quake constants expressed in studs, at 1 unit = 1 map unit.
+	-- 30 u/s -> 2.2727 studs/s.
 	QuakeAirAddSpeedCapStudsPerSecond = ScaleConfig.QuakeDefaultAirAddSpeedCapUnits
 		/ ScaleConfig.QuakeUnitsPerStud,
 }

@@ -1,0 +1,782 @@
+--!strict
+
+--[=[
+	Horizontal movement controller (spec section 3).
+
+	Design notes
+	------------
+	* Fixed timestep with an accumulator (spec 3.4). Every frame accumulates real
+	  time, then runs N whole steps of exactly 1/FixedStepHz seconds.
+	* This module is the ONLY reader of `UserInputService:GetMouseDelta()`, so the
+	  delta cannot be consumed twice. The same per-step delta slice drives both
+	  look (through the camera's `StepLook`) and movement, which is what makes
+	  strafe acceleration independent of frame rate.
+	* The Humanoid stays alive (health, animations, state machine) but its
+	  locomotion is disabled: WalkSpeed = 0, AutoRotate = false, JumpPower = 0.
+	  Position and ALL THREE velocity components are written from the core's
+	  result: the core owns gravity, slopes and vertical collision response, and
+	  Roblox never integrates the player's own motion.
+	* Auto-bhop: while Space is held the jump buffer is refreshed every step, so
+	  the character re-jumps the instant it touches the ground (spec 3.1 item 5).
+	* Wall sliding and step-up run after the pure math step.
+	* The controller never branches on the mode. It holds a resolved
+	  `MovementProfile` and asks `GoldSrcPlayerMove.step` to advance the
+	  position and velocity; the profile decides the parameter set. Swapping the
+	  mode means swapping the profile, nothing else.
+	* Everything about the move -- friction, acceleration, the jump, the duck,
+	  the stair climb and PM_FlyMove's collision resolution -- happens inside
+	  `src/shared/movement`. This module only converts units and input, and
+	  writes the resulting CFrame and velocity into the character.
+
+	Network ownership: the client simulates its own character, which is Roblox's
+	default for player characters. Server-side movement validation is a later step.
+]=]
+
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+
+local sharedRoot = ReplicatedStorage:WaitForChild("GodlikeShared")
+local configRoot = sharedRoot:WaitForChild("config")
+local MovementConfig = require(configRoot:WaitForChild("MovementConfig"))
+local MovementProfiles = require(configRoot:WaitForChild("MovementProfiles"))
+local R6BodyCollider = require(script.Parent:WaitForChild("R6BodyCollider"))
+local SinglePartBody = require(script.Parent:WaitForChild("SinglePartBody"))
+local ScaleConfig = require(configRoot:WaitForChild("ScaleConfig"))
+local GoldSrcMovement = require(sharedRoot:WaitForChild("movement"):WaitForChild("GoldSrcMovement"))
+local CollisionWorld = require(sharedRoot:WaitForChild("movement"):WaitForChild("CollisionWorld"))
+local GoldSrcPlayerMove =
+	require(sharedRoot:WaitForChild("movement"):WaitForChild("GoldSrcPlayerMove"))
+local WorldCollisionAdapter = require(script.Parent:WaitForChild("WorldCollisionAdapter"))
+
+-- The movement core takes its collaborators by injection rather than by
+-- `require`, so that the offline tests can hand it the same modules without a
+-- Roblox DataModel. This is the one place the real ones are wired in.
+GoldSrcPlayerMove.init(CollisionWorld, GoldSrcMovement)
+local MathUtil = require(sharedRoot:WaitForChild("util"):WaitForChild("MathUtil"))
+
+--[=[
+	The camera side of the look loop. The movement controller calls `StepLook`
+	once per fixed step with an equal slice of the frame's mouse delta, then reads
+	`GetYaw` back to build the wish direction for that same step.
+]=]
+export type LookSink = {
+	StepLook: (self: any, deltaX: number, deltaY: number) -> (),
+	GetYaw: (self: any) -> number,
+	IsLookActive: (self: any) -> boolean,
+}
+
+export type MovementTelemetry = {
+	HorizontalSpeed: number,
+	HorizontalSpeedQuakeUnits: number,
+	ForwardInput: number,
+	StrafeInput: number,
+	IsGrounded: boolean,
+	IsRunning: boolean,
+	IsAirStrafing: boolean,
+	AirAddSpeed: number,
+	AirAccelSpeed: number,
+	AirWishSpeedCapped: number,
+	AirCurrentSpeed: number,
+	AirBlocked: boolean,
+	LastJumpSpeedGain: number,
+	JumpsThisAirborne: number,
+	SpeedAtJumpStart: number,
+	SimulationHz: number,
+	ProfileId: string,
+	FamiliesModel: string,
+	LastFrameSteps: number,
+	WalkKeyHeld: boolean,
+	JumpHeld: boolean,
+	IsDucking: boolean,
+	JumpStaminaMs: number,
+	-- Yaw in radians, owned by the fixed-step loop (distributed from mouse input).
+	Yaw: number,
+}
+
+export type MovementController = {
+	AttachCharacter: (self: MovementController, character: Model) -> (),
+	DetachCharacter: (self: MovementController) -> (),
+	GetTelemetry: (self: MovementController) -> MovementTelemetry,
+	SetLookSink: (self: MovementController, sink: LookSink) -> (),
+	-- Swaps the whole movement model by swapping the profile. Returns false if
+	-- the profile id is unknown, leaving the current one in place.
+	SetProfile: (self: MovementController, profileId: MovementProfiles.ProfileId) -> boolean,
+	GetProfileId: (self: MovementController) -> MovementProfiles.ProfileId,
+	SetStateCallback: (
+		self: MovementController,
+		callback: ((horizontalSpeed: number, isGrounded: boolean) -> ())?
+	) -> (),
+	Destroy: (self: MovementController) -> (),
+}
+
+type InputSnapshot = {
+	forward: number,
+	strafe: number,
+	walkKeyHeld: boolean,
+	jumpHeld: boolean,
+	duckHeld: boolean,
+	textBoxFocused: boolean,
+}
+
+type InternalMovementController = MovementController & {
+	_lookSink: LookSink?,
+	_character: Model?,
+	_rootPart: BasePart?,
+	_humanoid: Humanoid?,
+	_isAlive: boolean,
+	_vx: number,
+	_vz: number,
+	_isGrounded: boolean,
+	_forwardInput: number,
+	_strafeInput: number,
+	_airborne: boolean,
+	_jumpsThisAirborne: number,
+	_speedAtJumpStart: number,
+	_lastJumpSpeedGain: number,
+	_isAirStrafing: boolean,
+	_airAddSpeed: number,
+	_airAccelSpeed: number,
+	_airWishSpeedCapped: number,
+	_stepsLastFrame: number,
+	_lastModel: string,
+	_accumulator: number,
+	_fixedStepOptions: {
+		StepSeconds: number,
+		MaxStepsPerFrame: number,
+		MaxAccumulatedSeconds: number,
+	},
+	_pendingMouseX: number,
+	_pendingMouseY: number,
+	_walkHeld: boolean,
+	_jumpHeld: boolean,
+	_onStateUpdated: ((horizontalSpeed: number, isGrounded: boolean) -> ())?,
+	_bodyCollider: any,
+	_singlePartBody: any,
+	_profile: MovementProfiles.MovementProfile,
+	-- The engine-side state: velocities in MAP UNITS, duck/fatigue timers, the
+	-- jump and duck button edges. Everything Roblox-facing converts at the
+	-- boundary; nothing above this line thinks in studs.
+	_engineState: any,
+	_collisionWorld: any,
+	_worldAdapter: any,
+	_moveVars: any,
+	_hullHeightUnits: number,
+	_duckHeld: boolean,
+	-- Camera eye offset above the hull centre, in STUDDS, refreshed every step
+	-- from the engine's view_ofs.
+	_viewOffsetStuds: number,
+	-- Root -> soles distance for the ACTIVE profile's body. Cached because the
+	-- body is rebuilt from the profile hull on every attach/profile change.
+	_feetOffset: number,
+	_stepSeconds: number,
+	_setProfileInternal: (
+		self: InternalMovementController,
+		profile: MovementProfiles.MovementProfile
+	) -> (),
+	_connections: { RBXScriptConnection },
+	_characterConnections: { RBXScriptConnection },
+	_destroyed: boolean,
+	_readInputs: (self: InternalMovementController) -> InputSnapshot,
+	_simulateStep: (
+		self: InternalMovementController,
+		rootPart: BasePart,
+		dt: number,
+		mouseDeltaX: number,
+		mouseDeltaY: number
+	) -> (),
+	_onPreSimulation: (self: InternalMovementController, frameDt: number) -> (),
+}
+
+local GoldSrcController = {}
+GoldSrcController.__index = GoldSrcController
+
+-- The step is a property of the ACTIVE PROFILE, not a compile-time constant:
+-- every GoldSrc profile currently runs the engine's 100 Hz model, and a profile
+-- that needed another rate would carry its own SimulationRate.
+local DEFAULT_PROFILE = MovementProfiles.DefaultProfileId
+
+function GoldSrcController.new(): MovementController
+	local self = (
+		setmetatable({
+			_lookSink = nil,
+			_character = nil,
+			_rootPart = nil,
+			_humanoid = nil,
+			_isAlive = false,
+			_vx = 0,
+			_vz = 0,
+			_isGrounded = true,
+			_forwardInput = 0,
+			_strafeInput = 0,
+			_airborne = false,
+			_jumpsThisAirborne = 0,
+			_speedAtJumpStart = 0,
+			_lastJumpSpeedGain = 0,
+			_isAirStrafing = false,
+			_airAddSpeed = 0,
+			_airAccelSpeed = 0,
+			_airWishSpeedCapped = 0,
+			_stepsLastFrame = 0,
+			_accumulator = 0,
+			_fixedStepOptions = MathUtil.createFixedStepOptions(
+				1 / (MovementProfiles.get(DEFAULT_PROFILE) :: any).SimulationRate,
+				MovementConfig.MaxStepsPerFrame,
+				MovementConfig.MaxAccumulatedSeconds
+			),
+			_pendingMouseX = 0,
+			_pendingMouseY = 0,
+			_walkHeld = false,
+			_jumpHeld = false,
+			_onStateUpdated = nil,
+			_profile = MovementProfiles.get(DEFAULT_PROFILE) :: MovementProfiles.MovementProfile,
+			_engineState = GoldSrcMovement.newState(0, 0, 0, true),
+			_collisionWorld = nil,
+			_worldAdapter = nil,
+			_moveVars = MovementProfiles.toMoveVars(
+				MovementProfiles.get(DEFAULT_PROFILE) :: MovementProfiles.MovementProfile
+			),
+			_hullHeightUnits = GoldSrcMovement.STANDING_HULL,
+			_duckHeld = false,
+			_viewOffsetStuds = GoldSrcMovement.STANDING_VIEW / 13.2,
+			_stepSeconds = 1 / (MovementProfiles.get(DEFAULT_PROFILE) :: any).SimulationRate,
+			_connections = {},
+			_characterConnections = {},
+			_destroyed = false,
+		}, GoldSrcController) :: any
+	) :: InternalMovementController
+
+	table.insert(
+		self._connections,
+		RunService.PreSimulation:Connect(function(frameDt: number)
+			self:_onPreSimulation(frameDt)
+		end)
+	)
+
+	return self
+end
+
+function GoldSrcController.SetLookSink(self: InternalMovementController, sink: LookSink)
+	self._lookSink = sink
+end
+
+function GoldSrcController.SetStateCallback(
+	self: InternalMovementController,
+	callback: ((
+		horizontalSpeed: number,
+		isGrounded: boolean
+	) -> ())?
+)
+	self._onStateUpdated = callback
+end
+
+function GoldSrcController.AttachCharacter(self: InternalMovementController, character: Model)
+	self:DetachCharacter()
+
+	local rootPart = character:WaitForChild("HumanoidRootPart", 10)
+	local humanoid = character:WaitForChild("Humanoid", 10)
+	if
+		not rootPart
+		or not rootPart:IsA("BasePart")
+		or not humanoid
+		or not humanoid:IsA("Humanoid")
+	then
+		return
+	end
+
+	self._character = character
+	self._rootPart = rootPart
+	self._humanoid = humanoid
+	self._isAlive = humanoid.Health > 0
+	self._vx = 0
+	self._vz = 0
+	self._isGrounded = true
+	self._accumulator = 0
+	self._pendingMouseX = 0
+	self._pendingMouseY = 0
+	self._jumpsThisAirborne = 0
+	self._lastJumpSpeedGain = 0
+	self._airborne = false
+
+	--[=[
+		Two things have to be true before a custom controller can work at all.
+		Both were missing, and together they explain "the physics is terrible".
+
+		1. THE HUMANOID MUST STOP SIMULATING.
+		   Humanoid.EvaluateStateMachine = false is the documented switch that
+		   disables the Humanoid's own physics, its floor/ladder sensors, its
+		   automatic CanCollide changes and its state transitions, while leaving
+		   health, appearance, camera and input wiring intact. Without it the
+		   Humanoid keeps applying its own forces and re-asserting its own
+		   collision layout between our writes -- the controller and the engine
+		   fight over the same character every frame.
+
+		2. THE BODY MUST BE ONE PART.
+		   A six-part R6 rig is six convex shapes welded together. Even with the
+		   Humanoid disabled, the engine still resolves each of them against the
+		   world: legs catch on step edges and limbs wedge in corners. Replacing
+		   the rig with a single GoldSrc-sized box removes that entire class of
+		   bug: one shape, one contact, one place where collisions are decided.
+	]=]
+	humanoid.EvaluateStateMachine = false
+	humanoid.PlatformStand = true
+	humanoid.AutoRotate = false
+	humanoid.WalkSpeed = 0
+	humanoid.UseJumpPower = true
+	humanoid.JumpPower = 0
+	humanoid.JumpHeight = 0
+	-- Disable the states that could otherwise hijack the character.
+	for _, state in
+		{
+			Enum.HumanoidStateType.Climbing,
+			Enum.HumanoidStateType.Jumping,
+			Enum.HumanoidStateType.FallingDown,
+			Enum.HumanoidStateType.Ragdoll,
+			Enum.HumanoidStateType.GettingUp,
+			Enum.HumanoidStateType.Swimming,
+		}
+	do
+		pcall(function()
+			humanoid:SetStateEnabled(state, false)
+		end)
+	end
+
+	--[=[
+		Body size follows the PROFILE, not one global constant.
+
+		The two families do not share a player box: DOOM's marine is 56 units tall
+		(radius 16), GoldSrc's hull is 72 (32x32). Building a fixed 72-unit body
+		for both made the campaign player 28.6% taller than the character the
+		campaign's speeds and step height were derived from, which is why
+		campaign steps felt like they were sized for the wrong person.
+
+		ScaleConfig.Body...() does the conversion, so a scale change still moves
+		the body with the model; MovementConfig keeps the 72-unit defaults for
+		anything that reads it before a profile is resolved.
+	]=]
+	if MovementConfig.SinglePartBody then
+		if not self._singlePartBody then
+			self._singlePartBody = SinglePartBody.new()
+		end
+		local hull = self._profile.StandingHullStuds
+		self._feetOffset = hull.height * 0.5
+		local bodyPart = self._singlePartBody:Apply(character, {
+			Width = hull.width,
+			Height = hull.height,
+			Depth = hull.width,
+			FeetOffset = self._feetOffset,
+		})
+		if bodyPart then
+			-- The eye is view_ofs above the hull CENTRE: 28/72 of the way up a
+			-- standing GoldSrc hull, 12/36 in a duck. The camera reads these two
+			-- attributes; the ratio form is kept because it survives a body
+			-- resize on its own.
+			bodyPart:SetAttribute("GodlikeEyeRatio", 64 / 72)
+			bodyPart:SetAttribute("GodlikeEyeOffsetStuds", GoldSrcMovement.STANDING_VIEW / 13.2)
+			bodyPart:SetAttribute("GodlikeFamily", self._profile.Family)
+		end
+		if bodyPart then
+			-- From here on the body IS the root. Everything else in this module
+			-- works off a single part, exactly as a Quake player hull does.
+			rootPart = bodyPart
+			self._rootPart = bodyPart
+			-- If the body has real collision, the legacy anchored hull must NOT
+			-- exist as well: two colliders on one character fight each other.
+			if self._bodyCollider then
+				self._bodyCollider:Restore()
+				self._bodyCollider = nil
+			end
+		end
+	else
+		if not self._bodyCollider then
+			self._bodyCollider = R6BodyCollider.new()
+		end
+		local profileForHull = self._profile
+		self._bodyCollider:Apply(character, {
+			Width = profileForHull.StandingHullStuds.width,
+			Height = profileForHull.StandingHullStuds.height,
+			Depth = profileForHull.StandingHullStuds.width,
+		})
+	end
+
+	--[=[
+		The collision world.
+
+		PM_FlyMove needs a world it can trace a hull against, and it needs that
+		world to be made of numbers so the result is the same offline as it is
+		here. WorldCollisionAdapter converts the anchored, collidable parts around
+		the player into axis-aligned boxes in map units; the player's own
+		character is filtered out, and so is anything that is not axis-aligned
+		(a sloped or rotated decorative part cannot be represented and is skipped
+		rather than silently mis-clipped).
+
+		The player's base position is snapped to the nearest walkable point at the
+		start of the session, so a spawn dropped 4 studs above a floor does not
+		begin with a fall.
+	]=]
+	if not workspace:FindFirstChild("__GodlikeWorldRoot") then
+		local worldRoot_ = Instance.new("Folder")
+		worldRoot_.Name = "__GodlikeWorldRoot"
+		worldRoot_.Parent = workspace
+	end
+	self._worldAdapter = WorldCollisionAdapter.new(workspace, function(part: BasePart): boolean
+		-- Skip the player's own body, the world marker folder, and any part with
+		-- CanQuery or collision disabled (already checked via CanCollide).
+		if part:IsDescendantOf(character) then
+			return false
+		end
+		if part:FindFirstAncestor("__GodlikeWorldRoot") then
+			return false
+		end
+		return true
+	end)
+	self._collisionWorld = self._worldAdapter:world()
+
+	-- Snap the engine state to the part's current position so the first step
+	-- does not teleport the player to the origin.
+	local startMap = self._worldAdapter.toMapUnits(rootPart.Position)
+	self._engineState.ox, self._engineState.oy, self._engineState.oz =
+		startMap.X, startMap.Z, startMap.Y
+	self._engineState.onGround = false
+	self._engineState.vx, self._engineState.vy, self._engineState.vz = 0, 0, 0
+
+	-- The project owns gravity. This MUST be set on the client too: if only the
+	-- server did it, a client whose Workspace.Gravity still held Roblox's 196.2
+	-- would apply the jump impulse against a 3.2x stronger pull and produce a
+	-- 0.33-stud hop instead of the designed apex. That is the "the jump is tiny"
+	-- play-test report, and it is why this is set here and defended every step.
+	workspace.Gravity = MovementConfig.Gravity
+
+	table.insert(
+		self._characterConnections,
+		humanoid.Died:Connect(function()
+			self._isAlive = false
+			self._vx = 0
+			self._vz = 0
+		end)
+	)
+end
+
+function GoldSrcController.DetachCharacter(self: InternalMovementController)
+	for _, conn in self._characterConnections do
+		conn:Disconnect()
+	end
+	table.clear(self._characterConnections)
+
+	local humanoid = self._humanoid
+	if humanoid then
+		pcall(function()
+			humanoid:SetStateEnabled(Enum.HumanoidStateType.Climbing, true)
+		end)
+	end
+
+	self._character = nil
+	self._rootPart = nil
+	self._humanoid = nil
+	self._collisionWorld = nil
+	self._worldAdapter = nil
+	self._isAlive = false
+	self._vx = 0
+	self._vz = 0
+
+	if self._bodyCollider then
+		self._bodyCollider:Restore()
+	end
+	if self._singlePartBody then
+		self._singlePartBody:Restore()
+	end
+end
+
+--[=[
+	One fixed simulation step, run entirely through the GoldSrc movement core.
+
+	This is the integration point that matters. Before this change the controller
+	ran `GoldSrcMovement.step` (a pure velocity update) and then patched position
+	with Roblox raycasts -- `_probeGrounded`, `_tryStepUp`, `_tryStepDown`,
+	`_resolveWallSlides`. That is a different game: raycasts cannot express
+	PM_FlyMove's multi-plane slide, the stair probe disagrees with PM_WalkMove
+	about which move went further, and every disagreement shows up as lost speed
+	on a ramp.
+
+	Now the split is:
+
+	  * `GoldSrcPlayerMove.step` owns EVERYTHING about the move: timers, duck,
+	    jump, friction, acceleration, PM_WalkMove/PM_AirMove, PM_FlyMove collision
+	    against the world, and PM_CategorizePosition.
+	  * the world is a table of axis-aligned boxes in MAP UNITS, built by
+	    WorldCollisionAdapter from the parts around the player.
+	  * the controller only carries numbers across the boundary: Roblox yaw ->
+	    engine yaw, the world position in studs -> the state origin in map units,
+	    and the result back into the root part's CFrame and linear velocity.
+
+	Body physics is therefore deterministic and identical offline and in Studio;
+	Roblox no longer resolves any of the player's own collision.
+]=]
+function GoldSrcController._simulateStep(
+	self: InternalMovementController,
+	rootPart: BasePart,
+	dt: number,
+	mouseDeltaX: number,
+	mouseDeltaY: number
+)
+	local lookSink = self._lookSink
+	if lookSink and (mouseDeltaX ~= 0 or mouseDeltaY ~= 0) then
+		lookSink:StepLook(mouseDeltaX, mouseDeltaY)
+	end
+	local yaw = if lookSink then lookSink:GetYaw() else 0
+
+	local profile = self._profile
+	local state = self._engineState
+	local vars = self._moveVars
+	local studsPerUnit = ScaleConfig.StudsPerMapUnit
+
+	-- Roblox yaw (0 = -Z) -> GoldSrc yaw (0 = +X): gs = roblox + 90 degrees.
+	-- Getting this wrong turns every air-strafe into a ground-speed strafe.
+	local gsYaw = yaw + math.pi / 2
+
+	-- 1. The command, exactly as the client sends it: +-400 per key. PM_Duck
+	-- applies the x0.333 multiplier to this raw value, so scaling it here would
+	-- apply the duck penalty twice.
+	local cmd = {
+		forward = self._forwardInput * 400,
+		side = self._strafeInput * 400,
+		yaw = gsYaw,
+		jump = self._jumpHeld,
+		duck = self._duckHeld,
+	}
+
+	-- 2. Auto-bhop (campaign only): fake a key release so PM_Jump's oldbuttons
+	-- gate lets the jump through. A CS hop cannot use this; that is the skill.
+	if profile.AutoBhop and self._jumpHeld then
+		state.jumpHeldLastStep = false
+	end
+
+	-- 3. The world. Rebuilt by the adapter when geometry changes; nil only if the
+	-- adapter was never attached, in which case there is nothing to stand on.
+	local world = self._collisionWorld
+	if not world then
+		return
+	end
+
+	-- 4. Run the engine step. `state.oz` is the hull CENTRE in map units, so the
+	-- feet are at oz - hullHeight/2 and the body's centre is the same point.
+	local result = GoldSrcPlayerMove.step(world, state, cmd, vars, dt)
+	state = result.state
+	self._engineState = state
+	-- The visual body follows the collision hull. The core already moved the
+	-- origin for the duck (it is the engine's own PM_Duck), so the body only has
+	-- to change height; moving it too would double the shift.
+	if result.hullHeightUnits ~= self._hullHeightUnits then
+		self._hullHeightUnits = result.hullHeightUnits
+		if self._singlePartBody then
+			self._feetOffset = result.hullHeightUnits * studsPerUnit * 0.5
+			self._singlePartBody:SetHeight(result.hullHeightUnits * studsPerUnit)
+		end
+	end
+	self._isGrounded = state.onGround
+	self._lastModel = if state.onGround then "GoldSrcGround" else "GoldSrcAir"
+
+	if state.onGround then
+		self._airborne = false
+		self._jumpsThisAirborne = 0
+	else
+		self._airborne = true
+	end
+	if result.events.jumped then
+		self._speedAtJumpStart = math.sqrt(state.vx * state.vx + state.vy * state.vy)
+		self._jumpsThisAirborne += 1
+		self._airborne = true
+	end
+
+	-- 5. Position. The core already resolved floor, ceiling and walls through
+	-- PM_FlyMove, so this is a straight copy, not a second integration.
+	--
+	-- Axis mapping between the engine and Roblox, used consistently in every
+	-- file in this project: engine +X -> world +X, engine +Y -> world +Z, and
+	-- vertical is Y in both. (The engine's Y is the lateral axis.)
+	local worldX = state.ox * studsPerUnit
+	local worldZ = state.oy * studsPerUnit
+	local worldY = state.oz * studsPerUnit
+
+	rootPart.CFrame = CFrame.new(Vector3.new(worldX, worldY, worldZ)) * CFrame.Angles(0, yaw, 0)
+	rootPart.AssemblyAngularVelocity = Vector3.zero
+	rootPart.AssemblyLinearVelocity =
+		Vector3.new(state.vx * studsPerUnit, state.vz * studsPerUnit, state.vy * studsPerUnit)
+
+	local collider = self._bodyCollider
+	if collider then
+		collider:Sync(rootPart, self._feetOffset)
+	end
+
+	-- 6. Telemetry for the debug HUD and the air-strafe readout.
+	self._vx = state.vx * studsPerUnit
+	self._vz = state.vy * studsPerUnit
+	self._airAddSpeed = result.airAddSpeed * studsPerUnit
+	self._airAccelSpeed = result.airAccelSpeed * studsPerUnit
+	self._airWishSpeedCapped = if result.airAddSpeed > 0
+		then (result.airAddSpeed + result.airAccelSpeed) * studsPerUnit
+		else 0
+	self._isAirStrafing = result.airAccelSpeed > 0
+		and self._forwardInput == 0
+		and self._strafeInput ~= 0
+
+	-- 7. The camera reads this: view_ofs above the hull centre, in studs.
+	-- Standing 28/72 of the way up a 72-unit hull is 0.3889 -> the eye sits
+	-- 2.121 studs above a 5.4545-stud body, i.e. 64 units above the soles.
+	local eyeUnits = result.viewOffsetUnits
+	self._viewOffsetStuds = eyeUnits * studsPerUnit
+	if rootPart:GetAttribute("GodlikeBody") then
+		rootPart:SetAttribute("GodlikeEyeOffsetStuds", self._viewOffsetStuds)
+		rootPart:SetAttribute("GodlikeFamily", profile.Family)
+		rootPart:SetAttribute("GodlikeEyeRatio", (eyeUnits / result.hullHeightUnits) + 0.5)
+	end
+end
+function GoldSrcController._onPreSimulation(self: InternalMovementController, frameDt: number)
+	local rootPart = self._rootPart
+	local humanoid = self._humanoid
+	if not rootPart or not rootPart.Parent or not humanoid or not self._isAlive then
+		return
+	end
+
+	if humanoid.WalkSpeed ~= 0 then
+		humanoid.WalkSpeed = 0
+	end
+	-- Defend the gravity contract: a plugin, another script or a Studio session
+	-- can restore the default at any time, and the symptom is a silently tiny
+	-- jump. One comparison per frame is free.
+	if workspace.Gravity ~= MovementConfig.Gravity then
+		workspace.Gravity = MovementConfig.Gravity
+	end
+
+	local snapshot = self:_readInputs()
+	self._forwardInput = snapshot.forward
+	self._strafeInput = snapshot.strafe
+	self._walkHeld = snapshot.walkKeyHeld
+	self._jumpHeld = snapshot.jumpHeld
+	self._duckHeld = snapshot.duckHeld
+
+	-- Accumulate the frame's mouse delta so nothing is lost on frames that run
+	-- zero steps (for example when the renderer is faster than 120 Hz).
+	if not snapshot.textBoxFocused then
+		self._pendingMouseX += UserInputService:GetMouseDelta().X
+		self._pendingMouseY += UserInputService:GetMouseDelta().Y
+	end
+
+	local ticks, remainder =
+		MathUtil.advanceFixedStep(self._accumulator, frameDt, self._fixedStepOptions)
+	self._accumulator = remainder
+	self._stepsLastFrame = ticks
+
+	if ticks <= 0 then
+		return
+	end
+
+	local stepMouseX = self._pendingMouseX / ticks
+	local stepMouseY = self._pendingMouseY / ticks
+	self._pendingMouseX = 0
+	self._pendingMouseY = 0
+
+	for _ = 1, ticks do
+		if not rootPart.Parent or not rootPart.Parent:IsA("Model") or not self._isAlive then
+			break
+		end
+		self:_simulateStep(rootPart, self._stepSeconds, stepMouseX, stepMouseY)
+	end
+
+	if self._onStateUpdated then
+		local speed = math.sqrt(self._vx * self._vx + self._vz * self._vz)
+		self._onStateUpdated(speed, self._isGrounded)
+	end
+end
+
+--[=[
+	Swaps the active movement profile. Everything mode-specific -- simulation
+	rate, speeds, friction model, gravity, jump impulse, step height, auto-bhop
+	-- comes from the profile, so switching modes never touches the simulation
+	loop. Rebuilds the fixed-step options for the new rate.
+]=]
+function GoldSrcController._setProfileInternal(
+	self: InternalMovementController,
+	profile: MovementProfiles.MovementProfile
+)
+	self._profile = profile
+	self._moveVars = MovementProfiles.toMoveVars(profile)
+	-- A profile swap mid-run changes hull, jump and friction, so the engine
+	-- state must not carry a half-finished duck or a stale fatigue timer into
+	-- the new rules.
+	local wasGrounded = self._engineState ~= nil and self._engineState.onGround
+	self._engineState = GoldSrcMovement.newState(0, 0, 0, wasGrounded)
+	self._hullHeightUnits = GoldSrcMovement.STANDING_HULL
+	self._vx = 0
+	self._vz = 0
+	self._stepSeconds = 1 / profile.SimulationRate
+	self._fixedStepOptions = MathUtil.createFixedStepOptions(
+		self._stepSeconds,
+		MovementConfig.MaxStepsPerFrame,
+		MovementConfig.MaxAccumulatedSeconds
+	)
+	-- Reset the accumulator so a rate change cannot dump a burst of catch-up.
+	self._accumulator = 0
+end
+
+function GoldSrcController.SetProfile(
+	self: InternalMovementController,
+	profileId: MovementProfiles.ProfileId
+): boolean
+	local profile = MovementProfiles.get(profileId)
+	if not profile then
+		return false
+	end
+	self:_setProfileInternal(profile)
+	return true
+end
+
+function GoldSrcController.GetProfileId(self: InternalMovementController): string
+	return self._profile.Id
+end
+
+function GoldSrcController.GetTelemetry(self: InternalMovementController): MovementTelemetry
+	local speed = math.sqrt(self._vx * self._vx + self._vz * self._vz)
+	local yaw = if self._lookSink then self._lookSink:GetYaw() else 0
+	return {
+		HorizontalSpeed = speed,
+		-- The HUD's "u/s" readout: studs back into ENGINE units. 1 unit is
+		-- 1/13.2 stud, so at 250 u/s the number says 250.
+		HorizontalSpeedQuakeUnits = speed * ScaleConfig.MapUnitsPerStud,
+		IsDucking = self._engineState ~= nil and self._engineState.ducked,
+		JumpStaminaMs = if self._engineState ~= nil then self._engineState.staminaMs else 0,
+		ForwardInput = self._forwardInput,
+		StrafeInput = self._strafeInput,
+		IsGrounded = self._isGrounded,
+		IsRunning = not self._walkHeld,
+		IsAirStrafing = self._isAirStrafing,
+		AirAddSpeed = self._airAddSpeed,
+		AirAccelSpeed = self._airAccelSpeed,
+		AirWishSpeedCapped = self._airWishSpeedCapped,
+		LastJumpSpeedGain = self._lastJumpSpeedGain,
+		JumpsThisAirborne = self._jumpsThisAirborne,
+		SpeedAtJumpStart = self._speedAtJumpStart,
+		SimulationHz = 1 / self._stepSeconds,
+		ProfileId = self._profile.Id,
+		FamiliesModel = self._lastModel,
+		LastFrameSteps = self._stepsLastFrame,
+		WalkKeyHeld = self._walkHeld,
+		JumpHeld = self._jumpHeld,
+		Yaw = yaw,
+	}
+end
+
+function GoldSrcController.Destroy(self: InternalMovementController)
+	if self._destroyed then
+		return
+	end
+	self._destroyed = true
+
+	self:DetachCharacter()
+	for _, conn in self._connections do
+		conn:Disconnect()
+	end
+	table.clear(self._connections)
+end
+
+return GoldSrcController

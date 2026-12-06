@@ -23,19 +23,18 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
 
-local sharedRoot = ReplicatedStorage:WaitForChild("DoomlikeShared")
+local sharedRoot = ReplicatedStorage:WaitForChild("GodlikeShared")
 local CameraConfig = require(sharedRoot:WaitForChild("config"):WaitForChild("CameraConfig"))
-local DoomMovementMath =
-	require(sharedRoot:WaitForChild("movement"):WaitForChild("DoomMovementMath"))
+local MathUtil = require(sharedRoot:WaitForChild("util"):WaitForChild("MathUtil"))
 
 assert(
-	type(DoomMovementMath) == "table"
-		and type(DoomMovementMath.wrapAngleRadians) == "function"
-		and type(DoomMovementMath.applyMouseLook) == "function",
-	"DoomMovementMath module in ReplicatedStorage.DoomlikeShared.movement is missing required functions (check that it is not empty in Studio)."
+	type(MathUtil) == "table"
+		and type(MathUtil.wrapAngleRadians) == "function"
+		and type(MathUtil.applyMouseLook) == "function",
+	"MathUtil module in ReplicatedStorage.GodlikeShared.util is missing required functions (check that it is not empty in Studio)."
 )
 
-local RENDER_STEP_NAME = "DoomlikeFirstPersonCamera"
+local RENDER_STEP_NAME = "GodlikeFirstPersonCamera"
 
 export type CameraController = {
 	AttachCharacter: (self: CameraController, character: Model) -> (),
@@ -53,6 +52,10 @@ export type CameraController = {
 
 type InternalCameraController = CameraController & {
 	_character: Model?,
+	-- Root -> eye distance. Recomputed from the body the movement controller
+	-- built: the campaign body is 56 units tall and the parkour body 72, and the
+	-- eye sits at a different fraction of each (DOOM viewheight 41, GoldSrc 64).
+	_eyeOffset: number,
 	_rootPart: BasePart?,
 	_humanoid: Humanoid?,
 	_yaw: number,
@@ -83,6 +86,7 @@ function FirstPersonCameraController.new(): CameraController
 	local self = (
 		setmetatable({
 			_character = nil,
+			_eyeOffset = CameraConfig.EyeHeightOffset,
 			_rootPart = nil,
 			_humanoid = nil,
 			_yaw = 0,
@@ -219,7 +223,7 @@ function FirstPersonCameraController.AttachCharacter(
 
 	-- Align the initial yaw with the spawn facing direction; reset pitch to level.
 	local _, initialYaw, _ = rootPart.CFrame:ToOrientation()
-	self._yaw = DoomMovementMath.wrapAngleRadians(initialYaw)
+	self._yaw = MathUtil.wrapAngleRadians(initialYaw)
 	self._pitch = 0
 
 	self:_applyCharacterTransparency(character, 1)
@@ -281,7 +285,7 @@ function FirstPersonCameraController.StepLook(
 		return
 	end
 
-	self._yaw, self._pitch = DoomMovementMath.applyMouseLook(
+	self._yaw, self._pitch = MathUtil.applyMouseLook(
 		self._yaw,
 		self._pitch,
 		deltaX,
@@ -303,7 +307,7 @@ function FirstPersonCameraController.GetPitch(self: InternalCameraController): n
 end
 
 function FirstPersonCameraController.SetYaw(self: InternalCameraController, yaw: number)
-	self._yaw = DoomMovementMath.wrapAngleRadians(yaw)
+	self._yaw = MathUtil.wrapAngleRadians(yaw)
 end
 
 --[=[
@@ -334,9 +338,20 @@ end
 
 function FirstPersonCameraController._onRenderStep(self: InternalCameraController, dt: number)
 	local camera = workspace.CurrentCamera
-	local rootPart = self._rootPart
-	if not camera or not rootPart or not rootPart.Parent then
+	local character = self._character
+	if not camera or not character then
 		return
+	end
+
+	-- Follow whatever part is the root RIGHT NOW. The movement controller swaps
+	-- the six-part rig for a one-part body after this module attached, so caching
+	-- the root would leave the camera inside the old, now-invisible torso.
+	local rootPart = character:FindFirstChild("HumanoidRootPart")
+	if not rootPart or not rootPart:IsA("BasePart") then
+		return
+	end
+	if rootPart ~= self._rootPart then
+		self._rootPart = rootPart
 	end
 
 	if camera.CameraType ~= Enum.CameraType.Scriptable then
@@ -352,7 +367,26 @@ function FirstPersonCameraController._onRenderStep(self: InternalCameraControlle
 		UserInputService.MouseIconEnabled = false
 	end
 
-	local eyePosition = rootPart.Position + Vector3.new(0, CameraConfig.EyeHeightOffset, 0)
+	-- Eye offset is a fraction of the CURRENT body: 64/72 of its height for the
+	-- GoldSrc hull, 41/56 for the DOOM marine. Reading the body instead of a
+	-- constant keeps the camera inside the head when the profile swaps the body.
+	-- The eye is view_ofs above the hull CENTRE and the movement controller owns
+	-- it, because it is not a constant: 28 units standing, 12 crouched, and a
+	-- spline between them during the 0.4 s duck. Reading one attribute keeps the
+	-- camera in the head through all three states. The body-height ratio is the
+	-- fallback for the frame before the first simulation step has run.
+	local eyeOffset = rootPart:GetAttribute("GodlikeEyeOffsetStuds")
+	local bodyHeight = rootPart.Size.Y
+	local eyePosition
+	if typeof(eyeOffset) == "number" then
+		eyePosition = rootPart.Position + Vector3.new(0, eyeOffset, 0)
+	else
+		local eyeRatio = rootPart:GetAttribute("GodlikeEyeRatio")
+		if typeof(eyeRatio) ~= "number" then
+			eyeRatio = 64 / 72
+		end
+		eyePosition = rootPart.Position + Vector3.new(0, bodyHeight * (eyeRatio - 0.5), 0)
+	end
 
 	-- Optional view bobbing (disabled by default so raw movement stays readable).
 	if CameraConfig.ViewBobEnabled and self._isGrounded and self._horizontalSpeed > 1 then

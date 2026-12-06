@@ -11,19 +11,58 @@
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local MovementConfig = require(
-	ReplicatedStorage:WaitForChild("DoomlikeShared")
+	ReplicatedStorage:WaitForChild("GodlikeShared")
 		:WaitForChild("config")
 		:WaitForChild("MovementConfig")
 )
+local MovementProfiles = require(
+	ReplicatedStorage:WaitForChild("GodlikeShared")
+		:WaitForChild("config")
+		:WaitForChild("MovementProfiles")
+)
 
-local ARENA_FOLDER_NAME = "DoomlikeTestArena"
+-- Every geometric number in the arena comes from the ACTIVE profile rather than
+-- from a hand-picked constant, so a physics change cannot leave the course
+-- built for a jump it no longer has.
+local ACTIVE = MovementProfiles.get(MovementProfiles.DefaultProfileId)
+local STUDS_PER_UNIT = MovementConfig.StudsPerMapUnit
+local RUN_SPEED_STUDS = ACTIVE.MaxSpeedStudsPerSecond
+local JUMP_APEX_STUDS = ACTIVE.JumpVelocityStudsPerSecond
+	* ACTIVE.JumpVelocityStudsPerSecond
+	/ (2 * ACTIVE.GravityStudsPerSecondSquared)
+local AIR_TIME_SECONDS = 2 * ACTIVE.JumpVelocityStudsPerSecond / ACTIVE.GravityStudsPerSecondSquared
+-- Flat reach of a full-speed jump. In CS 1.6 that is 250 u/s * 0.671 s = 168
+-- units = 12.7 studs, NOT the 20.8 studs of the old DOOM-derived tuning.
+local JUMP_REACH_STUDS = RUN_SPEED_STUDS * AIR_TIME_SECONDS
 
-if workspace:FindFirstChild(ARENA_FOLDER_NAME) then
-	return
+--[=[
+	Build stamp.
+
+	The arena is built from this file, so a place running an older copy of it
+	inside GodlikeServer must be replaced rather than reused. Previously the
+	builder returned early whenever a folder with the right name existed, which
+	means a stale arena from an earlier scale (or an older gap series) NEVER
+	updated -- the folder was there, so the code stopped. That is why the test
+	course could disagree with the physics after a config change.
+
+	Now the folder carries the stamp of the build that made it, and a mismatch
+	rebuilds the whole thing. A matching stamp still short-circuits, so a
+	respawn does not rebuild 100 parts.
+]=]
+local ARENA_FOLDER_NAME = "GodlikeTestArena"
+local ARENA_BUILD_STAMP = "2026-12-05/one-part-body"
+
+local existingArena = workspace:FindFirstChild(ARENA_FOLDER_NAME)
+if existingArena then
+	if existingArena:GetAttribute("BuildStamp") == ARENA_BUILD_STAMP then
+		return
+	end
+	existingArena:Destroy()
 end
 
 local arena = Instance.new("Folder")
 arena.Name = ARENA_FOLDER_NAME
+arena:SetAttribute("BuildStamp", ARENA_BUILD_STAMP)
 arena.Parent = workspace
 
 local function makePart(
@@ -128,9 +167,9 @@ makePart(
 --[=[
 	Auto step-up course (South-Center), built to the shared step-height rule.
 
-	MovementConfig.MaxStepHeight is the GoldSrc reference: 18 units = 1.364 studs
-	at the project scale of 13.2 units/stud. Both modes share it, so the course
-	exercises the campaign's auto-step and the parkour mode's CS climb at once.
+	The riser is sv_stepsize: 18 map units = 18 / 13.2 = 1.3636 studs at the
+	project scale. Both modes run the same CS 1.6 step, so one course exercises
+	the climb for both of them.
 
 	  * StepStair 1..6 are a real staircase with 1.364-stud risers and 1.2-stud
 	    treads. These MUST be walked up without jumping, and must also be walked
@@ -144,7 +183,7 @@ makePart(
 	course disagree with the physics.
 ]=]
 local stepColor = Color3.fromRGB(132, 122, 92)
-local STAIR_STEP_HEIGHT = MovementConfig.MaxStepHeight
+local STAIR_STEP_HEIGHT = ACTIVE.SvStepSizeUnits * STUDS_PER_UNIT
 local STAIR_TREAD_DEPTH = 1.2
 local STAIR_WIDTH = 12
 local STAIR_COUNT = 6
@@ -176,23 +215,23 @@ makePart("StepTest_OverHeight2", Vector3.new(12, 2.0, 8), CFrame.new(-8, 1.0, 72
 --[=[
 	Parkour section: gap jumps along the West side.
 
-	Distances are derived from the movement config, not picked by eye:
-	  run speed      = MovementConfig.RunForwardSpeed (~48.61 studs/s)
-	  jump air time  = 2 * JumpVelocity / Gravity (~0.428 s)
-	  flat reach     = ~20.8 studs at full speed
+	Distances are derived from the active profile, not picked by eye:
+	  run speed      = 250 u/s          = 18.94 studs/s
+	  jump apex      = 45 map units     = 3.41 studs
+	  air time       = 0.671 s
+	  flat reach     = 12.71 studs at full speed
 
-	Pad edges define the gap, so positions are computed from the gap width
-	rather than guessed.
+	A CS jump is much shorter than the DOOM-derived course assumed, so the gaps
+	are sized against the REAL reach: the widest one leaves a third of the reach
+	as margin for a late press. Pad edges define the gap, so positions are
+	computed from the gap width rather than guessed.
 ]=]
 local parkourColor = Color3.fromRGB(82, 112, 148)
--- Kept in sync with tests/run_luau_tests.mjs, which asserts every gap is
--- clearable from the derived jump reach in MovementConfig.
--- Sized from the halved jump: flat reach is ~20.8 studs, so 6/10/14 are
--- 29% / 48% / 67% of it: easy, committed, and the maximum with clean margin.
--- Campaign jump reach is ~16.6 studs at the project scale, so 5/8/11 stays at
--- 30% / 48% / 66% of it -- the same progression the course had before the scale
--- change, re-derived rather than copied.
-local GAP_SERIES = { 6, 9, 12 } -- studs between pad edges
+-- 45% / 68% / 87% of JUMP_REACH_STUDS: a comfortable opener, a committed one,
+-- and one that needs a clean run-up and a well-timed press. Kept in sync with
+-- tests/run_luau_tests.mjs, which asserts every gap is clearable from the
+-- profile's own reach.
+local GAP_SERIES = { 5.7, 8.6, 11.0 } -- studs between pad edges
 local PAD_LENGTH = 10
 local PAD_X = -72
 local PAD_Z_START = 16

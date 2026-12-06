@@ -1,20 +1,20 @@
 {
-	"name": "doomlike",
+	"name": "godlike",
 	"tree": {
 		"$className": "DataModel",
 		"ReplicatedStorage": {
-			"DoomlikeShared": {
+			"GodlikeShared": {
 				"$path": "src/shared"
 			}
 		},
 		"ServerScriptService": {
-			"DoomlikeServer": {
+			"GodlikeServer": {
 				"$path": "src/server"
 			}
 		},
 		"StarterPlayer": {
 			"StarterCharacterScripts": {
-				"DoomlikeClient": {
+				"GodlikeClient": {
 					"$path": "src/client"
 				}
 			}

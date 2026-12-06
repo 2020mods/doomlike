@@ -1,7 +1,7 @@
 // Structural checks for the Rojo project that the Luau compile check cannot see.
 //
 // Background: two Studio reports showed the client failing with
-//   "DoomMovementMath module ... is missing required functions"
+//   "MovementMath module ... is missing required functions"
 // and
 //   "attempt to call a nil value" in FirstPersonCameraController.
 // Both were Rojo sync problems -- files that exist in the repo but never reached
@@ -26,7 +26,9 @@ const PROJECT = path.join(ROOT, "default.project.json");
 const SRC = path.join(ROOT, "src");
 
 let failures = 0;
+let checksRun = 0;
 function check(condition, label, detail) {
+	checksRun += 1;
 	if (condition) {
 		console.log(`  [OK] ${label}`);
 	} else {
@@ -168,6 +170,36 @@ for (const file of walk(path.join(SRC, "client"))) {
 		`${rel} ends with a return statement`);
 }
 
+// 7b. The arena builder must be version-stamped. Without a stamp it returned
+//     early whenever a folder of the right name existed, so an arena built by an
+//     older config never updated -- the test course then disagreed with the
+//     physics that was running.
+{
+	const builder = path.join(SRC, "server", "world", "TestArenaBuilder.server.luau");
+	check(fs.existsSync(builder), "the arena builder exists");
+	if (fs.existsSync(builder)) {
+		const source = fs.readFileSync(builder, "utf8");
+		check(
+			/ARENA_BUILD_STAMP\s*=\s*"[^"]+"/.test(source),
+			"the arena builder declares a build stamp",
+		);
+		check(
+			/SetAttribute\("BuildStamp"/.test(source),
+			"the arena folder records its build stamp",
+		);
+		// The stamp in the builder and the one the client checks must agree, or
+		// every spawn reports a stale arena forever.
+		const bootstrapPath = path.join(SRC, "client", "ClientBootstrap.client.luau");
+		const bootstrap = fs.readFileSync(bootstrapPath, "utf8");
+		const builderStamp = source.match(/ARENA_BUILD_STAMP\s*=\s*"([^"]+)"/)?.[1];
+		check(
+			typeof builderStamp === "string" && bootstrap.includes(`"${builderStamp}"`),
+			"the client self-check uses the same arena build stamp",
+			`builder says ${builderStamp}`,
+		);
+	}
+}
+
 // 8. No external asset IDs at all. The specifications forbid shipping the
 //    original game assets, and a stray `rbxassetid://` in source is the easiest
 //    way to break that rule by accident. All art is procedural placeholder.
@@ -193,7 +225,153 @@ check(
 	"client tree is NOT mapped to StarterPlayerScripts",
 );
 
-const total = mappings.length + srcDirs.length;
+
+// 12. Every MovementConfig field referenced from a script must exist in the
+//     module. The offline suite cannot see this class of bug: `MovementConfig`
+//     is read only by Roblox-side files (the controller, the arena builder),
+//     which the Node tests compile but never execute. A field deleted from the
+//     config during a cleanup therefore breaks nothing until Play, and then the
+//     whole client aborts with `attempt to index nil`.
+const movementConfigPath = path.join(SRC, "shared", "config", "MovementConfig.luau");
+const movementConfigSource = fs.readFileSync(movementConfigPath, "utf8");
+const declaredFields = new Set();
+for (const match of movementConfigSource.matchAll(/^MovementConfig\.([A-Za-z_][A-Za-z0-9_]*)\s*=/gm)) {
+	declaredFields.add(match[1]);
+}
+const missingFields = new Map();
+for (const file of walk(SRC)) {
+	if (!file.endsWith(".luau") || file === movementConfigPath) {
+		continue;
+	}
+	const source = fs.readFileSync(file, "utf8");
+	for (const match of source.matchAll(/MovementConfig\.([A-Za-z_][A-Za-z0-9_]*)/g)) {
+		const field = match[1];
+		if (!declaredFields.has(field)) {
+			const rel = path.relative(ROOT, file);
+			if (!missingFields.has(field)) {
+				missingFields.set(field, rel);
+			}
+		}
+	}
+}
+check(
+	missingFields.size === 0,
+	"every MovementConfig field used in src/ is declared",
+	[...missingFields.entries()].map(([field, file]) => `${field} (in ${file})`).join(", "),
+);
+
+// 13. Same guard for the movement core's own tables, which are also injected
+//     into Roblox-side code by name.
+const TYPE_NAMES = new Set([
+	"MoveVars",
+	"PlayerState",
+	"Command",
+	"WorldInfo",
+	"Box",
+	"Hull",
+	"Trace",
+	"FlyMoveResult",
+	"Vec3",
+	"MoveEvents",
+	"MoveResult",
+	"ProfileId",
+	"ProfileFamily",
+	"MovementProfile",
+]);
+for (const [moduleName, exportPrefix] of [["CollisionWorld", "CollisionWorld"], ["GoldSrcMovement", "GoldSrcMovement"]]) {
+	const modulePath = path.join(SRC, "shared", "movement", `${moduleName}.luau`);
+	const moduleSource = fs.readFileSync(modulePath, "utf8");
+	const declared = new Set();
+	for (const match of moduleSource.matchAll(new RegExp(`^function ${moduleName}\\.([A-Za-z_][A-Za-z0-9_]*)`, "gm"))) {
+		declared.add(match[1]);
+	}
+	for (const match of moduleSource.matchAll(new RegExp(`^${exportPrefix}\\.([A-Za-z_][A-Za-z0-9_]*)\\s*=`, "gm"))) {
+		declared.add(match[1]);
+	}
+	if (declared.size === 0) {
+		continue;
+	}
+	const missing = [];
+	for (const file of walk(SRC)) {
+		if (!file.endsWith(".luau") || file === modulePath) {
+			continue;
+		}
+		const source = fs.readFileSync(file, "utf8");
+		for (const match of source.matchAll(new RegExp(`${moduleName}\\.([A-Za-z_][A-Za-z0-9_]*)`, "g"))) {
+			const member = match[1];
+			// Skip Luau type annotations (`GoldSrcMovement.PlayerState`) and the
+			// module's own file extension, which a path string can produce.
+			if (TYPE_NAMES.has(member) || member === "luau") {
+				continue;
+			}
+			if (!declared.has(member)) {
+				const rel = path.relative(ROOT, file);
+				missing.push(`${member} (in ${rel})`);
+			}
+		}
+	}
+	check(missing.length === 0, `${moduleName} members used in src/ are declared`, missing.slice(0, 6).join(", "));
+}
+
+// 14. `requireModule(container, "Name", { "a", "b" })` in the bootstrap names a
+//     module and the functions it expects by STRING, so neither the compiler nor
+//     guard 12 can see a renamed or deleted field. The bootstrap is the first
+//     thing to run, so a stale name there aborts the whole client at Play.
+const bootstrapPath = path.join(SRC, "client", "ClientBootstrap.client.luau");
+if (fs.existsSync(bootstrapPath)) {
+	const bootstrap = fs.readFileSync(bootstrapPath, "utf8");
+	const moduleIndex = new Map();
+	for (const dir of ["config", "movement"]) {
+		const full = path.join(SRC, "shared", dir);
+		if (!fs.existsSync(full)) {
+			continue;
+		}
+		for (const entry of fs.readdirSync(full)) {
+			if (entry.endsWith(".luau")) {
+				moduleIndex.set(entry.slice(0, -5), path.join(full, entry));
+			}
+		}
+	}
+	const clientDirs = ["camera", "movement", "ui"];
+	for (const dir of clientDirs) {
+		const full = path.join(SRC, "client", dir);
+		if (!fs.existsSync(full)) {
+			continue;
+		}
+		for (const entry of fs.readdirSync(full)) {
+			if (entry.endsWith(".luau")) {
+				moduleIndex.set(entry.slice(0, -5), path.join(full, entry));
+			}
+		}
+	}
+	const badRequires = [];
+	const requireCall = /requireModule\(\s*[^,]+,\s*"([A-Za-z0-9_]+)"\s*,\s*\{([^}]*)\}\s*\)/g;
+	for (const match of bootstrap.matchAll(requireCall)) {
+		const [, moduleName, rawFields] = match;
+		const moduleFile = moduleIndex.get(moduleName);
+		if (!moduleFile) {
+			badRequires.push(`${moduleName}: no such module file`);
+			continue;
+		}
+		const source = fs.readFileSync(moduleFile, "utf8");
+		for (const fieldMatch of rawFields.matchAll(/"([A-Za-z0-9_]+)"/g)) {
+			const field = fieldMatch[1];
+			const declared =
+				new RegExp(`^function ${moduleName}\\.${field}\\b`, "m").test(source) ||
+				new RegExp(`^${moduleName}\\.${field}\\s*=`, "m").test(source);
+			if (!declared) {
+				badRequires.push(`${moduleName}.${field}`);
+			}
+		}
+	}
+	check(
+		badRequires.length === 0,
+		"every requireModule name and field in ClientBootstrap exists",
+		badRequires.slice(0, 6).join(", "),
+	);
+}
+
+const total = checksRun;
 console.log(`\nChecked ${total} structural invariants.`);
 if (failures > 0) {
 	console.error(`${failures} structural check(s) failed.`);

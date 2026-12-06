@@ -8,6 +8,7 @@
 local MathUtil = {}
 
 local TWO_PI = math.pi * 2
+local DEG_TO_RAD = math.pi / 180
 
 function MathUtil.clamp(value: number, minValue: number, maxValue: number): number
 	if value < minValue then
@@ -39,6 +40,32 @@ function MathUtil.wrapAngleRadians(angle: number): number
 		wrapped += TWO_PI
 	end
 	return wrapped
+end
+
+--[=[
+	Updated yaw and pitch (radians) from a raw mouse delta in pixels.
+
+	Pitch is clamped to [minPitchDeg, maxPitchDeg] and yaw is wrapped, so the
+	camera can never roll or spin past a full turn. This used to live in
+	MovementMath, which was the DOOM-era velocity integrator; the integrator is
+	gone and this is the only part of it the camera needed.
+]=]
+function MathUtil.applyMouseLook(
+	yaw: number,
+	pitch: number,
+	deltaX: number,
+	deltaY: number,
+	sensitivityX: number,
+	sensitivityY: number,
+	invertY: boolean,
+	minPitchDeg: number,
+	maxPitchDeg: number
+): (number, number)
+	local nextYaw = MathUtil.wrapAngleRadians(yaw - deltaX * sensitivityX)
+	local ySign = if invertY then 1 else -1
+	local rawPitch = pitch + deltaY * sensitivityY * ySign
+	local nextPitch = MathUtil.clamp(rawPitch, minPitchDeg * DEG_TO_RAD, maxPitchDeg * DEG_TO_RAD)
+	return nextYaw, nextPitch
 end
 
 -- Shortest signed difference from `from` to `to`, in radians.

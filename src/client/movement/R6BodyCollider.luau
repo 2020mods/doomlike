@@ -48,7 +48,7 @@
 	to the previous behaviour instead of breaking the player.
 ]=]
 
-local HULL_NAME = "DoomlikeMovementHull"
+local HULL_NAME = "GodlikeMovementHull"
 
 export type HullConfig = {
 	Width: number,
