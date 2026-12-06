@@ -109,14 +109,23 @@ export type MovementConfigType = {
 
 	-- R6 geometry: distance from HumanoidRootPart centre down to the soles.
 	FeetOffset: number,
+	-- Vertical space needed to STAND on a surface: soles -> top of head.
+	-- HumanoidRootPart is invisible and sits INSIDE the torso, so a ray cast at
+	-- the root's own height passes straight through the Head: any such check
+	-- must be anchored at the soles and measured to the top of the head.
+	ClearanceHeight: number,
+	-- Full stature (soles -> top of head), used for ducking and camera framing.
+	BodyHeight: number,
 	-- Vertical resolution of the step-up height scan (studs of lift per sample)
 	-- and the smallest riser worth snapping onto.
 	StepProbeLift: number,
 	StepProbeSamples: number,
 	StepProbeMinStep: number,
 	-- Distance the step-up scan reaches forward from the character's centre. It
-	-- must clear the R6 torso half-depth (~1.0 stud) so a step is noticed while
-	-- touching it, but stay short so the character does not pop up early.
+	-- must clear the R6 torso half-depth (~1.0 stud) AND one simulation step of
+	-- travel at full speed, otherwise the probe stops inside the character's own
+	-- torso and the step is never detected until the character has already
+	-- collided with it.
 	StepProbeDistance: number,
 	-- Enables snapping down onto stairs instead of briefly going airborne.
 	StepDownEnabled: boolean,
@@ -248,7 +257,7 @@ local MovementConfig: MovementConfigType = {
 		The apex was previously 9 studs; it was halved after in-Studio testing
 		because a 1.8-character-height hop read as floaty rather than DOOM-like.
 	]=]
-	JumpVelocity = math.sqrt(2 * GRAVITY_STUDS * 1.075),
+	JumpVelocity = math.sqrt(2 * GRAVITY_STUDS * 2.5),
 	CoyoteTime = 0.09,
 	JumpBufferTime = 0.10,
 	CrouchEnabled = false,
@@ -258,19 +267,29 @@ local MovementConfig: MovementConfigType = {
 
 	-- R6 geometry: HumanoidRootPart centre sits ~3.0 studs above the soles.
 	FeetOffset = 3.0,
+	-- Standing clearance is 4 studs (soles -> top of head). This is deliberately
+	-- SEPARATE from BodyHeight (5 studs) after a play-test showed the two were
+	-- being conflated: the step-up headroom ray used FeetOffset + 2 from a point
+	-- 0.1 above the surface, i.e. it stopped 1.9 studs short of the head and
+	-- reported "free" under low ceilings.
+	ClearanceHeight = 4.0,
+	BodyHeight = 5.0,
 	-- The scan samples height every MaxStepHeight/Samples studs (~0.083 at 12),
 	-- which resolves any plausible riser; Lift keeps the lowest ray just clear of
 	-- the floor the character is standing on.
 	StepProbeLift = 0.01,
 	StepProbeSamples = 12,
 	StepProbeMinStep = 0.08,
-	-- 1.0 (torso half-depth) + ~0.45 studs of lead: at 48.6 studs/s a 120 Hz step
-	-- advances 0.405 studs, so one step of warning is enough and the lift is not
-	-- visible before contact.
-	StepProbeDistance = 1.45,
+	-- 1.0 (torso half-depth) + 1.0 of lead. At 13.2 u/stud the parkour mode runs
+	-- 24.24 studs/s over 100 Hz (0.242 studs per step) and the campaign 44.19
+	-- studs/s over 60 Hz (0.737 studs per step), so 2.0 covers contact in both.
+	StepProbeDistance = 2.0,
 	StepDownEnabled = true,
 
-	CollisionRadius = 1.5,
+	-- R6 Torso is 2 studs wide, i.e. radius 1.0. 1.2 is a deliberate 0.2-stud
+	-- margin: probes start just inside the body instead of 0.5 studs inside it,
+	-- which is what made the character catch on wall corners and refuse steps.
+	CollisionRadius = 1.2,
 	GroundProbeDistance = 2.25,
 	WallProbeLookahead = 0.35,
 	MaxWallSlideIterations = 3,

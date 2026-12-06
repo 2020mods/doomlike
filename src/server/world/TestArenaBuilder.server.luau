@@ -192,7 +192,7 @@ local parkourColor = Color3.fromRGB(82, 112, 148)
 -- Campaign jump reach is ~16.6 studs at the project scale, so 5/8/11 stays at
 -- 30% / 48% / 66% of it -- the same progression the course had before the scale
 -- change, re-derived rather than copied.
-local GAP_SERIES = { 5, 8, 11 } -- studs between pad edges
+local GAP_SERIES = { 6, 9, 12 } -- studs between pad edges
 local PAD_LENGTH = 10
 local PAD_X = -72
 local PAD_Z_START = 16

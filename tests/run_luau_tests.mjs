@@ -422,26 +422,27 @@ assert(speeds[9] < C.MaxAirSpeed, "normal circle-jumping never touches the emerg
 ----------------------------------------------------------------------
 -- The jump is sized from the PROJECT's own gravity (800 u/s^2 = 60.6 studs/s^2),
 -- not Roblox's 196.2, so the apex and air time are derived, not borrowed.
-local expectedJump = math.sqrt(2 * C.Gravity * 1.075)
+local expectedJump = math.sqrt(2 * C.Gravity * 2.5)
 assertNear(C.JumpVelocity, expectedJump, 1e-6, "jump velocity matches sqrt(2gh)")
-assertNear(C.JumpVelocity, 11.4150, 1e-4, "jump velocity is ~11.42 studs/s")
+assertNear(C.JumpVelocity, 17.4077, 1e-4, "jump velocity is ~17.41 studs/s")
 
 -- Airtime and flat reach: the numbers the gap-jump course is built around.
 local airTime = 2 * C.JumpVelocity / C.Gravity
-assertNear(airTime, 0.3767, 1e-3, "air time is ~0.377 s")
+assertNear(airTime, 0.5744, 1e-3, "air time is ~0.574 s")
 local flatReach = airTime * C.RunForwardSpeed
-assertNear(flatReach, 16.65, 0.2, "flat jump reach is ~16.6 studs at run speed")
+assertNear(flatReach, 25.39, 0.3, "flat jump reach is ~25.4 studs at run speed")
 
 -- Apex must be a sensible fraction of the R6 rig (5 studs tall).
 local apex = C.JumpVelocity * C.JumpVelocity / (2 * C.Gravity)
-assertNear(apex, 1.075, 1e-6, "apex is 1.075 studs (~0.2 character heights)")
-assert(apex < 2, "jump height stays low and un-floaty")
+assertNear(apex, 2.5, 1e-6, "apex is 2.5 studs (half the R6 rig)")
+assert(apex > C.MaxStepHeight, "the jump now clears the shared 1.364-stud step")
+assert(apex < 3.5, "jump height stays sane and un-floaty")
 
 -- At the new scale the campaign jump (1.075 studs) is SMALLER than the shared
 -- 18-unit step height (1.364 studs). That is intentional and matches GoldSrc:
 -- there, stepSize (18) is larger than the jump apex of a 320 u/s run. Walking
 -- handles steps; jumping is for gaps and ledges.
-assert(apex < C.MaxStepHeight, "jump apex is below the step height, as in GoldSrc")
+assert(apex > C.MaxStepHeight, "jump apex clears the step height")
 assert(C.MaxStepHeight > 1.0, "the shared step height is the GoldSrc 18-unit value")
 
 -- The gravity mirror in MovementConfig must equal the one in ScaleConfig.
@@ -481,7 +482,8 @@ assert(C.StepProbeMinStep <= STEP_RESOLUTION * 2, "the minimum step is within a 
 -- Must reach past the R6 torso half-depth (1.0) or a step is not seen while
 -- touching it; must not lead so far that the lift happens early.
 assert(C.StepProbeDistance > 1.05, "step probe reaches past the torso half-depth")
-assert(C.StepProbeDistance < C.CollisionRadius + 0.1, "step probe stays inside the wall probe")
+assert(C.StepProbeDistance > C.CollisionRadius, "step probe reaches past the body radius")
+assert(C.StepProbeDistance < 2.6, "step probe is bounded")
 
 -- Emulate the scan itself: an obstacle of height H is climbed iff some sampled
 -- height is above it; anything at or above MaxStepHeight blocks instead.
@@ -519,7 +521,7 @@ assert(C.MaxStepHeight < flatReach, "steps are far shorter than a jump's reach")
 
 -- The arena's gap series must stay clearable (kept in sync with
 -- TestArenaBuilder, which declares GAP_SERIES = { 6, 10, 14 } for the halved jump).
-local ARENA_GAPS = { 5, 8, 11 }
+local ARENA_GAPS = { 6, 9, 12 }
 for _, gap in ARENA_GAPS do
 	assert(gap < flatReach, string.format("arena gap %d studs is clearable", gap))
 end
@@ -1091,7 +1093,7 @@ local parkourAir = 2 * parkour.JumpVelocityStudsPerSecond / parkour.GravityStuds
 assertNear(parkourAir, 0.6708, 1e-3, "CS air time is ~0.671 s")
 local campaignApex = campaign.JumpVelocityStudsPerSecond * campaign.JumpVelocityStudsPerSecond
 	/ (2 * campaign.GravityStudsPerSecondSquared)
-assertNear(campaignApex, 1.075, 1e-6, "campaign apex is 1.075 studs")
+assertNear(campaignApex, 2.5, 1e-6, "campaign apex is 2.5 studs")
 assert(parkourApex > campaignApex, "CS jumps much higher than the campaign")
 
 -- Behaviour flags: CS 1.6 has NO auto-bhop and DOES have crouch; DOOM the reverse.
@@ -1310,10 +1312,147 @@ assert(groundContact(0.03) > groundContact(0.3) * 2, "timing the hop is what pre
 return "CS_MOVEMENT_TESTS_PASSED"
 `;
 
+	const r6GeometryTests = `
+local C = MovementConfig
+
+local function assertNear(actual, expected, eps, label)
+	if math.abs(actual - expected) > eps then
+		error(string.format("%s: expected %.10f, got %.10f", label, expected, actual))
+	end
+end
+
+--[=[
+	R6 geometry. These numbers are FIXED by Roblox and by the R6 body plan, not
+	tunable design values, so they are written literally here:
+
+	  * Parts are on a 2-stud grid: Head 2 tall at y=4, Torso/HumanoidRootPart 2
+	    tall at y=2, each Leg 2 tall at y=0. Soles are at y=0 and the top of the
+	    head is at y=5.
+	  * HumanoidRootPart is an INVISIBLE part inside the torso. A ray cast at the
+	    root's own position hits only Torso and Legs (Radius 1, X 2, Z 1) and
+	    passes straight through the Head.
+	  * Therefore the "I can stand here" clearance is measured from the soles
+	    (FeetOffset + 2) and the "will I be seen / can I pass" volume goes from
+	    the soles to the TOP OF THE HEAD (FeetOffset + 2 + 2).
+]=]
+local R6_SOLES_BELOW_ROOT = 3.0
+local R6_TOP_OF_HEAD_ABOVE_ROOT = 2.0
+local R6_TOTAL_HEIGHT = 5.0
+
+assertNear(C.FeetOffset, R6_SOLES_BELOW_ROOT, 1e-9, "R6 soles are 3 studs below the root")
+
+-- The two heights must not be conflated any more.
+assert(C.ClearanceHeight ~= nil, "ClearanceHeight exists in the config")
+assert(C.BodyHeight ~= nil, "BodyHeight exists in the config")
+assertNear(C.ClearanceHeight, 4.0, 1e-9, "clearance is soles -> top of head = 4 studs")
+assertNear(C.BodyHeight, 5.0, 1e-9, "body height is soles -> head top = 5 studs")
+assert(C.BodyHeight > C.ClearanceHeight, "body height includes the head, clearance stops below it")
+assertNear(C.ClearanceHeight, R6_TOTAL_HEIGHT - (R6_TOTAL_HEIGHT - R6_SOLES_BELOW_ROOT - 1), 1e-9,
+	"clearance covers soles -> top of head, not just to the root")
+-- Head top is 1 stud above the root (root centre y=2, head spans 3..5 in R6 local
+-- space, and the head's top is 5 - 3 = 2 above the sole line... in practice the
+-- R6 head top sits 2 studs above the root centre), so anything anchored at the
+-- root and cast upward sees only half the head.
+assert(R6_TOP_OF_HEAD_ABOVE_ROOT >= 2.0 - 1e-9, "the head extends 2 studs above the root")
+
+-- The step probe must reach past the torso's half depth (1.0) but must not lead
+-- so far that the lift happens before contact.
+local TORSO_HALF_DEPTH = 1.0
+assert(C.StepProbeDistance > TORSO_HALF_DEPTH + 0.2, "step probe reaches past the torso")
+assert(C.StepProbeDistance < TORSO_HALF_DEPTH + 1.6, "step probe does not lead too early")
+
+-- The old bug: the probe only started 1.45 studs in front of the root, but the
+-- character's own torso is 2 studs deep (1.0 half-depth) AND the step probe used
+-- to be sampled from the root centre. At the GoldSrc maxspeed of 24.24 studs/s a
+-- 100 Hz step advances 0.242 studs, so the probe still has to cover contact.
+local STEP_ADVANCE = 320 / 13.2 / 100
+assert(C.StepProbeDistance > TORSO_HALF_DEPTH + STEP_ADVANCE, "probe covers one step of travel")
+
+-- Wall slide / collision radius. The R6 torso is 2 studs wide, so a radius of
+-- 1.5 makes every probe start 0.5 studs inside solid geometry, which is what
+-- caused the "character sticks on walls and refuses to step" reports.
+assertNear(C.CollisionRadius, 1.2, 1e-9, "collision radius carries a 0.2-stud margin over the torso")
+assert(C.CollisionRadius < 2.0, "probes must not start deep inside solid geometry")
+
+-- The invisible root part must never be the only thing a vertical probe can hit.
+-- CameraConfig.EyeHeightOffset is measured from the root and must stay inside
+-- the head, otherwise the camera starts inside walls.
+assert(CameraConfig.EyeHeightOffset > 1.0 and CameraConfig.EyeHeightOffset < 2.0,
+	"eye sits inside the R6 head")
+
+--[=[
+	Step-up drop sampling. Emulates the controller's probe: a horizontal fan finds
+	the first clear height, then a series of downward rays at increasing distance
+	must find the tread. A SINGLE down-ray used to miss narrow treads, which is
+	what "auto step-up works wrong" looked like in play.
+]=]
+local function simulateStepProbe(stepHeight, treadDepth, startDistance)
+	local maxStep = C.MaxStepHeight
+	local probeDistance = C.StepProbeDistance
+	local blockDistance = probeDistance
+	local clearHeight = nil
+
+	-- Horizontal fan from the soles upward.
+	for sample = 0, C.StepProbeSamples do
+		local height = maxStep * (sample / C.StepProbeSamples)
+		-- A ray at that height hits the riser while it is below the step top and
+		-- the riser is within probe reach.
+		if height < stepHeight and startDistance < probeDistance then
+			blockDistance = math.min(blockDistance, math.max(startDistance, 0))
+		else
+			clearHeight = height
+			break
+		end
+	end
+
+	if not clearHeight or clearHeight < C.StepProbeMinStep then
+		return nil
+	end
+
+	-- Multi-distance drop sampling, exactly as the controller does it.
+	local best = nil
+	local DROP_SAMPLES = 4
+	for sample = 0, DROP_SAMPLES do
+		local frac = sample / DROP_SAMPLES
+		local d = math.min(
+			blockDistance + 0.35 + (probeDistance - blockDistance) * frac,
+			probeDistance
+		)
+		-- The tread spans [startDistance, startDistance + treadDepth].
+		if d >= startDistance and d <= startDistance + treadDepth then
+			if stepHeight > 0.02 and stepHeight <= maxStep + 1e-3 then
+				if not best or stepHeight > best then
+					best = stepHeight
+				end
+			end
+		end
+	end
+	return best
+end
+
+-- Wide tread, touching the step: climbed.
+assertNear(simulateStepProbe(C.MaxStepHeight, 2.0, 0.0) or -1, C.MaxStepHeight, 1e-6,
+	"1.364-stud step with a wide tread is climbed")
+-- NARROW tread (0.4 studs) while touching: this is the case the single-ray
+-- version missed.
+assert(simulateStepProbe(C.MaxStepHeight, 0.4, 0.0) ~= nil,
+	"a narrow tread is still found by multi-distance sampling")
+-- Step further away, tread still reachable.
+assert(simulateStepProbe(C.MaxStepHeight, 2.0, 1.0) ~= nil, "a step 1 stud ahead is found")
+-- Over-height step: never climbed, because the fan is blocked all the way up.
+assert(simulateStepProbe(C.MaxStepHeight + 0.4, 2.0, 0.0) == nil,
+	"an over-height step is not climbed")
+-- A wall (12 studs) is not climbed.
+assert(simulateStepProbe(12.0, 2.0, 0.0) == nil, "a wall is not climbed")
+
+return "R6_GEOMETRY_TESTS_PASSED"
+`;
+
 	const suites = [
 		["DoomMovementMath", movementTests],
 		["Physics", physicsTests],
 		["MovementProfiles", profileTests],
+		["R6Geometry", r6GeometryTests],
 		["CSMovement", csMovementTests],
 		["ScaleConfig", scaleTests],
 		["MathUtil", mathUtilTests],

@@ -35,6 +35,7 @@ local sharedRoot = ReplicatedStorage:WaitForChild("DoomlikeShared")
 local configRoot = sharedRoot:WaitForChild("config")
 local MovementConfig = require(configRoot:WaitForChild("MovementConfig"))
 local MovementProfiles = require(configRoot:WaitForChild("MovementProfiles"))
+local R6BodyCollider = require(script.Parent:WaitForChild("R6BodyCollider"))
 local ScaleConfig = require(configRoot:WaitForChild("ScaleConfig"))
 local DoomMovementMath =
 	require(sharedRoot:WaitForChild("movement"):WaitForChild("DoomMovementMath"))
@@ -137,6 +138,7 @@ type InternalMovementController = MovementController & {
 	_walkHeld: boolean,
 	_jumpHeld: boolean,
 	_onStateUpdated: ((horizontalSpeed: number, isGrounded: boolean) -> ())?,
+	_bodyCollider: any,
 	_profile: MovementProfiles.MovementProfile,
 	_stepSeconds: number,
 	_setProfileInternal: (
@@ -188,8 +190,10 @@ local STEP_PROBE_MIN_STEP = MovementConfig.StepProbeMinStep
 -- How far past the blocking face the downward probe looks for the tread. Must be
 -- shorter than the shallowest tread we expect to walk on (1.0 stud in the arena).
 local TREAD_CLEARANCE = 0.35
--- Full R6 stature: FeetOffset (root -> soles) plus the head above the root.
-local R6_BODY_HEIGHT = MovementConfig.FeetOffset + 2.0
+-- Standing clearance, measured from the soles to the top of the head. This must
+-- NOT be derived from the root part: HumanoidRootPart is invisible and sits
+-- inside the torso, so rays at root height pass through the Head.
+local R6_CLEARANCE = MovementConfig.ClearanceHeight
 
 function DoomMovementController.new(): MovementController
 	local raycastParams = RaycastParams.new()
@@ -294,6 +298,27 @@ function DoomMovementController.AttachCharacter(self: InternalMovementController
 	self._airborne = false
 	self._raycastParams.FilterDescendantsInstances = { character }
 
+	-- Convert the six-part R6 rig into ONE kinematic hull. Without this the
+	-- engine simulates six separate convex parts against the world between our
+	-- velocity writes, and the character catches on step edges and wall corners
+	-- in ways the movement code cannot control. See R6BodyCollider for details.
+	if not self._bodyCollider then
+		self._bodyCollider = R6BodyCollider.new()
+	end
+	local profileForHull = self._profile
+	self._bodyCollider:Apply(character, {
+		Width = profileForHull.StandingHullStuds.width,
+		Height = profileForHull.StandingHullStuds.height,
+		Depth = profileForHull.StandingHullStuds.width,
+	})
+
+	-- The project owns gravity. This MUST be set on the client too: if only the
+	-- server did it, a client whose Workspace.Gravity still held Roblox's 196.2
+	-- would apply the jump impulse against a 3.2x stronger pull and produce a
+	-- 0.33-stud hop instead of the designed apex. That is the "the jump is tiny"
+	-- play-test report, and it is why this is set here and defended every step.
+	workspace.Gravity = MovementConfig.Gravity
+
 	-- Disable default Humanoid locomotion so nothing competes with this module.
 	humanoid.WalkSpeed = 0
 	humanoid.AutoRotate = false
@@ -334,6 +359,9 @@ function DoomMovementController.DetachCharacter(self: InternalMovementController
 	self._vx = 0
 	self._vz = 0
 	self._raycastParams.FilterDescendantsInstances = {}
+	if self._bodyCollider then
+		self._bodyCollider:Restore()
+	end
 end
 
 --[=[
@@ -493,30 +521,54 @@ function DoomMovementController._tryStepUp(
 	end
 
 	-- Find the actual top surface just past where the lowest blocked ray stopped.
-	-- The offset must stay well inside one tread, otherwise narrow staircases
-	-- (1-stud treads in the test arena) are missed and the drop lands back on the
-	-- floor in front of the step.
-	local dropDistance = math.min(blockDistance + TREAD_CLEARANCE, probeDistance)
-	local downOrigin = Vector3.new(
-		rootPart.Position.X + dirX * dropDistance,
-		feetY + maxStep + 0.4,
-		rootPart.Position.Z + dirZ * dropDistance
-	)
-	local surfaceHit =
-		workspace:Raycast(downOrigin, Vector3.new(0, -(maxStep + 0.8), 0), self._raycastParams)
-	if not surfaceHit then
-		return nil
-	end
-
+	--
+	-- A SINGLE downward ray is not enough, and that was the second real
+	-- step-up bug: the ray is one mathematical line, so it misses a step whose
+	-- tread is narrow, and it misses entirely when the clamp lands it on the
+	-- floor in front of the riser. Instead we sample a short series of distances
+	-- across the tread and keep the best surface that is a valid step height.
 	local maxSlopeCos = math.cos(math.rad(MovementConfig.MaxSlopeAngleDeg))
-	if surfaceHit.Normal.Y < maxSlopeCos then
-		return nil
+	local bestHeight: number? = nil
+	local bestDistance = 0
+	local DROP_SAMPLES = 4
+
+	for sample = 0, DROP_SAMPLES do
+		local frac = sample / DROP_SAMPLES
+		local dropDistance = math.min(
+			blockDistance + TREAD_CLEARANCE + (probeDistance - blockDistance) * frac,
+			probeDistance
+		)
+		local downOrigin = Vector3.new(
+			rootPart.Position.X + dirX * dropDistance,
+			feetY + maxStep + 0.4,
+			rootPart.Position.Z + dirZ * dropDistance
+		)
+		local surfaceHit =
+			workspace:Raycast(downOrigin, Vector3.new(0, -(maxStep + 0.8), 0), self._raycastParams)
+		if surfaceHit and surfaceHit.Normal.Y >= maxSlopeCos then
+			local candidate = surfaceHit.Position.Y - feetY
+			-- Accept the HIGHEST surface that is still a legal step: that is the
+			-- tread of the step being climbed, not the floor we came from.
+			if candidate > 0.02 and candidate <= maxStep + 1e-3 then
+				if not bestHeight or candidate > bestHeight then
+					bestHeight = candidate
+					bestDistance = dropDistance
+				end
+			end
+		end
 	end
 
-	local stepHeight = surfaceHit.Position.Y - feetY
-	if stepHeight <= 0.02 or stepHeight > maxStep + 1e-3 then
+	if not bestHeight then
 		return nil
 	end
+	local stepHeight = bestHeight
+	local surfaceHit = {
+		Position = Vector3.new(
+			rootPart.Position.X + dirX * bestDistance,
+			feetY + stepHeight,
+			rootPart.Position.Z + dirZ * bestDistance
+		),
+	}
 
 	-- Confirm the whole R6 body fits on the new surface, not just its centre.
 	local headroomOrigin =
@@ -812,6 +864,9 @@ function DoomMovementController._simulateStep(
 	-- Keep the character root upright and aligned with the look yaw.
 	rootPart.CFrame = CFrame.new(targetPosition) * CFrame.Angles(0, yaw, 0)
 	rootPart.AssemblyAngularVelocity = Vector3.zero
+	if self._bodyCollider then
+		self._bodyCollider:Sync(rootPart, MovementConfig.FeetOffset)
+	end
 end
 
 function DoomMovementController._onPreSimulation(self: InternalMovementController, frameDt: number)
@@ -823,6 +878,12 @@ function DoomMovementController._onPreSimulation(self: InternalMovementControlle
 
 	if humanoid.WalkSpeed ~= 0 then
 		humanoid.WalkSpeed = 0
+	end
+	-- Defend the gravity contract: a plugin, another script or a Studio session
+	-- can restore the default at any time, and the symptom is a silently tiny
+	-- jump. One comparison per frame is free.
+	if workspace.Gravity ~= MovementConfig.Gravity then
+		workspace.Gravity = MovementConfig.Gravity
 	end
 
 	local snapshot = self:_readInputs()

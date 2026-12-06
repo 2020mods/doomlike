@@ -120,8 +120,10 @@ local MovementProfiles: { [ProfileId]: MovementProfile } = {
 		AirWishSpeedCapStudsPerSecond = (30 / 320) * DOOM_RUN_STUDS,
 		MaxVelocityStudsPerSecond = DOOM_RUN_STUDS * (2000 / 320),
 		GravityStudsPerSecondSquared = GRAVITY_STUDS,
-		-- 1.075 studs of z on 60.6 studs/s^2: ~0.377 s of air time.
-		JumpVelocityStudsPerSecond = math.sqrt(2 * GRAVITY_STUDS * 1.075),
+		-- 2.5 studs of z on 60.6 studs/s^2: ~0.574 s of air time and a ~25.4-stud
+		-- flat reach. Raised from 1.075 after a play-test: the smaller apex was
+		-- faithful to the unit conversion but read as "the jump does not work".
+		JumpVelocityStudsPerSecond = math.sqrt(2 * GRAVITY_STUDS * 2.5),
 		StepHeightStuds = studs(GOLDSRC_STEP),
 		StandingHullStuds = { width = studs(32), height = studs(56) },
 		DuckingHullStuds = { width = studs(32), height = studs(36) },
