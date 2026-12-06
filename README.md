@@ -1,10 +1,30 @@
-# Parkour Test Place (`doomlike`)
+# Two-mode Movement Place (`doomlike`)
 
-Standalone Roblox R6 place combining DOOM-style ground movement with a nerfed Quake-style `AirAccelerate` and a direct first-person free-look camera. The project is being grown step by step into a DOOM II-style level set (MAP01 "Entryway", MAP02 "Underhalls").
+A standalone Roblox **R6** place with **two playable modes** that share one math core, one fixed-step integrator, one camera and one collision layer:
+
+| Mode | Feel | Family |
+|---|---|---|
+| **Campaign** | DOOM-style ground movement, original retro levels | `DoomLike` |
+| **Parkour** | Counter-Strike / GoldSrc: 250 u/s run, 100 Hz model, timed bhop, crouch, edge friction | `GoldSrcLike` |
+
+Everything that differs between the modes lives in a **profile table** (`MovementProfiles`), never in `if mode == ...` branches inside the controller.
+
+### Scale: the midpoint of two specifications
+
+The project was specified twice with different unit scales (12 and 14.4 map units per stud). Rather than pick one and distort a whole movement family, the scale is the midpoint:
+
+```
+UNITS_PER_STUD = 13.2
+```
+
+That is a deliberate, documented compromise: an R6 avatar (5 studs) is then **66 units** tall, sitting exactly between a DOOM marine (56) and a GoldSrc hull (72). Neither family is more than ~9% off its source.
+
+Names for the retro campaign are the **project's own**; this place is not a port or a reconstruction of a commercial game, and no original assets are used.
 
 ## Current status
 
-- **Step 1 — Movement & camera:** done. Ground speeds are *derived* from DOOM's own arithmetic (`forwardmove = 50`, `2048/65536`, friction `0.90625` → 583.33 mu/s = 48.61 studs/s), not hand-tuned. Air physics implement Quake's `PM_AirAccelerate` verbatim (30 u/s cap applied only to the addspeed test, uncapped wish speed inside the acceleration), evaluated at a fixed 120 Hz step with an accumulator. Auto-bhop, coyote time and a jump buffer are enabled.
+- **Step 0 — Scale, profiles and stability (rewritten):** done. `UNITS_PER_STUD = 13.2`, two movement families, three profiles with a validator, the project's own gravity (800 u/s²), and a Rojo structural check that catches the "module arrived empty in Studio" failure mode.
+- **Step 1 — Movement & camera:** done, now profile-driven. The campaign keeps DOOM's derived ground arithmetic (`forwardmove = 50`, `2048/65536`, friction `0.90625` → 583.33 mu/s = **44.19 studs/s** at 13.2). The parkour profile implements GoldSrc `PM_Friction`/`PM_Accelerate` and `PM_AirAccelerate` exactly (250/320 u/s, accel 10, friction 4, stopspeed 100, jump 268.328 u/s). Both run on a fixed step with an accumulator (60 Hz campaign, 100 Hz parkour).
 - **Step 2 — UI & automap:** done. Custom playtime leaderboard and a DOOM II-style vector automap (`Backquote`).
 - **Step 0 (data layer, retro-fitted ahead of combat):** done. All weapon, enemy, pickup, difficulty, player, and level tables now exist with values verified against the original `linuxdoom-1.10` source.
 
@@ -27,7 +47,9 @@ Standalone Roblox R6 place combining DOOM-style ground movement with a nerfed Qu
 
 Every table below stores **original DOOM values** in DOOM units (map units, tics, damage rolls). Nothing is pre-converted, so each number stays verifiable against the source.
 
-- `src/shared/config/ScaleConfig.luau` — Map units ↔ studs and tics ↔ seconds conversion (`MapUnitsPerStud = 12`), plus derived reference speeds.
+- `src/shared/config/ScaleConfig.luau` — Map units ↔ studs and tics ↔ seconds conversion (`MapUnitsPerStud = 13.2`), plus derived reference speeds for both families.
+- `src/shared/config/MovementProfiles.luau` — The two modes as data: `RETRO_CAMPAIGN`, `CS_PARKOUR`, `CS_PARKOUR_SURF`, with a validator that rejects NaN, infinity, out-of-range values and illegal identity changes. Any custom override is demoted to unranked.
+- `src/server/config/PhysicsRuntime.server.luau` — Sets `Workspace.Gravity` from the same derived constant, so the engine and the model cannot disagree.
 - `src/shared/data/WeaponData.luau` — Weapon table: damage rolls, pellet counts, tic-accurate fire rates, ammo types and caps, pickup ammo, backpack caps, MVP scope flags.
 - `src/shared/data/EnemyData.luau` — Monster table (zombieman, shotgun guy, imp, demon): hit points, per-frame speeds, pain chances, attacks, drops, plus imp fireball data.
 - `src/shared/data/PickupData.luau` — Pickup table and the rule engine for grants/refusals (health caps, armor absorption, backpack doubling).
@@ -45,22 +67,22 @@ Every table below stores **original DOOM values** in DOOM units (map units, tics
 
 ## Movement model in one page
 
-| Quantity | Derivation | Value |
+| Quantity | Campaign (`DoomLike`) | Parkour (`GoldSrcLike`) |
 |---|---|---|
-| Run speed | `50 × 2048/65536 / (1 − 0.90625) = 16.6667 mu/tic` | 583.33 mu/s = **48.61 studs/s** |
-| Walk speed | `forwardmove[0] = 25` (half thrust) | 291.67 mu/s = **24.31 studs/s** |
-| Strafe (run) | `sidemove[1]/forwardmove[1] = 40/50` | **38.89 studs/s** |
-| SR40 diagonal | `√(16.667² + 13.333²)` | **62.25 studs/s** (+28.1%) |
-| Walk diagonal | `√(8.333² + 8.0²)` | +38.6% (24/25 is closer to 1 than 40/50) |
-| Ground friction | `0xE800/0x10000` per tic | **0.90625** |
-| STOPSPEED | `0x1000 = 1/16 mu/tic` | 0.1823 studs/s |
-| Air addspeed cap | Quake `30 u/s`, with `320 u/s ≡ run speed` | **4.557 studs/s** |
-| Air accelerate | Quake dimensionless `10` | 10 |
-| Air friction | Quake has none while airborne | **1.0** (neutral) |
-| Emergency air limit | `sv_maxvelocity 2000 u/s ≡ 6.25× run` | 303.8 studs/s |
-| Jump | *custom adaptation*: `√(2·196.2·4.5)` for a 4.5-stud apex (0.9 character heights) | **42.02 studs/s**, 0.428 s air, ~20.8 stud reach |
-| Auto step-up | spec override of DOOM's 24 MU traverse limit (`0.5–1.0` studs) | **1.0 stud** walked, `1.5`/`2.0` need a jump |
-| Step-down snap | stairs descent, bounded by the same 1.0 stud | no airborne flicker per tread |
+| Run speed | `50 × 2048/65536 / (1 − 0.90625)` = 583.33 mu/s = **44.19 studs/s** | 320 u/s = **24.24 studs/s** (walk 250 u/s × 0.52) |
+| Ground model | DOOM closed form: `v = v·0.90625ⁿ + wish·(1 − 0.90625ⁿ)` | `PM_Friction` (`control = max(speed, stopspeed)`) + `PM_Accelerate` |
+| Ground friction | 0.90625 per tic (a decay) | `sv_friction 4` (a rate) |
+| Stop speed | 1/16 mu/tic = **0.166 studs/s** | `sv_stopspeed 100` = **7.58 studs/s** |
+| Air model | Quake `PM_AirAccelerate`, 30/320 cap = 9.375% of run | GoldSrc air accelerate, wish capped at maxspeed |
+| `sv_maxvelocity` equivalent | 6.25× run = **276 studs/s** | 2000 u/s = **151.5 studs/s** |
+| Gravity | 800 u/s² = **60.61 studs/s²** | same |
+| Jump | 11.42 studs/s → apex **1.075 studs**, 0.377 s air | 268.328 u/s → apex **3.41 studs**, 0.671 s air |
+| Auto-bhop | on | **off** — a CS hop has to be timed |
+| Crouch | off | on (duck hull 36 u = 2.73 studs) |
+| Step height | 18 u = **1.364 studs** (shared) | 18 u = **1.364 studs** (shared) |
+| Edge friction | — | 2, above 100 u/s, grounded only |
+
+Both modes share the sim: the editor's `StepHeight` is GoldSrc's 18 units because it satisfies both specs (DOOM's raw 24 units = 1.82 studs is the value the first spec rejected as too high for Roblox).
 
 The jump is explicitly a parkour adaptation — classic DOOM has no jump. DOOM's own
 vertical launch (8 map units/tic = 23.3 studs/s) clears only 1.4 studs and is unplayable
@@ -71,7 +93,10 @@ in Roblox.
 **Verified automatically** (`node tests/run_luau_tests.mjs`):
 
 - All Luau files compile.
-- Ground speeds match the DOOM source arithmetic to 1e-3 (48.611 studs/s), walking is exactly half, strafe ratios are 40/50 and 24/25, SR40 is +28.06%.
+- Ground speeds match the DOOM source arithmetic to 1e-3 (**44.192 studs/s** at 13.2), walking is exactly half, strafe ratios are 40/50 and 24/25, SR40 is +28.06%.
+- The GoldSrc profile is checked against the real engine curve: 0→320 u/s in ~0.15 s, 100 u/s coasts to 60 u/s in 0.1 s, `sv_maxvelocity` clamps magnitude without changing direction, and holding W in the air cannot exceed maxspeed while a rotating strafe does.
+- Profile validation rejects NaN, ±infinity, out-of-range values, unknown families and illegal identity changes; any override is demoted to unranked.
+- `node tests/check_project_structure.mjs` verifies the Rojo mapping, script naming, absence of external asset IDs, and that the client tree is mapped to **StarterCharacterScripts**.
 - Frame-rate independence: 120 Hz and 240 Hz runs agree to 1e-6 at equal total time; the fixed-step accumulator runs 2 steps per 60 FPS frame and loses no time at 240 FPS.
 - `PM_AirAccelerate` is checked term by term: the 30 u/s cap applies only to `addSpeed`; `accelSpeed` uses the uncapped wish speed; the `accelSpeed > addSpeed` clamp works; holding W above the cap adds exactly nothing.
 - Circle-jumping: 8 jumps grow speed monotonically (48.6 → 99.6 studs/s, **+105%**), matching the spirit of the Quake 250 → ~825 reference.
@@ -93,7 +118,8 @@ in Roblox.
 - Walking up **and down** the 1-stud staircase (six risers) — no stutter, no airborne flicker per tread, no camera pop.
 - The 1.5 and 2.0-stud platforms must require a jump; the 0.5-stud lip and every 1-stud riser must be walked without one.
 - Wall sliding in corners and bunny-hop feel.
-- Whether the derived 48.61 studs/s reads as "DOOM speed" on screen (the number is correct; the *feel* needs a human).
+- Whether 44.19 studs/s reads as "DOOM speed" on screen, and whether the CS profile reads as Counter-Strike (the numbers are right; the *feel* needs a human).
+- Campaign jump is now **lower than the step height** (1.075 vs 1.364) — intentional and GoldSrc-faithful, but it means the campaign has no vertical jump; confirm it still feels usable on the arena.
 - Auto-bhop timing on an actual landing frame, and whether the 4.5-stud jump clears the 14-stud gap comfortably in practice.
 - `MovementDebugHud` readouts (Quake units/s, addspeed, accel, per-jump gain) against real gameplay.
 - Automap rendering fidelity and leaderboard layout on different screen sizes.

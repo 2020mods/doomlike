@@ -360,6 +360,315 @@ function DoomMovementMath.stepHorizontalVelocity(
 end
 
 --[=[
+	GoldSrc ground movement (PM_Accelerate + PM_Friction).
+
+	This is the Counter-Strike feel the parkour mode is built on, and it behaves
+	very differently from DOOM's blend:
+
+	  PM_Friction (GoldSrc / Quake, exact):
+	    speed  = |velocity|
+	    if speed < 0.1: return                      -- dead stop
+	    control = max(speed, stopspeed)             -- note: MAX, not a difference
+	    drop    = control * friction * dt           -- friction is a RATE here
+	    newspeed = max(0, speed - drop) / speed
+
+	The `control = max(speed, stopspeed)` term is the whole point: below 100 u/s
+	the brake is computed as if the player were moving at 100 u/s, so low speeds
+	stop *faster*. An earlier revision of this function used `stopspeed - speed`
+	instead, which made the brake weakest exactly where GoldSrc makes it strongest
+	and pinned the player at 32 u/s forever. The tests in the CSMovement suite pin
+	the correct acceleration curve.
+
+	  PM_Accelerate:
+	    currentspeed = dot(velocity, wishdir)
+	    addspeed     = wishspeed - currentspeed
+	    if addspeed <= 0: return
+	    accelspeed   = accel * wishspeed * dt
+	    accelspeed   = min(accelspeed, addspeed)
+	    velocity    += accelspeed * wishdir
+
+	Consequences that make CS feel like CS, and that the tests pin:
+	  * reaching maxspeed takes ~0.4-0.5 s, not DOOM's instant snap;
+	  * stopping is fast at low speed because `stopspeed` dominates there;
+	  * accelerating while already faster than maxspeed adds nothing, but the
+	    velocity is NOT clamped back -- a bhop chain keeps its speed.
+
+	`groundFriction` is the profile's `sv_friction` (4 for GoldSrc).
+]=]
+function DoomMovementMath.stepGoldSrcGround(
+	vx: number,
+	vz: number,
+	wishX: number,
+	wishZ: number,
+	wishSpeed: number,
+	accel: number,
+	friction: number,
+	stopSpeed: number,
+	dt: number
+): (number, number)
+	if dt <= 0 then
+		return vx, vz
+	end
+
+	local speed = math.sqrt(vx * vx + vz * vz)
+
+	-- PM_Friction, applied first, exactly as GoldSrc does:
+	--   control = max(speed, stopspeed); drop = control * friction * dt
+	if speed >= 0.1 then
+		local control = math.max(speed, stopSpeed)
+		local drop = control * friction * dt
+		local newSpeed = math.max(0, speed - drop)
+		local scale = if speed > 0 then newSpeed / speed else 0
+		vx *= scale
+		vz *= scale
+	else
+		vx, vz = 0, 0
+	end
+
+	-- PM_Accelerate.
+	if wishSpeed > 0 then
+		local wishLen = math.sqrt(wishX * wishX + wishZ * wishZ)
+		if wishLen > 1e-9 then
+			local wishDirX = wishX / wishLen
+			local wishDirZ = wishZ / wishLen
+			local currentSpeed = vx * wishDirX + vz * wishDirZ
+			local addSpeed = wishSpeed - currentSpeed
+			if addSpeed > 0 then
+				local accelSpeed = accel * wishSpeed * dt
+				if accelSpeed > addSpeed then
+					accelSpeed = addSpeed
+				end
+				vx += wishDirX * accelSpeed
+				vz += wishDirZ * accelSpeed
+			end
+		end
+	end
+
+	return vx, vz
+end
+
+--[=[
+	CS/GoldSrc-flavoured air acceleration (sv_airaccelerate 10).
+
+	GoldSrc caps the wish speed at the ground maxspeed and then applies the same
+	shape as PM_AirAccelerate. Note the two caps mean different things:
+
+	  * `wishSpeedCap` (the profile's maxspeed, 320 u)  -- how much wish velocity
+	    the accelerate step may aim for;
+	  * `maxVelocity` -- the hard `sv_maxvelocity` ceiling applied afterwards.
+
+	Strafing still beats holding W above the cap, because the addspeed term is
+	measured along the wish direction: turning the mouse moves the wish direction
+	off the velocity vector and re-opens `addspeed` every step.
+]=]
+function DoomMovementMath.stepGoldSrcAir(
+	vx: number,
+	vz: number,
+	wishX: number,
+	wishZ: number,
+	airAccelerate: number,
+	wishSpeedCap: number,
+	maxVelocity: number,
+	dt: number
+): (number, number)
+	if dt <= 0 then
+		return vx, vz
+	end
+
+	local wishSpeedRaw = math.sqrt(wishX * wishX + wishZ * wishZ)
+	if wishSpeedRaw > 1e-9 then
+		local wishSpeed = math.min(wishSpeedRaw, wishSpeedCap)
+		local wishDirX = wishX / wishSpeedRaw
+		local wishDirZ = wishZ / wishSpeedRaw
+		local currentSpeed = vx * wishDirX + vz * wishDirZ
+		local addSpeed = wishSpeed - currentSpeed
+		if addSpeed > 0 then
+			local accelSpeed = airAccelerate * wishSpeedRaw * dt
+			if accelSpeed > addSpeed then
+				accelSpeed = addSpeed
+			end
+			vx += wishDirX * accelSpeed
+			vz += wishDirZ * accelSpeed
+		end
+	end
+
+	-- sv_maxvelocity, as a magnitude clamp (direction preserved).
+	local speed = math.sqrt(vx * vx + vz * vz)
+	if speed > maxVelocity and speed > 0 then
+		local scale = maxVelocity / speed
+		vx *= scale
+		vz *= scale
+	end
+
+	return vx, vz
+end
+
+--[=[
+	Edge friction (CS KZ/Zombie Plague practice): while grounded and moving fast
+	along a ledge, friction is multiplied so the player does not "slide off" the
+	last few centimetres of the platform.
+
+	Applied only when grounded, only above a minimum speed, and only when a
+	supplied `isNearEdge` flag is true -- the flag comes from the Roblox adapter,
+	which is the only place that may call `workspace:Raycast`. Everything here
+	stays pure.
+]=]
+function DoomMovementMath.applyEdgeFriction(
+	friction: number,
+	edgeFriction: number,
+	speed: number,
+	minSpeed: number,
+	isNearEdge: boolean,
+	isGrounded: boolean
+): number
+	if not isGrounded or not isNearEdge then
+		return friction
+	end
+	if speed < minSpeed then
+		return friction
+	end
+	return friction * edgeFriction
+end
+
+--[=[
+	Mode strategy: the ONE place that decides which ground/air model runs.
+
+	The controller never branches on the mode. It resolves a profile, passes it
+	here, and this dispatcher selects the model from `profile.Family`. Adding a
+	third family later means adding a function and one branch in this file, not
+	editing the simulation loop.
+
+	Returns (vx, vz, diagnostics) so the HUD can show which model produced the
+	current velocity and the tests can assert on it.
+]=]
+export type ModeProfile = {
+	Family: string,
+	MaxSpeedStudsPerSecond: number,
+	StrafeSpeedStudsPerSecond: number,
+	GroundAccelerate: number,
+	GroundFriction: number,
+	StopSpeedStudsPerSecond: number,
+	AirAccelerate: number,
+	AirWishSpeedCapStudsPerSecond: number,
+	MaxVelocityStudsPerSecond: number,
+	StepHeightStuds: number,
+}
+
+export type ModeStepResult = {
+	vx: number,
+	vz: number,
+	-- Which model ran, for the HUD and for assertions.
+	Model: string,
+	-- Raw wish speed before any mode-specific cap.
+	wishSpeedRaw: number,
+}
+
+--[=[
+	Advances horizontal velocity for one fixed step under a resolved profile.
+
+	`wishSpeedRaw` is the raw wish speed: for the campaign it comes from the DOOM
+	defensive-speed table (forward/strafe differ), for the GoldSrc family both axes
+	use maxspeed, which is why the caller passes the right value in.
+]=]
+function DoomMovementMath.stepMode(
+	profile: ModeProfile,
+	vx: number,
+	vz: number,
+	wishX: number,
+	wishZ: number,
+	wishSpeedRaw: number,
+	isGrounded: boolean,
+	dt: number,
+	edge: { isNearEdge: boolean, frictionMultiplier: number }
+): ModeStepResult
+	if isGrounded then
+		if profile.Family == "GoldSrcLike" then
+			local friction = profile.GroundFriction
+			if edge.isNearEdge and edge.frictionMultiplier > 1 then
+				friction *= edge.frictionMultiplier
+			end
+			local nextVx, nextVz = DoomMovementMath.stepGoldSrcGround(
+				vx,
+				vz,
+				wishX,
+				wishZ,
+				wishSpeedRaw,
+				profile.GroundAccelerate,
+				friction,
+				profile.StopSpeedStudsPerSecond,
+				dt
+			)
+			return { vx = nextVx, vz = nextVz, Model = "GoldSrcGround", wishSpeedRaw = wishSpeedRaw }
+		end
+
+		-- DoomLike: exact closed-form DOOM recurrence, defensive speed table.
+		local decay = profile.GroundFriction ^ (dt * 35)
+		local nextVx: number
+		local nextVz: number
+		if wishSpeedRaw <= 0 then
+			nextVx = vx * decay
+			nextVz = vz * decay
+			local stop = profile.StopSpeedStudsPerSecond
+			if nextVx * nextVx + nextVz * nextVz < stop * stop then
+				nextVx, nextVz = 0, 0
+			end
+		else
+			local blend = 1 - decay
+			nextVx = vx * decay + wishX * blend
+			nextVz = vz * decay + wishZ * blend
+		end
+		return { vx = nextVx, vz = nextVz, Model = "DoomGround", wishSpeedRaw = wishSpeedRaw }
+	end
+
+	if profile.Family == "GoldSrcLike" then
+		local nextVx, nextVz = DoomMovementMath.stepGoldSrcAir(
+			vx,
+			vz,
+			wishX,
+			wishZ,
+			profile.AirAccelerate,
+			profile.MaxSpeedStudsPerSecond,
+			profile.MaxVelocityStudsPerSecond,
+			dt
+		)
+		return { vx = nextVx, vz = nextVz, Model = "GoldSrcAir", wishSpeedRaw = wishSpeedRaw }
+	end
+
+	-- DoomLike keeps the verbatim Quake PM_AirAccelerate with the project's
+	-- relative 30/320 cap.
+	local result = DoomMovementMath.stepAirAccelerate(vx, vz, wishX, wishZ, {
+		ReferenceTickRate = 35,
+		RunForwardSpeed = profile.MaxSpeedStudsPerSecond,
+		RunBackwardSpeed = profile.MaxSpeedStudsPerSecond,
+		RunStrafeSpeed = profile.StrafeSpeedStudsPerSecond,
+		WalkForwardSpeed = profile.MaxSpeedStudsPerSecond * 0.5,
+		WalkBackwardSpeed = profile.MaxSpeedStudsPerSecond * 0.5,
+		WalkStrafeSpeed = profile.MaxSpeedStudsPerSecond * 0.4,
+		DiagonalMode = "ClassicAdditive",
+		MaxRunDiagonalSpeed = profile.MaxSpeedStudsPerSecond * 1.28,
+		MaxWalkDiagonalSpeed = profile.MaxSpeedStudsPerSecond * 0.64,
+		GroundFrictionPerTick = profile.GroundFriction,
+		StopSpeedThreshold = profile.StopSpeedStudsPerSecond,
+		AirAccelerate = profile.AirAccelerate,
+		AirAddSpeedCap = profile.AirWishSpeedCapStudsPerSecond,
+		AirWishSpeedCap = profile.MaxSpeedStudsPerSecond,
+		MaxAirSpeed = profile.MaxVelocityStudsPerSecond,
+		AirFrictionPerTick = 1.0,
+		MaxDeltaTime = 0.25,
+	}, dt)
+	local nextVx, nextVz = result.vx, result.vz
+	if profile.MaxVelocityStudsPerSecond > 0 then
+		local speed = math.sqrt(nextVx * nextVx + nextVz * nextVz)
+		if speed > profile.MaxVelocityStudsPerSecond then
+			local scale = profile.MaxVelocityStudsPerSecond / speed
+			nextVx *= scale
+			nextVz *= scale
+		end
+	end
+	return { vx = nextVx, vz = nextVz, Model = "DoomAir", wishSpeedRaw = wishSpeedRaw }
+end
+
+--[=[
 	Projects horizontal velocity onto a wall plane defined by horizontal normal.
 	Only removes velocity moving INTO the wall (dot < 0), preserving tangential
 	speed — the same idea as Quake's ClipVelocity, used here for DOOM's wall slide.

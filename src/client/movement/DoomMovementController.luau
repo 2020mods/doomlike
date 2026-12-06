@@ -17,7 +17,11 @@
 	  and vertical collision response.
 	* Auto-bhop: while Space is held the jump buffer is refreshed every step, so
 	  the character re-jumps the instant it touches the ground (spec 3.1 item 5).
-	* Wall sliding and GZDoom-style step-up run after the pure math step.
+	* Wall sliding and step-up run after the pure math step.
+	* The controller never branches on the mode. It holds a resolved
+	  `MovementProfile` and asks `DoomMovementMath.stepMode` to advance the
+	  velocity; the profile's `Family` selects the DOOM or the GoldSrc model.
+	  Swapping the mode means swapping the profile, nothing else.
 
 	Network ownership: the client simulates its own character, which is Roblox's
 	default for player characters. Server-side movement validation is a later step.
@@ -30,6 +34,7 @@ local UserInputService = game:GetService("UserInputService")
 local sharedRoot = ReplicatedStorage:WaitForChild("DoomlikeShared")
 local configRoot = sharedRoot:WaitForChild("config")
 local MovementConfig = require(configRoot:WaitForChild("MovementConfig"))
+local MovementProfiles = require(configRoot:WaitForChild("MovementProfiles"))
 local ScaleConfig = require(configRoot:WaitForChild("ScaleConfig"))
 local DoomMovementMath =
 	require(sharedRoot:WaitForChild("movement"):WaitForChild("DoomMovementMath"))
@@ -63,6 +68,8 @@ export type MovementTelemetry = {
 	JumpsThisAirborne: number,
 	SpeedAtJumpStart: number,
 	SimulationHz: number,
+	ProfileId: string,
+	FamiliesModel: string,
 	LastFrameSteps: number,
 	WalkKeyHeld: boolean,
 	JumpHeld: boolean,
@@ -75,6 +82,10 @@ export type MovementController = {
 	DetachCharacter: (self: MovementController) -> (),
 	GetTelemetry: (self: MovementController) -> MovementTelemetry,
 	SetLookSink: (self: MovementController, sink: LookSink) -> (),
+	-- Swaps the whole movement model by swapping the profile. Returns false if
+	-- the profile id is unknown, leaving the current one in place.
+	SetProfile: (self: MovementController, profileId: MovementProfiles.ProfileId) -> boolean,
+	GetProfileId: (self: MovementController) -> MovementProfiles.ProfileId,
 	SetStateCallback: (
 		self: MovementController,
 		callback: ((horizontalSpeed: number, isGrounded: boolean) -> ())?
@@ -114,6 +125,7 @@ type InternalMovementController = MovementController & {
 	_airCurrentSpeed: number,
 	_airBlocked: boolean,
 	_stepsLastFrame: number,
+	_lastModel: string,
 	_accumulator: number,
 	_fixedStepOptions: {
 		StepSeconds: number,
@@ -125,6 +137,12 @@ type InternalMovementController = MovementController & {
 	_walkHeld: boolean,
 	_jumpHeld: boolean,
 	_onStateUpdated: ((horizontalSpeed: number, isGrounded: boolean) -> ())?,
+	_profile: MovementProfiles.MovementProfile,
+	_stepSeconds: number,
+	_setProfileInternal: (
+		self: InternalMovementController,
+		profile: MovementProfiles.MovementProfile
+	) -> (),
 	_raycastParams: RaycastParams,
 	_connections: { RBXScriptConnection },
 	_characterConnections: { RBXScriptConnection },
@@ -158,7 +176,9 @@ type InternalMovementController = MovementController & {
 local DoomMovementController = {}
 DoomMovementController.__index = DoomMovementController
 
-local FIXED_STEP = 1 / MovementConfig.FixedStepHz
+-- The step is a property of the ACTIVE PROFILE, not a compile-time constant:
+-- the campaign runs a 60 Hz model, the parkour mode a 100 Hz GoldSrc model.
+local DEFAULT_PROFILE = MovementProfiles.DefaultProfileId
 
 -- Step probe resolution lives in MovementConfig so it can be tuned without
 -- touching this file.
@@ -203,7 +223,7 @@ function DoomMovementController.new(): MovementController
 			_stepsLastFrame = 0,
 			_accumulator = 0,
 			_fixedStepOptions = MathUtil.createFixedStepOptions(
-				FIXED_STEP,
+				1 / (MovementProfiles.get(DEFAULT_PROFILE) :: any).SimulationRate,
 				MovementConfig.MaxStepsPerFrame,
 				MovementConfig.MaxAccumulatedSeconds
 			),
@@ -212,6 +232,8 @@ function DoomMovementController.new(): MovementController
 			_walkHeld = false,
 			_jumpHeld = false,
 			_onStateUpdated = nil,
+			_profile = MovementProfiles.get(DEFAULT_PROFILE) :: MovementProfiles.MovementProfile,
+			_stepSeconds = 1 / (MovementProfiles.get(DEFAULT_PROFILE) :: any).SimulationRate,
 			_raycastParams = raycastParams,
 			_connections = {},
 			_characterConnections = {},
@@ -633,8 +655,9 @@ function DoomMovementController._simulateStep(
 	end
 
 	-- Auto-bhop: while Space is held the buffer is refreshed every step, so the
-	-- landing frame immediately re-jumps.
-	if MovementConfig.AutoBhopEnabled and self._jumpHeld then
+	-- landing frame immediately re-jumps. GoldSrc profiles disable this on
+	-- purpose: a CS hop has to be timed.
+	if self._profile.AutoBhop and self._jumpHeld then
 		self._jumpBufferTimer = MovementConfig.JumpBufferTime
 	else
 		self._jumpBufferTimer = math.max(0, self._jumpBufferTimer - dt)
@@ -642,16 +665,75 @@ function DoomMovementController._simulateStep(
 
 	local isRunning = not self._walkHeld
 
-	local nextVx, nextVz = DoomMovementMath.stepHorizontalVelocity({
-		vx = self._vx,
-		vz = self._vz,
-		forwardInput = self._forwardInput,
-		strafeInput = self._strafeInput,
-		yaw = yaw,
-		isRunning = isRunning,
-		isGrounded = isGrounded,
-		dt = dt,
-	}, MovementConfig)
+	local profile = self._profile
+
+	-- Wish velocity. The DOOM family uses its defensive speed table (forward and
+	-- strafe differ, giving SR40); the GoldSrc family uses maxspeed on both axes,
+	-- which is what CS does. Both go through the same input mapping.
+	local wishX: number
+	local wishZ: number
+	local wishSpeedRaw: number
+	if profile.Family == "GoldSrcLike" then
+		local inputLen = math.sqrt(
+			self._forwardInput * self._forwardInput + self._strafeInput * self._strafeInput
+		)
+		local speed = profile.MaxSpeedStudsPerSecond
+		if self._walkHeld then
+			speed = profile.WalkSpeedStudsPerSecond
+		end
+		if inputLen > 1e-9 then
+			local scale = math.min(1, 1 / inputLen)
+			local fwd = self._forwardInput * scale
+			local str = self._strafeInput * scale
+			local sinYaw, cosYaw = math.sin(yaw), math.cos(yaw)
+			wishX = (-sinYaw * fwd + cosYaw * str) * speed
+			wishZ = (-cosYaw * fwd - sinYaw * str) * speed
+			wishSpeedRaw = speed
+		else
+			wishX, wishZ, wishSpeedRaw = 0, 0, 0
+		end
+	else
+		wishX, wishZ, wishSpeedRaw = DoomMovementMath.computeWishVelocity(
+			self._forwardInput,
+			self._strafeInput,
+			yaw,
+			isRunning,
+			MovementConfig
+		)
+	end
+
+	-- Edge detection is the Roblox adapter's job; the math only consumes a flag.
+	local edgeActive = false
+	if profile.Family == "GoldSrcLike" and isGrounded and profile.EdgeFriction > 1 then
+		local speedNow = math.sqrt(self._vx * self._vx + self._vz * self._vz)
+		if speedNow > profile.EdgeFrictionMinSpeedStudsPerSecond then
+			local feet = rootPart.Position - Vector3.new(0, MovementConfig.FeetOffset, 0)
+			local ahead = 0.55
+			local dirX = if speedNow > 0 then self._vx / speedNow else 0
+			local dirZ = if speedNow > 0 then self._vz / speedNow else 0
+			local downOrigin = feet + Vector3.new(dirX * ahead, 0.35, dirZ * ahead)
+			local groundHit = workspace:Raycast(
+				downOrigin,
+				Vector3.new(0, -(MovementConfig.MaxStepHeight + 0.5), 0),
+				self._raycastParams
+			)
+			edgeActive = groundHit == nil
+		end
+	end
+
+	local modeResult = DoomMovementMath.stepMode(
+		profile,
+		self._vx,
+		self._vz,
+		wishX,
+		wishZ,
+		wishSpeedRaw,
+		isGrounded,
+		dt,
+		{ isNearEdge = edgeActive, frictionMultiplier = profile.EdgeFriction }
+	)
+	local nextVx, nextVz = modeResult.vx, modeResult.vz
+	self._lastModel = modeResult.Model
 
 	-- Air diagnostics for the HUD (cheap: same inputs, one extra pure call).
 	if not isGrounded then
@@ -711,7 +793,7 @@ function DoomMovementController._simulateStep(
 			self._jumpsThisAirborne = 0
 		end
 
-		nextVy = MovementConfig.JumpVelocity
+		nextVy = profile.JumpVelocityStudsPerSecond
 		self._jumpBufferTimer = 0
 		self._coyoteTimer = 0
 		self._isGrounded = false
@@ -778,13 +860,50 @@ function DoomMovementController._onPreSimulation(self: InternalMovementControlle
 		if not rootPart.Parent or not rootPart.Parent:IsA("Model") or not self._isAlive then
 			break
 		end
-		self:_simulateStep(rootPart, FIXED_STEP, stepMouseX, stepMouseY)
+		self:_simulateStep(rootPart, self._stepSeconds, stepMouseX, stepMouseY)
 	end
 
 	if self._onStateUpdated then
 		local speed = math.sqrt(self._vx * self._vx + self._vz * self._vz)
 		self._onStateUpdated(speed, self._isGrounded)
 	end
+end
+
+--[=[
+	Swaps the active movement profile. Everything mode-specific -- simulation
+	rate, speeds, friction model, gravity, jump impulse, step height, auto-bhop
+	-- comes from the profile, so switching modes never touches the simulation
+	loop. Rebuilds the fixed-step options for the new rate.
+]=]
+function DoomMovementController._setProfileInternal(
+	self: InternalMovementController,
+	profile: MovementProfiles.MovementProfile
+)
+	self._profile = profile
+	self._stepSeconds = 1 / profile.SimulationRate
+	self._fixedStepOptions = MathUtil.createFixedStepOptions(
+		self._stepSeconds,
+		MovementConfig.MaxStepsPerFrame,
+		MovementConfig.MaxAccumulatedSeconds
+	)
+	-- Reset the accumulator so a rate change cannot dump a burst of catch-up.
+	self._accumulator = 0
+end
+
+function DoomMovementController.SetProfile(
+	self: InternalMovementController,
+	profileId: MovementProfiles.ProfileId
+): boolean
+	local profile = MovementProfiles.get(profileId)
+	if not profile then
+		return false
+	end
+	self:_setProfileInternal(profile)
+	return true
+end
+
+function DoomMovementController.GetProfileId(self: InternalMovementController): string
+	return self._profile.Id
 end
 
 function DoomMovementController.GetTelemetry(self: InternalMovementController): MovementTelemetry
@@ -806,7 +925,9 @@ function DoomMovementController.GetTelemetry(self: InternalMovementController): 
 		LastJumpSpeedGain = self._lastJumpSpeedGain,
 		JumpsThisAirborne = self._jumpsThisAirborne,
 		SpeedAtJumpStart = self._speedAtJumpStart,
-		SimulationHz = MovementConfig.FixedStepHz,
+		SimulationHz = 1 / self._stepSeconds,
+		ProfileId = self._profile.Id,
+		FamiliesModel = self._lastModel,
 		LastFrameSteps = self._stepsLastFrame,
 		WalkKeyHeld = self._walkHeld,
 		JumpHeld = self._jumpHeld,

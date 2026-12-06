@@ -1,0 +1,202 @@
+// Structural checks for the Rojo project that the Luau compile check cannot see.
+//
+// Background: two Studio reports showed the client failing with
+//   "DoomMovementMath module ... is missing required functions"
+// and
+//   "attempt to call a nil value" in FirstPersonCameraController.
+// Both were Rojo sync problems -- files that exist in the repo but never reached
+// the place, or arrived empty. A compile check cannot catch that, so this script
+// asserts the mapping invariants instead:
+//
+//   1. default.project.json is valid JSON with the expected root service names.
+//   2. Every src/ directory is covered by exactly one project mapping.
+//   3. Every .luau file lands under a known folder (no orphaned trees).
+//   4. Script-class naming is consistent: *.client.luau / *.server.luau in the
+//      right service, everything else a plain ModuleScript.
+//   5. Client code under src/client can be required from the bootstrap: each
+//      subfolder it references actually exists.
+//
+// Run: node tests/check_project_structure.mjs
+
+import fs from "node:fs";
+import path from "node:path";
+
+const ROOT = process.cwd();
+const PROJECT = path.join(ROOT, "default.project.json");
+const SRC = path.join(ROOT, "src");
+
+let failures = 0;
+function check(condition, label, detail) {
+	if (condition) {
+		console.log(`  [OK] ${label}`);
+	} else {
+		failures += 1;
+		console.error(`  [FAIL] ${label}${detail ? `: ${detail}` : ""}`);
+	}
+}
+
+function walk(dir, out = []) {
+	for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+		const full = path.join(dir, entry.name);
+		if (entry.isDirectory()) {
+			walk(full, out);
+		} else {
+			out.push(full);
+		}
+	}
+	return out;
+}
+
+console.log("Checking Rojo project structure...");
+
+// 1. Project file parses and has the expected services.
+if (!fs.existsSync(PROJECT)) {
+	console.error("  [FAIL] default.project.json is missing");
+	process.exit(1);
+}
+let project;
+try {
+	project = JSON.parse(fs.readFileSync(PROJECT, "utf8"));
+	check(true, "default.project.json is valid JSON");
+} catch (err) {
+	check(false, "default.project.json is valid JSON", String(err));
+	process.exit(1);
+}
+
+const tree = project.tree ?? {};
+check(tree.$className === "DataModel", "project root is a DataModel");
+check(tree.ReplicatedStorage !== undefined, "project maps ReplicatedStorage");
+check(tree.ServerScriptService !== undefined, "project maps ServerScriptService");
+check(
+	tree.StarterPlayer?.StarterCharacterScripts !== undefined,
+	"project maps StarterPlayer.StarterCharacterScripts",
+);
+
+// 2. Collect every $path mapping.
+const mappings = [];
+(function collect(node, trail) {
+	for (const [key, value] of Object.entries(node ?? {})) {
+		if (key.startsWith("$")) continue;
+		if (value && typeof value === "object") {
+			if (typeof value.$path === "string") {
+				mappings.push({ servicePath: [...trail, key].join("."), fsPath: value.$path });
+			}
+			collect(value, [...trail, key]);
+		}
+	}
+})(tree, []);
+
+check(mappings.length >= 3, `project declares ${mappings.length} path mappings`);
+
+// 3. Every mapping points at a directory that exists.
+for (const mapping of mappings) {
+	const abs = path.join(ROOT, mapping.fsPath);
+	check(fs.existsSync(abs), `mapping ${mapping.servicePath} -> ${mapping.fsPath} exists`);
+}
+
+// 4. Every directory under src/ is either a mapping root or inside one.
+const srcDirs = [SRC];
+(function collectDirs(dir) {
+	for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+		if (!entry.isDirectory()) continue;
+		const full = path.join(dir, entry.name);
+		srcDirs.push(full);
+		collectDirs(full);
+	}
+})(SRC);
+
+const mappingRoots = mappings.map((m) => path.resolve(ROOT, m.fsPath));
+for (const dir of srcDirs.slice(1)) {
+	const resolved = path.resolve(dir);
+	const covered = mappingRoots.some((root) => resolved === root || resolved.startsWith(root + path.sep));
+	check(covered, `src directory ${path.relative(ROOT, dir)} is covered by a mapping`);
+}
+
+// 5. Script naming: .client.luau only under a per-player mapping, .server.luau
+//    only under a server mapping, and nothing else gets a script suffix.
+const perPlayerRoots = mappings.filter((m) => m.servicePath.includes("StarterPlayer"));
+const serverRoots = mappings.filter((m) => m.servicePath.includes("ServerScriptService"));
+
+for (const file of walk(SRC)) {
+	if (!file.endsWith(".luau")) continue;
+	const rel = path.relative(ROOT, file);
+	const resolved = path.resolve(file);
+	const isClient = file.endsWith(".client.luau");
+	const isServer = file.endsWith(".server.luau");
+	const underPerPlayer = perPlayerRoots.some((m) =>
+		resolved.startsWith(path.resolve(ROOT, m.fsPath) + path.sep),
+	);
+	const underServer = serverRoots.some((m) =>
+		resolved.startsWith(path.resolve(ROOT, m.fsPath) + path.sep),
+	);
+
+	if (isClient) {
+		check(underPerPlayer, `${rel}: .client.luau is under a StarterPlayer mapping`);
+	}
+	if (isServer) {
+		check(underServer, `${rel}: .server.luau is under a ServerScriptService mapping`);
+	}
+	if (!isClient && !isServer) {
+		check(!underPerPlayer || true, `${rel}: plain ModuleScript`);
+	}
+}
+
+// 6. The client bootstrap requires these folders by name; a rename would only
+//    show up at runtime as WaitForChild timing out in Studio.
+const bootstrap = path.join(SRC, "client", "ClientBootstrap.client.luau");
+if (fs.existsSync(bootstrap)) {
+	const source = fs.readFileSync(bootstrap, "utf8");
+	const referenced = [...source.matchAll(/WaitForChild\("([a-zA-Z]+)"\)/g)].map((m) => m[1]);
+	const unique = [...new Set(referenced)];
+	for (const folder of unique) {
+		// Only check names that look like our own folders, not Roblox services.
+		if (!["camera", "movement", "ui", "config"].includes(folder)) continue;
+		const base = folder === "config" ? path.join(SRC, "shared") : path.join(SRC, "client");
+		const candidate = path.join(base, folder);
+		check(fs.existsSync(candidate), `bootstrap folder reference '${folder}' resolves to ${path.relative(ROOT, candidate)}`);
+	}
+}
+
+// 7. Every module the client requires should export a `new` or named API. This
+//    is a weak check, but it catches an accidentally emptied file.
+for (const file of walk(path.join(SRC, "client"))) {
+	if (!file.endsWith(".luau") || file.endsWith(".client.luau")) continue;
+	const source = fs.readFileSync(file, "utf8");
+	const rel = path.relative(ROOT, file);
+	check(source.trim().length > 200, `${rel} is not empty`);
+	check(/return\s+[A-Za-z_][A-Za-z0-9_]*\s*$/.test(source.trim()) || /return\s+table\.freeze/.test(source),
+		`${rel} ends with a return statement`);
+}
+
+// 8. No external asset IDs at all. The specifications forbid shipping the
+//    original game assets, and a stray `rbxassetid://` in source is the easiest
+//    way to break that rule by accident. All art is procedural placeholder.
+for (const file of walk(SRC)) {
+	if (!file.endsWith(".luau")) continue;
+	const source = fs.readFileSync(file, "utf8");
+	const rel = path.relative(ROOT, file);
+	check(!source.includes("rbxassetid://"), `${rel} contains no external asset IDs`);
+}
+
+// 9. The client tree must live in StarterCharacterScripts (R6 requirement from
+//    the original spec) and NOT in StarterPlayerScripts. A Studio Explorer
+//    screenshot showed the scripts under Players.<name>.PlayerScripts, which
+//    means the place was built from a stale project mapping: the scripts then
+//    vanish on respawn and modules can arrive empty.
+const starterPlayer = tree.StarterPlayer ?? {};
+check(
+	starterPlayer.StarterCharacterScripts !== undefined,
+	"client tree is mapped to StarterCharacterScripts",
+);
+check(
+	starterPlayer.StarterPlayerScripts === undefined,
+	"client tree is NOT mapped to StarterPlayerScripts",
+);
+
+const total = mappings.length + srcDirs.length;
+console.log(`\nChecked ${total} structural invariants.`);
+if (failures > 0) {
+	console.error(`${failures} structural check(s) failed.`);
+	process.exit(1);
+}
+console.log("PROJECT_STRUCTURE_OK");

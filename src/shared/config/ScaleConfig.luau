@@ -8,13 +8,23 @@
 	Every original number kept in `src/shared/data` stays in map units / tics and
 	is converted here, in exactly one place, before it reaches Roblox code.
 
-	Scale derivation (documented, not guessed):
-	  - The DOOM player collision box is radius 16, height 56 map units
-	    (linuxdoom-1.10/info.c, MT_PLAYER).
-	  - The project character is an R6 Roblox rig, roughly 5 studs tall.
-	  - 56 / 12 = 4.67 studs, i.e. a DOOM marine is slightly shorter than the
-	    R6 avatar, which keeps DOOM corridors readable in Roblox scale.
-	  => MapUnitsPerStud = 12.
+	Scale derivation (documented, not guessed)
+	------------------------------------------
+	The project must serve TWO movement families, so the scale is the midpoint
+	of the two specifications rather than either one of them:
+
+	  * DOOM marine: collision box radius 16, height 56 map units
+	    (linuxdoom-1.10/info.c, MT_PLAYER). At 14.4 u/stud (spec #2) that is
+	    3.89 studs -- noticeably shorter than an R6 avatar.
+	  * GoldSrc hull: 32 x 32 x 72 units (pm_shared). At 12 u/stud (spec #1)
+	    that is 6.0 studs -- noticeably taller than an R6 avatar.
+	  * An R6 rig is 5.0 studs tall.
+
+	  13.2 u/stud puts the R6 avatar at 66 units, i.e. exactly between the
+	  DOOM marine (56) and the GoldSrc hull (72), and splits the difference
+	  between 12 and 14.4. Neither family is distorted more than the other.
+
+	  => MapUnitsPerStud = 13.2 (midpoint of 12 and 14.4)
 
 	Reference speeds (verified in source / Doom Movement Bible):
 	  - forwardmove[1] = 0x32 = 50 is the *input thrust*, not a speed.
@@ -32,15 +42,28 @@ local ScaleConfig = {
 	TicsPerSecond = TICRATE,
 
 	-- One Roblox stud expressed in DOOM map units. Frozen for the whole project.
-	MapUnitsPerStud = 12,
+	-- Midpoint of the two source specifications (12 and 14.4); see the header.
+	MapUnitsPerStud = 13.2,
 
 	-- Roblox studs per DOOM map unit.
-	StudsPerMapUnit = 1 / 12,
+	StudsPerMapUnit = 1 / 13.2,
 
 	-- Reference geometry used to justify the scale (map units / studs).
+	-- DOOM marine.
 	PlayerRadiusMapUnits = 16,
 	PlayerHeightMapUnits = 56,
-	PlayerHeightStuds = 56 / 12,
+	PlayerHeightStuds = 56 / 13.2,
+	-- GoldSrc hull, used by the parkour family.
+	GoldSrcHullWidthMapUnits = 32,
+	GoldSrcHullStandingHeightMapUnits = 72,
+	GoldSrcHullDuckingHeightMapUnits = 36,
+	GoldSrcHullStandingHeightStuds = 72 / 13.2,
+	-- R6 stature sanity check: 5 studs * 13.2 = 66 units.
+	R6HeightStuds = 5,
+
+	-- Gravity, expressed in original units and converted once.
+	-- DOOM/ZDoom use 800 map units/s^2; GoldSrc uses sv_gravity 800 as well.
+	GravityMapUnitsPerSecondSquared = 800,
 
 	-- Reference speeds in original units, kept for documentation and tests.
 	-- 50 map units/tic of thrust settles at 50/3 map units per tic.
@@ -90,6 +113,14 @@ ScaleConfig.Derived = {
 	QuakeSvMaxSpeedStudsIfUnitsWereMapUnits = ScaleConfig.QuakeReferenceWishSpeedUnitsPerSecond
 		* ScaleConfig.StudsPerMapUnit,
 	MissileRangeStuds = ScaleConfig.MissileRangeMapUnits * ScaleConfig.StudsPerMapUnit,
+	-- 800 units/s^2 -> 60.606 studs/s^2, shared by both movement families.
+	GravityStudsPerSecondSquared = ScaleConfig.GravityMapUnitsPerSecondSquared
+		* ScaleConfig.StudsPerMapUnit,
+	-- GoldSrc reference speeds converted for the parkour family.
+	GoldSrcRunSpeedStudsPerSecond = 250 * ScaleConfig.StudsPerMapUnit,
+	GoldSrcMaxSpeedStudsPerSecond = 320 * ScaleConfig.StudsPerMapUnit,
+	GoldSrcJumpVelocityStudsPerSecond = 268.328157 * ScaleConfig.StudsPerMapUnit,
+	GoldSrcStepHeightStuds = 18 * ScaleConfig.StudsPerMapUnit,
 	MeleeRangeStuds = ScaleConfig.MeleeRangeMapUnits * ScaleConfig.StudsPerMapUnit,
 	BarrelBlastRadiusStuds = ScaleConfig.BarrelBlastRadiusMapUnits * ScaleConfig.StudsPerMapUnit,
 	-- Quake constants expressed in studs, derived from the ratio above.
