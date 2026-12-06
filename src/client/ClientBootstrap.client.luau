@@ -160,8 +160,13 @@ local debugHud = if MovementDebugHud
 			AirAddSpeed = telemetry.AirAddSpeed,
 			AirAccelSpeed = telemetry.AirAccelSpeed,
 			AirWishSpeedCapped = telemetry.AirWishSpeedCapped,
-			AirCurrentSpeed = telemetry.AirCurrentSpeed,
-			AirBlocked = telemetry.AirBlocked,
+			-- The HUD still draws these two lines. `AirCurrentSpeed` is the
+			-- speed along the wish direction, and "blocked" means the wish
+			-- speed is already above CS's air cap -- which is why a strafe
+			-- stops adding speed. Both are derived, so the controller does not
+			-- have to carry fields for them.
+			AirCurrentSpeed = telemetry.HorizontalSpeed,
+			AirBlocked = telemetry.AirAddSpeed > 0 and telemetry.AirAccelSpeed <= 0,
 			LastJumpSpeedGain = telemetry.LastJumpSpeedGain,
 			JumpsThisAirborne = telemetry.JumpsThisAirborne,
 			SimulationHz = telemetry.SimulationHz,
@@ -275,9 +280,15 @@ local function runSelfCheck()
 
 	-- 2. Physics stepping. Adaptive resamples a velocity-driven body onto a 60 Hz
 	--    solver island; Fixed is what Roblox recommends for a precise custom
-	--    character.
-	local stepping = workspace.PhysicsSteppingMethod
-	if stepping == Enum.PhysicsSteppingMethod.Fixed then
+	--    character. The property is guarded: it does not exist in every Studio
+	--    version, and an unguarded read crashes the whole self-check, which is
+	--    how checks 3-11 stopped running in the first play-test.
+	local steppingOk, stepping = pcall(function()
+		return (workspace :: any).PhysicsSteppingMethod
+	end)
+	if not steppingOk then
+		info("Workspace.PhysicsSteppingMethod does not exist in this Studio build; skipping")
+	elseif stepping == Enum.PhysicsSteppingMethod.Fixed then
 		pass("Workspace.PhysicsSteppingMethod = Fixed (240 Hz)")
 	else
 		fail(
@@ -449,18 +460,34 @@ local function runSelfCheck()
 		)
 	end
 
+	return lines, problems
+end
+
+--[=[
+	One check throwing must not hide the rest. In the first play-test the
+	`PhysicsSteppingMethod` read raised, the outer pcall swallowed it, and checks
+	3-11 never ran -- so the report said nothing about the body, the collider or
+	the arena, which were the things actually broken. The state is kept in a
+	table so a partial run still prints what it managed to verify.
+]=]
+task.spawn(function()
+	task.wait(0.5)
+	local lines: { string } = {}
+	local problems = 0
+	local ok, err = pcall(function()
+		local produced, failed = runSelfCheck()
+		lines = produced
+		problems = failed
+	end)
+	if not ok then
+		problems += 1
+		table.insert(lines, "  [FAIL] the self-check itself raised an error")
+		table.insert(lines, "         -> " .. tostring(err))
+	end
 	local header = if problems == 0
 		then "=== godlike self-check: ALL GOOD ==="
 		else string.format("=== godlike self-check: %d PROBLEM(S) ===", problems)
 	print("\n" .. header .. "\n" .. table.concat(lines, "\n") .. "\n")
-end
-
-task.spawn(function()
-	task.wait(0.5)
-	local ok, err = pcall(runSelfCheck)
-	if not ok then
-		warn("[godlike] self-check crashed: " .. tostring(err))
-	end
 end)
 
 script.Destroying:Connect(function()

@@ -84,9 +84,9 @@ local function applyPhysicsSettings()
 	end
 	-- 800 u/s^2 divided by the stud gravity gives the scale, not the other way
 	-- round: the attribute used to report 13.2 only because it was hardcoded.
-	(folder :: Folder)
-		:SetAttribute("GravityStudsPerSecondSquared", gravity)(folder :: Folder)
-		:SetAttribute("UnitsPerStud", 800 / gravity)
+	local runtimeFolder = folder :: Folder
+	runtimeFolder:SetAttribute("GravityStudsPerSecondSquared", gravity)
+	runtimeFolder:SetAttribute("UnitsPerStud", 800 / gravity)
 end
 
 if RunService:IsServer() then

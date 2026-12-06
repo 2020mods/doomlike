@@ -371,6 +371,89 @@ if (fs.existsSync(bootstrapPath)) {
 	);
 }
 
+// 15. Every `self:_method()` call in the client must have a body.
+//     `_readInputs` was declared in the `InternalMovementController` type and
+//     called from `_onPreSimulation`, but its definition was deleted with the
+//     DOOM-era rewrite. Luau only warns on that, and the offline suite never
+//     runs the controller, so the first play-test died on "attempt to call
+//     missing method". A declared-but-unimplemented method is invisible to the
+//     compiler when the type is an intersection.
+const methodProblems = [];
+const clientRoot = path.join(SRC, "client");
+const luauFiles = [];
+const collectLuau = (dir) => {
+	for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+		const full = path.join(dir, entry.name);
+		if (entry.isDirectory()) {
+			collectLuau(full);
+		} else if (entry.name.endsWith(".luau")) {
+			luauFiles.push(full);
+		}
+	}
+};
+collectLuau(clientRoot);
+for (const file of luauFiles) {
+	const source = fs.readFileSync(file, "utf8");
+	const defined = new Set();
+	for (const match of source.matchAll(/^function\s+\w+\.(\w+)\s*\(/gm)) {
+		defined.add(match[1]);
+	}
+	for (const match of source.matchAll(/^local\s+function\s+(\w+)\s*\(/gm)) {
+		defined.add(match[1]);
+	}
+	// Method calls, i.e. `self:_name(`. Only the colon form: `self._provider()`
+	// is a call of a FUNCTION-VALUED FIELD (a callback), not a method, and
+	// requiring a definition for it produced five false positives. The colon
+	// must be in the pattern -- an earlier version only matched `self\.` and so
+	// silently passed `self:_readInputs()`, the exact bug it exists for.
+	for (const match of source.matchAll(/(?:self|controller|hud|body|camera):(_\w+)\s*\(/g)) {
+		const name = match[1];
+		if (!defined.has(name)) {
+			methodProblems.push(`${name} (in ${path.relative(ROOT, file)})`);
+		}
+	}
+}
+check(
+	methodProblems.length === 0,
+	"every self:_method() call in the client has a definition",
+	[...new Set(methodProblems)].slice(0, 6).join(", "),
+);
+
+// 16. The telemetry fields the HUD is fed must exist in GetTelemetry.
+//     The HUD's format string takes 23 arguments; a nil in any of them throws
+//     inside RenderStepped, so the debug overlay spams the console every frame
+//     and shows nothing. The provider in the bootstrap is the only consumer, so
+//     it is the place to check.
+const bootstrapSource = fs.readFileSync(
+	path.join(SRC, "client", "ClientBootstrap.client.luau"),
+	"utf8",
+);
+const telemetrySource = fs.readFileSync(
+	path.join(SRC, "client", "movement", "GoldSrcController.luau"),
+	"utf8",
+);
+const telemetryStart = telemetrySource.indexOf("function GoldSrcController.GetTelemetry");
+const telemetryEnd = telemetrySource.indexOf("\nend", telemetryStart);
+const telemetryBody = telemetrySource.slice(telemetryStart, telemetryEnd);
+const telemetryFields = new Set();
+for (const match of telemetryBody.matchAll(/^\t\t(\w+)\s*=/gm)) {
+	telemetryFields.add(match[1]);
+}
+const missingTelemetry = new Set();
+for (const match of bootstrapSource.matchAll(/telemetry\.(\w+)/g)) {
+	const field = match[1];
+	// Locals of the controller (`self._x` -> `telemetry.x` is not written) are
+	// fine; only fields the provider reads off the telemetry table count.
+	if (!telemetryFields.has(field)) {
+		missingTelemetry.add(field);
+	}
+}
+check(
+	missingTelemetry.size === 0,
+	"every telemetry field the HUD provider reads exists in GetTelemetry",
+	[...missingTelemetry].join(", "),
+);
+
 const total = checksRun;
 console.log(`\nChecked ${total} structural invariants.`);
 if (failures > 0) {

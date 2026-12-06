@@ -631,6 +631,65 @@ function GoldSrcController._simulateStep(
 		rootPart:SetAttribute("GodlikeEyeRatio", (eyeUnits / result.hullHeightUnits) + 0.5)
 	end
 end
+--[=[
+	Reads the keyboard once per frame. `walk` is Counter-Strike's walk key:
+	holding Shift halves the speed, and `IsRunning` is its inverse. MovementConfig
+t	no longer carries a run/walk toggle -- the CS 1.6 bind is the contract.
+]=]
+function GoldSrcController._readInputs(self: InternalMovementController): InputSnapshot
+	if UserInputService:GetFocusedTextBox() ~= nil then
+		return {
+			forward = 0,
+			strafe = 0,
+			walkKeyHeld = false,
+			jumpHeld = false,
+			duckHeld = false,
+			textBoxFocused = true,
+		}
+	end
+
+	local forward = 0
+	if
+		UserInputService:IsKeyDown(Enum.KeyCode.W) or UserInputService:IsKeyDown(Enum.KeyCode.Up)
+	then
+		forward += 1
+	end
+	if
+		UserInputService:IsKeyDown(Enum.KeyCode.S)
+		or UserInputService:IsKeyDown(Enum.KeyCode.Down)
+	then
+		forward -= 1
+	end
+
+	local strafe = 0
+	if
+		UserInputService:IsKeyDown(Enum.KeyCode.D)
+		or UserInputService:IsKeyDown(Enum.KeyCode.Right)
+	then
+		strafe += 1
+	end
+	if
+		UserInputService:IsKeyDown(Enum.KeyCode.A)
+		or UserInputService:IsKeyDown(Enum.KeyCode.Left)
+	then
+		strafe -= 1
+	end
+
+	return {
+		forward = forward,
+		strafe = strafe,
+		walkKeyHeld = UserInputService:IsKeyDown(Enum.KeyCode.LeftShift)
+			or UserInputService:IsKeyDown(Enum.KeyCode.RightShift),
+		jumpHeld = UserInputService:IsKeyDown(Enum.KeyCode.Space),
+		-- Ctrl is duck in CS; LeftControl is also Roblox's default crouch, so
+		-- muscle memory from either game works.
+		duckHeld = UserInputService:IsKeyDown(Enum.KeyCode.LeftControl)
+			or UserInputService:IsKeyDown(Enum.KeyCode.LeftAlt)
+			or UserInputService:IsKeyDown(Enum.KeyCode.C),
+		textBoxFocused = false,
+	}
+end
+
 function GoldSrcController._onPreSimulation(self: InternalMovementController, frameDt: number)
 	local rootPart = self._rootPart
 	local humanoid = self._humanoid
