@@ -129,8 +129,6 @@ type InternalMovementController = MovementController & {
 	_isGrounded: boolean,
 	_forwardInput: number,
 	_strafeInput: number,
-	_coyoteTimer: number,
-	_jumpBufferTimer: number,
 	_airborne: boolean,
 	_jumpsThisAirborne: number,
 	_speedAtJumpStart: number,
@@ -139,8 +137,6 @@ type InternalMovementController = MovementController & {
 	_airAddSpeed: number,
 	_airAccelSpeed: number,
 	_airWishSpeedCapped: number,
-	_airCurrentSpeed: number,
-	_airBlocked: boolean,
 	_stepsLastFrame: number,
 	_lastModel: string,
 	_accumulator: number,
@@ -172,13 +168,11 @@ type InternalMovementController = MovementController & {
 	-- Root -> soles distance for the ACTIVE profile's body. Cached because the
 	-- body is rebuilt from the profile hull on every attach/profile change.
 	_feetOffset: number,
-	_bodyRadius: number,
 	_stepSeconds: number,
 	_setProfileInternal: (
 		self: InternalMovementController,
 		profile: MovementProfiles.MovementProfile
 	) -> (),
-	_raycastParams: RaycastParams,
 	_connections: { RBXScriptConnection },
 	_characterConnections: { RBXScriptConnection },
 	_destroyed: boolean,
@@ -202,10 +196,6 @@ GoldSrcController.__index = GoldSrcController
 local DEFAULT_PROFILE = MovementProfiles.DefaultProfileId
 
 function GoldSrcController.new(): MovementController
-	local raycastParams = RaycastParams.new()
-	raycastParams.FilterType = Enum.RaycastFilterType.Exclude
-	raycastParams.IgnoreWater = true
-
 	local self = (
 		setmetatable({
 			_lookSink = nil,
@@ -218,8 +208,6 @@ function GoldSrcController.new(): MovementController
 			_isGrounded = true,
 			_forwardInput = 0,
 			_strafeInput = 0,
-			_coyoteTimer = 0,
-			_jumpBufferTimer = 0,
 			_airborne = false,
 			_jumpsThisAirborne = 0,
 			_speedAtJumpStart = 0,
@@ -228,8 +216,6 @@ function GoldSrcController.new(): MovementController
 			_airAddSpeed = 0,
 			_airAccelSpeed = 0,
 			_airWishSpeedCapped = 0,
-			_airCurrentSpeed = 0,
-			_airBlocked = false,
 			_stepsLastFrame = 0,
 			_accumulator = 0,
 			_fixedStepOptions = MathUtil.createFixedStepOptions(
@@ -253,7 +239,6 @@ function GoldSrcController.new(): MovementController
 			_duckHeld = false,
 			_viewOffsetStuds = GoldSrcMovement.STANDING_VIEW / 13.2,
 			_stepSeconds = 1 / (MovementProfiles.get(DEFAULT_PROFILE) :: any).SimulationRate,
-			_raycastParams = raycastParams,
 			_connections = {},
 			_characterConnections = {},
 			_destroyed = false,
@@ -311,7 +296,6 @@ function GoldSrcController.AttachCharacter(self: InternalMovementController, cha
 	self._jumpsThisAirborne = 0
 	self._lastJumpSpeedGain = 0
 	self._airborne = false
-	self._raycastParams.FilterDescendantsInstances = { character }
 
 	--[=[
 		Two things have to be true before a custom controller can work at all.
@@ -375,7 +359,6 @@ function GoldSrcController.AttachCharacter(self: InternalMovementController, cha
 		end
 		local hull = self._profile.StandingHullStuds
 		self._feetOffset = hull.height * 0.5
-		self._bodyRadius = hull.width * 0.5 + 0.06
 		local bodyPart = self._singlePartBody:Apply(character, {
 			Width = hull.width,
 			Height = hull.height,
@@ -494,7 +477,7 @@ function GoldSrcController.DetachCharacter(self: InternalMovementController)
 	self._isAlive = false
 	self._vx = 0
 	self._vz = 0
-	self._raycastParams.FilterDescendantsInstances = {}
+
 	if self._bodyCollider then
 		self._bodyCollider:Restore()
 	end
@@ -586,7 +569,7 @@ function GoldSrcController._simulateStep(
 		self._hullHeightUnits = result.hullHeightUnits
 		if self._singlePartBody then
 			self._feetOffset = result.hullHeightUnits * studsPerUnit * 0.5
-			self._singlePartBody:SetHeight(result.hullHeightUnits * studsPerUnit, self._feetOffset)
+			self._singlePartBody:SetHeight(result.hullHeightUnits * studsPerUnit)
 		end
 	end
 	self._isGrounded = state.onGround
@@ -769,8 +752,6 @@ function GoldSrcController.GetTelemetry(self: InternalMovementController): Movem
 		AirAddSpeed = self._airAddSpeed,
 		AirAccelSpeed = self._airAccelSpeed,
 		AirWishSpeedCapped = self._airWishSpeedCapped,
-		AirCurrentSpeed = self._airCurrentSpeed,
-		AirBlocked = self._airBlocked,
 		LastJumpSpeedGain = self._lastJumpSpeedGain,
 		JumpsThisAirborne = self._jumpsThisAirborne,
 		SpeedAtJumpStart = self._speedAtJumpStart,

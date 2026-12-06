@@ -199,7 +199,7 @@ end
 function Automap._collectArenaSegments(self: InternalAutomap)
 	table.clear(self._segments)
 
-	local arena = workspace:FindFirstChild("DoomlikeTestArena")
+	local arena = workspace:FindFirstChild("GodlikeTestArena")
 	if not arena then
 		return
 	end

@@ -43,7 +43,7 @@ local function requireModule(container: Instance, name: string, required: { stri
 	if not ok then
 		warn(
 			string.format(
-				"[Doomlike] Could not require %s.%s: %s",
+				"[godlike] Could not require %s.%s: %s",
 				container:GetFullName(),
 				name,
 				tostring(result)
@@ -55,7 +55,7 @@ local function requireModule(container: Instance, name: string, required: { stri
 	if type(result) ~= "table" then
 		warn(
 			string.format(
-				"[Doomlike] %s.%s loaded as %s instead of a ModuleScript table. Most likely a Rojo sync issue: rebuild the place or check default.project.json covers this path.",
+				"[godlike] %s.%s loaded as %s instead of a ModuleScript table. Most likely a Rojo sync issue: rebuild the place or check default.project.json covers this path.",
 				container:GetFullName(),
 				name,
 				typeof(result)
@@ -68,7 +68,7 @@ local function requireModule(container: Instance, name: string, required: { stri
 		if result[field] == nil then
 			warn(
 				string.format(
-					"[Doomlike] %s.%s is missing `%s`. The module reached the client incomplete or empty -- re-sync the Rojo project (and confirm default.project.json maps this folder).",
+					"[godlike] %s.%s is missing `%s`. The module reached the client incomplete or empty -- re-sync the Rojo project (and confirm default.project.json maps this folder).",
 					container:GetFullName(),
 					name,
 					field
@@ -86,7 +86,7 @@ end
 local sharedRoot = ReplicatedStorage:FindFirstChild("GodlikeShared")
 if not sharedRoot then
 	warn(
-		"[Doomlike] ReplicatedStorage.GodlikeShared is missing entirely. Re-sync the Rojo project; default.project.json must map src/shared there."
+		"[godlike] ReplicatedStorage.GodlikeShared is missing entirely. Re-sync the Rojo project; default.project.json must map src/shared there."
 	)
 	return
 end
@@ -96,7 +96,7 @@ local configFolder = sharedRoot:FindFirstChild("config")
 local movementFolder = sharedRoot:FindFirstChild("movement")
 if not configFolder or not movementFolder then
 	warn(
-		"[Doomlike] GodlikeShared is missing its `config` or `movement` folder. Re-sync the Rojo project."
+		"[godlike] GodlikeShared is missing its `config` or `movement` folder. Re-sync the Rojo project."
 	)
 	return
 end
@@ -109,7 +109,7 @@ local CollisionWorld = requireModule(movementFolder, "CollisionWorld", { "new", 
 
 if not MovementConfig or not MovementProfiles or not GoldSrcPlayerMove or not CollisionWorld then
 	warn(
-		"[Doomlike] Client aborted because shared movement modules did not load. See the warnings above."
+		"[godlike] Client aborted because shared movement modules did not load. See the warnings above."
 	)
 	return
 end
@@ -125,7 +125,7 @@ local Automap = requireModule(clientRoot:WaitForChild("ui"), "Automap", { "new" 
 
 if not FirstPersonCameraController or not GoldSrcController then
 	warn(
-		"[Doomlike] Client aborted because a controller module did not load. See the warnings above."
+		"[godlike] Client aborted because a controller module did not load. See the warnings above."
 	)
 	return
 end
@@ -201,7 +201,7 @@ local function cycleProfile()
 	if movementController:SetProfile(nextId :: any) then
 		print(
 			string.format(
-				"[Doomlike] mode -> %s (%.0f Hz model, max speed %.2f studs/s)",
+				"[godlike] mode -> %s (%.0f Hz model, max speed %.2f studs/s)",
 				nextId,
 				(1 / movementController:GetTelemetry().SimulationHz),
 				(MovementProfiles.get(nextId :: any) :: any).MaxSpeedStudsPerSecond
@@ -390,9 +390,9 @@ local function runSelfCheck()
 	end
 
 	-- 8. No leftover second collider.
-	if char:FindFirstChild("DoomlikeMovementHull") then
+	if char:FindFirstChild("GodlikeMovementHull") then
 		fail(
-			"a second collider (DoomlikeMovementHull) exists inside the character",
+			"a second collider (GodlikeMovementHull) exists inside the character",
 			"two colliders on one character fight each other; the one-part body must have removed it"
 		)
 	else
@@ -415,16 +415,16 @@ local function runSelfCheck()
 	end
 
 	-- 10. The arena must come from THIS build of the builder, not an old one.
-	local arena = workspace:FindFirstChild("DoomlikeTestArena")
+	local arena = workspace:FindFirstChild("GodlikeTestArena")
 	if not arena then
 		fail(
-			"Workspace.DoomlikeTestArena was not built",
+			"Workspace.GodlikeTestArena was not built",
 			"ServerScriptService.GodlikeServer.world.TestArenaBuilder did not run; check Output for its error"
 		)
 	elseif arena:GetAttribute("BuildStamp") ~= "2026-12-05/one-part-body" then
 		fail(
 			"the arena is from an OLDER build (no matching BuildStamp)",
-			"delete Workspace.DoomlikeTestArena and press Play again; it rebuilds itself with the current step heights and gaps"
+			"delete Workspace.GodlikeTestArena and press Play again; it rebuilds itself with the current step heights and gaps"
 		)
 	else
 		pass("arena build stamp matches this build")
@@ -446,8 +446,8 @@ local function runSelfCheck()
 	end
 
 	local header = if problems == 0
-		then "=== Doomlike self-check: ALL GOOD ==="
-		else string.format("=== Doomlike self-check: %d PROBLEM(S) ===", problems)
+		then "=== godlike self-check: ALL GOOD ==="
+		else string.format("=== godlike self-check: %d PROBLEM(S) ===", problems)
 	print("\n" .. header .. "\n" .. table.concat(lines, "\n") .. "\n")
 end
 
@@ -455,7 +455,7 @@ task.spawn(function()
 	task.wait(0.5)
 	local ok, err = pcall(runSelfCheck)
 	if not ok then
-		warn("[Doomlike] self-check crashed: " .. tostring(err))
+		warn("[godlike] self-check crashed: " .. tostring(err))
 	end
 end)
 

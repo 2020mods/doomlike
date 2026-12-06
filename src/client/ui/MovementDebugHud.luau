@@ -51,7 +51,7 @@ function MovementDebugHud.new(provider: TelemetryProvider): DebugHud
 	local playerGui = player:WaitForChild("PlayerGui")
 
 	local gui = Instance.new("ScreenGui")
-	gui.Name = "DoomlikeMovementDebugHud"
+	gui.Name = "GodlikeMovementDebugHud"
 	gui.ResetOnSpawn = false
 	gui.IgnoreGuiInset = true
 	gui.DisplayOrder = 100

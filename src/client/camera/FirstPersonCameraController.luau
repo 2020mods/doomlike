@@ -34,7 +34,7 @@ assert(
 	"MathUtil module in ReplicatedStorage.GodlikeShared.util is missing required functions (check that it is not empty in Studio)."
 )
 
-local RENDER_STEP_NAME = "DoomlikeFirstPersonCamera"
+local RENDER_STEP_NAME = "GodlikeFirstPersonCamera"
 
 export type CameraController = {
 	AttachCharacter: (self: CameraController, character: Model) -> (),

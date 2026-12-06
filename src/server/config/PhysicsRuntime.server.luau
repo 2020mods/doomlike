@@ -54,7 +54,7 @@ local function applyPhysicsSettings()
 	end)
 	print(
 		string.format(
-			"[Doomlike] Workspace.Gravity set to %.3f studs/s^2 (800 map units/s^2 at %.1f units/stud).",
+			"[godlike] Workspace.Gravity set to %.3f studs/s^2 (800 map units/s^2 at %.2f units/stud).",
 			gravity,
 			800 / gravity
 		)
@@ -76,14 +76,17 @@ local function applyPhysicsSettings()
 
 	-- Record the contract on a folder so a future step (and an in-Studio check)
 	-- can see what the engine thinks the physics should be.
-	local folder = ReplicatedStorage:FindFirstChild("DoomlikeRuntime")
+	local folder = ReplicatedStorage:FindFirstChild("GodlikeRuntime")
 	if not folder then
 		folder = Instance.new("Folder")
-		folder.Name = "DoomlikeRuntime"
+		folder.Name = "GodlikeRuntime"
 		folder.Parent = ReplicatedStorage
 	end
-	(folder :: Folder):SetAttribute("GravityStudsPerSecondSquared", gravity);
-	(folder :: Folder):SetAttribute("UnitsPerStud", 13.2)
+	-- 800 u/s^2 divided by the stud gravity gives the scale, not the other way
+	-- round: the attribute used to report 13.2 only because it was hardcoded.
+	(folder :: Folder)
+		:SetAttribute("GravityStudsPerSecondSquared", gravity)(folder :: Folder)
+		:SetAttribute("UnitsPerStud", 800 / gravity)
 end
 
 if RunService:IsServer() then

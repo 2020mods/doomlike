@@ -203,22 +203,21 @@ end
 	derived from `height * 0.5` so a future asymmetric hull (a GoldSrc crouch hull
 	is symmetric, but a prone hull would not be) cannot silently drift.
 ]=]
-function SinglePartBody.SetHeight(
-	self: InternalSinglePartBody,
-	height: number,
-	centreAboveFeet: number
-): ()
+function SinglePartBody.SetHeight(self: InternalSinglePartBody, height: number): ()
 	local body = self._body
 	if not body or self._destroyed then
 		return
 	end
-	_ = centreAboveFeet
 	local size = body.Size
 	if math.abs(size.Y - height) < 1e-4 then
 		return
 	end
-	-- Size first, then the position: resizing a part around its centre would
-	-- move the soles, and the caller has already placed the centre.
+	-- Resizing a part scales it around its CENTRE, so the soles move by half the
+	-- difference. The movement core owns the position and has already placed the
+	-- centre for the new hull, so the caller re-writes the CFrame right after
+	-- this call and the soles end up where the core says they are. This function
+	-- therefore only changes the size -- doing the compensation here as well
+	-- would move the body twice.
 	body.Size = Vector3.new(size.X, height, size.Z)
 end
 

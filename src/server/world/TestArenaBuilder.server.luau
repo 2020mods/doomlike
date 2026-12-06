@@ -49,7 +49,7 @@ local JUMP_REACH_STUDS = RUN_SPEED_STUDS * AIR_TIME_SECONDS
 	rebuilds the whole thing. A matching stamp still short-circuits, so a
 	respawn does not rebuild 100 parts.
 ]=]
-local ARENA_FOLDER_NAME = "DoomlikeTestArena"
+local ARENA_FOLDER_NAME = "GodlikeTestArena"
 local ARENA_BUILD_STAMP = "2026-12-05/one-part-body"
 
 local existingArena = workspace:FindFirstChild(ARENA_FOLDER_NAME)
