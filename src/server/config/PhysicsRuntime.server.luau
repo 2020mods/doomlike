@@ -27,7 +27,7 @@
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 
-local sharedRoot = ReplicatedStorage:WaitForChild("DoomlikeShared")
+local sharedRoot = ReplicatedStorage:WaitForChild("GodlikeShared")
 local MovementConfig = require(sharedRoot:WaitForChild("config"):WaitForChild("MovementConfig"))
 
 local function applyPhysicsSettings()

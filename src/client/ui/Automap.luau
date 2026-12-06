@@ -43,8 +43,8 @@ type InternalAutomap = Automap & {
 	_render: (self: InternalAutomap) -> (),
 }
 
-local DoomAutomap = {}
-DoomAutomap.__index = DoomAutomap
+local Automap = {}
+Automap.__index = Automap
 
 local WALL_COLOR = Color3.fromRGB(220, 38, 38) -- Classic DOOM II red solid wall
 local ELEVATION_COLOR = Color3.fromRGB(214, 178, 56) -- Classic DOOM II yellow floor-height change
@@ -71,12 +71,12 @@ local function makeArrowSegment(parent: Frame, x1: number, y1: number, x2: numbe
 	line.Parent = parent
 end
 
-function DoomAutomap.new(getRootPart: () -> BasePart?, getYaw: () -> number): Automap
+function Automap.new(getRootPart: () -> BasePart?, getYaw: () -> number): Automap
 	local localPlayer = Players.LocalPlayer
 	local playerGui = localPlayer:WaitForChild("PlayerGui")
 
 	local gui = Instance.new("ScreenGui")
-	gui.Name = "DoomAutomap"
+	gui.Name = "Automap"
 	gui.ResetOnSpawn = false
 	gui.IgnoreGuiInset = true
 	gui.DisplayOrder = 80
@@ -141,7 +141,7 @@ function DoomAutomap.new(getRootPart: () -> BasePart?, getYaw: () -> number): Au
 			_zoom = DEFAULT_ZOOM,
 			_connections = {},
 			_destroyed = false,
-		}, DoomAutomap) :: any
+		}, Automap) :: any
 	) :: InternalAutomap
 
 	self:_collectArenaSegments()
@@ -196,7 +196,7 @@ function DoomAutomap.new(getRootPart: () -> BasePart?, getYaw: () -> number): Au
 	return self
 end
 
-function DoomAutomap._collectArenaSegments(self: InternalAutomap)
+function Automap._collectArenaSegments(self: InternalAutomap)
 	table.clear(self._segments)
 
 	local arena = workspace:FindFirstChild("DoomlikeTestArena")
@@ -243,7 +243,7 @@ function DoomAutomap._collectArenaSegments(self: InternalAutomap)
 	end
 end
 
-function DoomAutomap._ensureLinePool(self: InternalAutomap, count: number)
+function Automap._ensureLinePool(self: InternalAutomap, count: number)
 	while #self._lineFrames < count do
 		local line = Instance.new("Frame")
 		line.AnchorPoint = Vector2.new(0.5, 0.5)
@@ -254,7 +254,7 @@ function DoomAutomap._ensureLinePool(self: InternalAutomap, count: number)
 	end
 end
 
-function DoomAutomap._render(self: InternalAutomap)
+function Automap._render(self: InternalAutomap)
 	local rootPart = self._getRootPart()
 	if not rootPart then
 		return
@@ -303,7 +303,7 @@ function DoomAutomap._render(self: InternalAutomap)
 	end
 end
 
-function DoomAutomap.SetOpen(self: InternalAutomap, open: boolean)
+function Automap.SetOpen(self: InternalAutomap, open: boolean)
 	self._isOpen = open
 	self._gui.Enabled = open
 	if open then
@@ -314,11 +314,11 @@ function DoomAutomap.SetOpen(self: InternalAutomap, open: boolean)
 	end
 end
 
-function DoomAutomap.IsOpen(self: InternalAutomap): boolean
+function Automap.IsOpen(self: InternalAutomap): boolean
 	return self._isOpen
 end
 
-function DoomAutomap.Destroy(self: InternalAutomap)
+function Automap.Destroy(self: InternalAutomap)
 	if self._destroyed then
 		return
 	end
@@ -332,4 +332,4 @@ function DoomAutomap.Destroy(self: InternalAutomap)
 	self._gui:Destroy()
 end
 
-return DoomAutomap
+return Automap

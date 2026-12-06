@@ -196,7 +196,7 @@ DOOM    : viewheight 41 u -> глаз на 13 u выше центра = 0.985 с
 GoldSrc : глаз 64 u       -> глаз на 28 u выше центра = 2.121 студа
 ```
 
-**Файлы:** `DoomMovementController.luau`, `FirstPersonCameraController.luau`,
+**Файлы:** `GoldSrcController.luau`, `FirstPersonCameraController.luau`,
 `CameraConfig.luau`.
 
 ---
@@ -271,7 +271,7 @@ DOOM складывает thrust по X и Y **независимо** и не н
 Тесты теперь проверяют и величину (21.3438 mu/tic), и **наклон** диагонали
 (50/√(50²+40²) вперёд, 40/√(50²+40²) вбок).
 
-**Файлы:** `DoomMovementMath.luau`, `MovementConfig.luau`.
+**Файлы:** `MovementMath.luau`, `MovementConfig.luau`.
 
 ---
 
@@ -350,11 +350,11 @@ GoldSrc hull                  = 72 юнита
 | `MovementConfig.luau` | потолок 303.8 studs/s | 151.5 studs/s |
 | `MovementProfiles.luau` | кампания: 276 studs/s потолок | 79.55 (MAXMOVE) |
 | `MovementProfiles.luau` | тело 72 для обоих | кампания 56, паркур 72 |
-| `DoomMovementController` | feet offset 2.727 всегда | из профиля |
-| `DoomMovementController` | камера на постоянной 2.121 | по семейству |
+| `GoldSrcController` | feet offset 2.727 всегда | из профиля |
+| `GoldSrcController` | камера на постоянной 2.121 | по семейству |
 | `FirstPersonCameraController` | константа | из тела |
 | `CameraConfig.luau` | FOV 85 (117 гориз.) | 73.74 (106 гориз.) |
-| `DoomMovementMath.luau` | кламп диагонали | нет клампа |
+| `MovementMath.luau` | кламп диагонали | нет клампа |
 
 Тесты: `ALL_TESTS_PASSED`, добавлены проверки SR40 (величина + наклон), MAXMOVE,
 Quake-юнита, FOV и размера тела по профилю.

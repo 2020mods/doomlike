@@ -19,7 +19,7 @@
 	  the character re-jumps the instant it touches the ground (spec 3.1 item 5).
 	* Wall sliding and step-up run after the pure math step.
 	* The controller never branches on the mode. It holds a resolved
-	  `MovementProfile` and asks `DoomMovementMath.stepMode` to advance the
+	  `MovementProfile` and asks `MovementMath.stepMode` to advance the
 	  velocity; the profile's `Family` selects the DOOM or the GoldSrc model.
 	  Swapping the mode means swapping the profile, nothing else.
 
@@ -31,15 +31,14 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
 
-local sharedRoot = ReplicatedStorage:WaitForChild("DoomlikeShared")
+local sharedRoot = ReplicatedStorage:WaitForChild("GodlikeShared")
 local configRoot = sharedRoot:WaitForChild("config")
 local MovementConfig = require(configRoot:WaitForChild("MovementConfig"))
 local MovementProfiles = require(configRoot:WaitForChild("MovementProfiles"))
 local R6BodyCollider = require(script.Parent:WaitForChild("R6BodyCollider"))
 local SinglePartBody = require(script.Parent:WaitForChild("SinglePartBody"))
 local ScaleConfig = require(configRoot:WaitForChild("ScaleConfig"))
-local DoomMovementMath =
-	require(sharedRoot:WaitForChild("movement"):WaitForChild("DoomMovementMath"))
+local MovementMath = require(sharedRoot:WaitForChild("movement"):WaitForChild("MovementMath"))
 local GoldSrcMovement = require(sharedRoot:WaitForChild("movement"):WaitForChild("GoldSrcMovement"))
 local MathUtil = require(sharedRoot:WaitForChild("util"):WaitForChild("MathUtil"))
 
@@ -195,8 +194,8 @@ type InternalMovementController = MovementController & {
 	_onPreSimulation: (self: InternalMovementController, frameDt: number) -> (),
 }
 
-local DoomMovementController = {}
-DoomMovementController.__index = DoomMovementController
+local GoldSrcController = {}
+GoldSrcController.__index = GoldSrcController
 
 -- The step is a property of the ACTIVE PROFILE, not a compile-time constant:
 -- the campaign runs a 60 Hz model, the parkour mode a 100 Hz GoldSrc model.
@@ -211,7 +210,7 @@ local STEP_PROBE_MIN_STEP = MovementConfig.StepProbeMinStep
 -- shorter than the shallowest tread we expect to walk on (1.0 stud in the arena).
 local TREAD_CLEARANCE = 0.35
 
-function DoomMovementController.new(): MovementController
+function GoldSrcController.new(): MovementController
 	local raycastParams = RaycastParams.new()
 	raycastParams.FilterType = Enum.RaycastFilterType.Exclude
 	raycastParams.IgnoreWater = true
@@ -265,7 +264,7 @@ function DoomMovementController.new(): MovementController
 			_connections = {},
 			_characterConnections = {},
 			_destroyed = false,
-		}, DoomMovementController) :: any
+		}, GoldSrcController) :: any
 	) :: InternalMovementController
 
 	table.insert(
@@ -278,11 +277,11 @@ function DoomMovementController.new(): MovementController
 	return self
 end
 
-function DoomMovementController.SetLookSink(self: InternalMovementController, sink: LookSink)
+function GoldSrcController.SetLookSink(self: InternalMovementController, sink: LookSink)
 	self._lookSink = sink
 end
 
-function DoomMovementController.SetStateCallback(
+function GoldSrcController.SetStateCallback(
 	self: InternalMovementController,
 	callback: ((
 		horizontalSpeed: number,
@@ -292,7 +291,7 @@ function DoomMovementController.SetStateCallback(
 	self._onStateUpdated = callback
 end
 
-function DoomMovementController.AttachCharacter(self: InternalMovementController, character: Model)
+function GoldSrcController.AttachCharacter(self: InternalMovementController, character: Model)
 	self:DetachCharacter()
 
 	local rootPart = character:WaitForChild("HumanoidRootPart", 10)
@@ -395,9 +394,9 @@ function DoomMovementController.AttachCharacter(self: InternalMovementController
 			-- standing GoldSrc hull, 12/36 in a duck. The camera reads these two
 			-- attributes; the ratio form is kept because it survives a body
 			-- resize on its own.
-			bodyPart:SetAttribute("DoomlikeEyeRatio", 64 / 72)
-			bodyPart:SetAttribute("DoomlikeEyeOffsetStuds", GoldSrcMovement.STANDING_VIEW / 13.2)
-			bodyPart:SetAttribute("DoomlikeFamily", self._profile.Family)
+			bodyPart:SetAttribute("GodlikeEyeRatio", 64 / 72)
+			bodyPart:SetAttribute("GodlikeEyeOffsetStuds", GoldSrcMovement.STANDING_VIEW / 13.2)
+			bodyPart:SetAttribute("GodlikeFamily", self._profile.Family)
 		end
 		if bodyPart then
 			-- From here on the body IS the root. Everything else in this module
@@ -440,7 +439,7 @@ function DoomMovementController.AttachCharacter(self: InternalMovementController
 	)
 end
 
-function DoomMovementController.DetachCharacter(self: InternalMovementController)
+function GoldSrcController.DetachCharacter(self: InternalMovementController)
 	for _, conn in self._characterConnections do
 		conn:Disconnect()
 	end
@@ -472,7 +471,7 @@ end
 	Reads keyboard state once per frame. The mouse delta is read here and stored,
 	then apportioned across the fixed steps that this frame runs.
 ]=]
-function DoomMovementController._readInputs(self: InternalMovementController): InputSnapshot
+function GoldSrcController._readInputs(self: InternalMovementController): InputSnapshot
 	if UserInputService:GetFocusedTextBox() ~= nil then
 		return {
 			forward = 0,
@@ -535,7 +534,7 @@ function DoomMovementController._readInputs(self: InternalMovementController): I
 	}
 end
 
-function DoomMovementController._probeGrounded(
+function GoldSrcController._probeGrounded(
 	self: InternalMovementController,
 	rootPart: BasePart
 ): boolean
@@ -562,7 +561,7 @@ end
 	The engine traces a point hull; this uses a small sphere so a 0.05-stud gap
 	between two brushes does not read as a 2x friction cliff.
 ]=]
-function DoomMovementController._probeGroundAhead(
+function GoldSrcController._probeGroundAhead(
 	self: InternalMovementController,
 	rootPart: BasePart,
 	vxStuds: number,
@@ -590,10 +589,7 @@ end
 	stays in the duck hull -- this is why CS lets you crawl under low geometry and
 	does not pop you into the ceiling when you release Ctrl.
 ]=]
-function DoomMovementController._canStand(
-	self: InternalMovementController,
-	rootPart: BasePart
-): boolean
+function GoldSrcController._canStand(self: InternalMovementController, rootPart: BasePart): boolean
 	local feet = rootPart.Position - Vector3.new(0, self._feetOffset, 0)
 	local standingStuds = (GoldSrcMovement.STANDING_HULL / 13.2) + 0.02
 	local params = RaycastParams.new()
@@ -638,7 +634,7 @@ end
 
 	Returns the exact height of the surface to snap onto, or nil.
 ]=]
-function DoomMovementController._tryStepUp(
+function GoldSrcController._tryStepUp(
 	self: InternalMovementController,
 	rootPart: BasePart,
 	vx: number,
@@ -763,7 +759,7 @@ end
 
 	Returns the vertical offset to apply (negative), or nil.
 ]=]
-function DoomMovementController._tryStepDown(
+function GoldSrcController._tryStepDown(
 	self: InternalMovementController,
 	rootPart: BasePart
 ): number?
@@ -794,7 +790,7 @@ function DoomMovementController._tryStepDown(
 	return nil
 end
 
-function DoomMovementController._resolveWallSlides(
+function GoldSrcController._resolveWallSlides(
 	self: InternalMovementController,
 	rootPart: BasePart,
 	vx: number,
@@ -831,7 +827,7 @@ function DoomMovementController._resolveWallSlides(
 			break
 		end
 
-		currentVx, currentVz = DoomMovementMath.clipVelocityAgainstWall(
+		currentVx, currentVz = MovementMath.clipVelocityAgainstWall(
 			currentVx,
 			currentVz,
 			result.Normal.X,
@@ -864,7 +860,7 @@ end
 	release (profile.AutoBhop), which is the only difference between the modes
 	here.
 ]=]
-function DoomMovementController._simulateStep(
+function GoldSrcController._simulateStep(
 	self: InternalMovementController,
 	rootPart: BasePart,
 	dt: number,
@@ -1009,14 +1005,14 @@ function DoomMovementController._simulateStep(
 	-- 2.121 studs above a 5.4545-stud body, i.e. 64 units above the soles.
 	local eyeUnits = result.viewOffsetUnits
 	self._viewOffsetStuds = eyeUnits * studsPerUnit
-	if rootPart:GetAttribute("DoomlikeBody") then
-		rootPart:SetAttribute("DoomlikeEyeOffsetStuds", self._viewOffsetStuds)
-		rootPart:SetAttribute("DoomlikeFamily", profile.Family)
-		rootPart:SetAttribute("DoomlikeEyeRatio", (eyeUnits / result.hullHeightUnits) + 0.5)
+	if rootPart:GetAttribute("GodlikeBody") then
+		rootPart:SetAttribute("GodlikeEyeOffsetStuds", self._viewOffsetStuds)
+		rootPart:SetAttribute("GodlikeFamily", profile.Family)
+		rootPart:SetAttribute("GodlikeEyeRatio", (eyeUnits / result.hullHeightUnits) + 0.5)
 	end
 end
 
-function DoomMovementController._onPreSimulation(self: InternalMovementController, frameDt: number)
+function GoldSrcController._onPreSimulation(self: InternalMovementController, frameDt: number)
 	local rootPart = self._rootPart
 	local humanoid = self._humanoid
 	if not rootPart or not rootPart.Parent or not humanoid or not self._isAlive then
@@ -1080,7 +1076,7 @@ end
 	-- comes from the profile, so switching modes never touches the simulation
 	loop. Rebuilds the fixed-step options for the new rate.
 ]=]
-function DoomMovementController._setProfileInternal(
+function GoldSrcController._setProfileInternal(
 	self: InternalMovementController,
 	profile: MovementProfiles.MovementProfile
 )
@@ -1104,7 +1100,7 @@ function DoomMovementController._setProfileInternal(
 	self._accumulator = 0
 end
 
-function DoomMovementController.SetProfile(
+function GoldSrcController.SetProfile(
 	self: InternalMovementController,
 	profileId: MovementProfiles.ProfileId
 ): boolean
@@ -1116,11 +1112,11 @@ function DoomMovementController.SetProfile(
 	return true
 end
 
-function DoomMovementController.GetProfileId(self: InternalMovementController): string
+function GoldSrcController.GetProfileId(self: InternalMovementController): string
 	return self._profile.Id
 end
 
-function DoomMovementController.GetTelemetry(self: InternalMovementController): MovementTelemetry
+function GoldSrcController.GetTelemetry(self: InternalMovementController): MovementTelemetry
 	local speed = math.sqrt(self._vx * self._vx + self._vz * self._vz)
 	local yaw = if self._lookSink then self._lookSink:GetYaw() else 0
 	return {
@@ -1153,7 +1149,7 @@ function DoomMovementController.GetTelemetry(self: InternalMovementController): 
 	}
 end
 
-function DoomMovementController.Destroy(self: InternalMovementController)
+function GoldSrcController.Destroy(self: InternalMovementController)
 	if self._destroyed then
 		return
 	end
@@ -1166,4 +1162,4 @@ function DoomMovementController.Destroy(self: InternalMovementController)
 	table.clear(self._connections)
 end
 
-return DoomMovementController
+return GoldSrcController

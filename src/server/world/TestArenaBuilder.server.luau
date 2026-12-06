@@ -11,7 +11,7 @@
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local MovementConfig = require(
-	ReplicatedStorage:WaitForChild("DoomlikeShared")
+	ReplicatedStorage:WaitForChild("GodlikeShared")
 		:WaitForChild("config")
 		:WaitForChild("MovementConfig")
 )
@@ -20,7 +20,7 @@ local MovementConfig = require(
 	Build stamp.
 
 	The arena is built from this file, so a place running an older copy of it
-	inside DoomlikeServer must be replaced rather than reused. Previously the
+	inside GodlikeServer must be replaced rather than reused. Previously the
 	builder returned early whenever a folder with the right name existed, which
 	means a stale arena from an earlier scale (or an older gap series) NEVER
 	updated -- the folder was there, so the code stopped. That is why the test

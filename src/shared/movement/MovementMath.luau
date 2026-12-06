@@ -36,7 +36,7 @@
 	    optional `MaxAirSpeed` safety limit this project adds for parkour.
 ]=]
 
-local DoomMovementMath = {}
+local MovementMath = {}
 
 export type Vec2 = {
 	x: number,
@@ -90,7 +90,7 @@ export type AirAccelerateResult = {
 local DEG_TO_RAD = math.pi / 180
 local TWO_PI = math.pi * 2
 
-function DoomMovementMath.clamp(value: number, minValue: number, maxValue: number): number
+function MovementMath.clamp(value: number, minValue: number, maxValue: number): number
 	if value < minValue then
 		return minValue
 	elseif value > maxValue then
@@ -99,7 +99,7 @@ function DoomMovementMath.clamp(value: number, minValue: number, maxValue: numbe
 	return value
 end
 
-function DoomMovementMath.wrapAngleRadians(angle: number): number
+function MovementMath.wrapAngleRadians(angle: number): number
 	local wrapped = angle % TWO_PI
 	if wrapped > math.pi then
 		wrapped -= TWO_PI
@@ -113,7 +113,7 @@ end
 	Computes updated yaw and pitch (radians) from raw mouse delta pixels.
 	Guarantees pitch stays within [minPitchDeg, maxPitchDeg] and never rolls.
 ]=]
-function DoomMovementMath.applyMouseLook(
+function MovementMath.applyMouseLook(
 	yaw: number,
 	pitch: number,
 	deltaX: number,
@@ -124,11 +124,11 @@ function DoomMovementMath.applyMouseLook(
 	minPitchDeg: number,
 	maxPitchDeg: number
 ): (number, number)
-	local nextYaw = DoomMovementMath.wrapAngleRadians(yaw - deltaX * sensitivityX)
+	local nextYaw = MovementMath.wrapAngleRadians(yaw - deltaX * sensitivityX)
 	local ySign = if invertY then 1 else -1
 	local rawPitch = pitch + deltaY * sensitivityY * ySign
 	local nextPitch =
-		DoomMovementMath.clamp(rawPitch, minPitchDeg * DEG_TO_RAD, maxPitchDeg * DEG_TO_RAD)
+		MovementMath.clamp(rawPitch, minPitchDeg * DEG_TO_RAD, maxPitchDeg * DEG_TO_RAD)
 	return nextYaw, nextPitch
 end
 
@@ -142,15 +142,15 @@ end
 	computed independently in fixed-tilt DOOM space, which yields SR40 (~128% of
 	run speed). "Normalized" clamps the input to unit length instead.
 ]=]
-function DoomMovementMath.computeWishVelocity(
+function MovementMath.computeWishVelocity(
 	forwardInput: number,
 	strafeInput: number,
 	yaw: number,
 	isRunning: boolean,
 	params: MovementParams
 ): (number, number, number)
-	local fwd = DoomMovementMath.clamp(forwardInput, -1, 1)
-	local str = DoomMovementMath.clamp(strafeInput, -1, 1)
+	local fwd = MovementMath.clamp(forwardInput, -1, 1)
+	local str = MovementMath.clamp(strafeInput, -1, 1)
 
 	local forwardSpeed: number
 	if fwd >= 0 then
@@ -214,14 +214,14 @@ end
 	The first line is the exact closed form of repeating
 	`v = v * 0.90625 + thrust` n times, which is why it is frame-rate independent.
 ]=]
-function DoomMovementMath.stepGroundVelocity(
+function MovementMath.stepGroundVelocity(
 	input: StepInput,
 	params: MovementParams,
 	wishX: number,
 	wishZ: number,
 	wishSpeed: number
 ): (number, number)
-	local dt = DoomMovementMath.clamp(input.dt, 0, params.MaxDeltaTime)
+	local dt = MovementMath.clamp(input.dt, 0, params.MaxDeltaTime)
 	if dt <= 0 then
 		return input.vx, input.vz
 	end
@@ -257,7 +257,7 @@ end
 	cap is applied ONLY to the addspeed comparison; `accelSpeed` uses the raw wish
 	speed, exactly as QuakeWorld does. Returns the new velocity plus diagnostics.
 ]=]
-function DoomMovementMath.stepAirAccelerate(
+function MovementMath.stepAirAccelerate(
 	vx: number,
 	vz: number,
 	wishX: number,
@@ -323,16 +323,16 @@ end
 	  2. PM_AirAccelerate,
 	  3. optional MaxAirSpeed safety clamp for parkour control.
 ]=]
-function DoomMovementMath.stepHorizontalVelocity(
+function MovementMath.stepHorizontalVelocity(
 	input: StepInput,
 	params: MovementParams
 ): (number, number)
-	local dt = DoomMovementMath.clamp(input.dt, 0, params.MaxDeltaTime)
+	local dt = MovementMath.clamp(input.dt, 0, params.MaxDeltaTime)
 	if dt <= 0 then
 		return input.vx, input.vz
 	end
 
-	local wishX, wishZ, wishSpeed = DoomMovementMath.computeWishVelocity(
+	local wishX, wishZ, wishSpeed = MovementMath.computeWishVelocity(
 		input.forwardInput,
 		input.strafeInput,
 		input.yaw,
@@ -341,7 +341,7 @@ function DoomMovementMath.stepHorizontalVelocity(
 	)
 
 	if input.isGrounded then
-		return DoomMovementMath.stepGroundVelocity(input, params, wishX, wishZ, wishSpeed)
+		return MovementMath.stepGroundVelocity(input, params, wishX, wishZ, wishSpeed)
 	end
 
 	local ticks = dt * params.ReferenceTickRate
@@ -349,7 +349,7 @@ function DoomMovementMath.stepHorizontalVelocity(
 	local dragVx = input.vx * airDecay
 	local dragVz = input.vz * airDecay
 
-	local result = DoomMovementMath.stepAirAccelerate(dragVx, dragVz, wishX, wishZ, params, dt)
+	local result = MovementMath.stepAirAccelerate(dragVx, dragVz, wishX, wishZ, params, dt)
 	local nextVx = result.vx
 	local nextVz = result.vz
 
@@ -404,7 +404,7 @@ end
 
 	`groundFriction` is the profile's `sv_friction` (4 for GoldSrc).
 ]=]
-function DoomMovementMath.stepGoldSrcGround(
+function MovementMath.stepGoldSrcGround(
 	vx: number,
 	vz: number,
 	wishX: number,
@@ -470,7 +470,7 @@ end
 	measured along the wish direction: turning the mouse moves the wish direction
 	off the velocity vector and re-opens `addspeed` every step.
 ]=]
-function DoomMovementMath.stepGoldSrcAir(
+function MovementMath.stepGoldSrcAir(
 	vx: number,
 	vz: number,
 	wishX: number,
@@ -522,7 +522,7 @@ end
 	which is the only place that may call `workspace:Raycast`. Everything here
 	stays pure.
 ]=]
-function DoomMovementMath.applyEdgeFriction(
+function MovementMath.applyEdgeFriction(
 	friction: number,
 	edgeFriction: number,
 	speed: number,
@@ -579,7 +579,7 @@ export type ModeStepResult = {
 	defensive-speed table (forward/strafe differ), for the GoldSrc family both axes
 	use maxspeed, which is why the caller passes the right value in.
 ]=]
-function DoomMovementMath.stepMode(
+function MovementMath.stepMode(
 	profile: ModeProfile,
 	vx: number,
 	vz: number,
@@ -596,7 +596,7 @@ function DoomMovementMath.stepMode(
 			if edge.isNearEdge and edge.frictionMultiplier > 1 then
 				friction *= edge.frictionMultiplier
 			end
-			local nextVx, nextVz = DoomMovementMath.stepGoldSrcGround(
+			local nextVx, nextVz = MovementMath.stepGoldSrcGround(
 				vx,
 				vz,
 				wishX,
@@ -630,7 +630,7 @@ function DoomMovementMath.stepMode(
 	end
 
 	if profile.Family == "GoldSrcLike" then
-		local nextVx, nextVz = DoomMovementMath.stepGoldSrcAir(
+		local nextVx, nextVz = MovementMath.stepGoldSrcAir(
 			vx,
 			vz,
 			wishX,
@@ -646,7 +646,7 @@ function DoomMovementMath.stepMode(
 	-- DoomLike keeps the verbatim Quake PM_AirAccelerate. The addspeed cap is the
 	-- absolute Quake 30 u/s (2.2727 studs), and the wish speed fed in is the full
 	-- run speed, exactly as `accelspeed = accel * wishspeed * dt` in Quake.
-	local result = DoomMovementMath.stepAirAccelerate(vx, vz, wishX, wishZ, {
+	local result = MovementMath.stepAirAccelerate(vx, vz, wishX, wishZ, {
 		ReferenceTickRate = 35,
 		RunForwardSpeed = profile.MaxSpeedStudsPerSecond,
 		RunBackwardSpeed = profile.MaxSpeedStudsPerSecond,
@@ -683,7 +683,7 @@ end
 	Only removes velocity moving INTO the wall (dot < 0), preserving tangential
 	speed — the same idea as Quake's ClipVelocity, used here for DOOM's wall slide.
 ]=]
-function DoomMovementMath.clipVelocityAgainstWall(
+function MovementMath.clipVelocityAgainstWall(
 	vx: number,
 	vz: number,
 	normalX: number,
@@ -709,8 +709,8 @@ end
 	Utility used by the HUD: converts a horizontal speed to Quake units/second so
 	the derived air constants can be compared against Quake's originals.
 ]=]
-function DoomMovementMath.speedToQuakeUnits(speedStuds: number, quakeUnitsPerStud: number): number
+function MovementMath.speedToQuakeUnits(speedStuds: number, quakeUnitsPerStud: number): number
 	return speedStuds * quakeUnitsPerStud
 end
 
-return DoomMovementMath
+return MovementMath

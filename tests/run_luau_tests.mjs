@@ -29,7 +29,7 @@ const PURE_MODULES = [
 	["shared/config/MovementConfig.luau", "MovementConfig"],
 	["shared/config/MovementProfiles.luau", "MovementProfiles"],
 	["shared/config/CameraConfig.luau", "CameraConfig"],
-	["shared/movement/DoomMovementMath.luau", "DoomMovementMath"],
+	["shared/movement/MovementMath.luau", "MovementMath"],
 	["shared/movement/GoldSrcMovement.luau", "GoldSrcMovement"],
 	["shared/data/WeaponData.luau", "WeaponData"],
 	["shared/data/EnemyData.luau", "EnemyData"],
@@ -84,7 +84,7 @@ local function simulateForward(fps, duration)
 	local steps = math.floor(fps * duration + 0.5)
 	local dt = duration / steps
 	for _ = 1, steps do
-		vx, vz = DoomMovementMath.stepHorizontalVelocity({
+		vx, vz = MovementMath.stepHorizontalVelocity({
 			vx = vx,
 			vz = vz,
 			forwardInput = 1,
@@ -110,7 +110,7 @@ assert(vz60 < -15 and vz60 > -MovementConfig.RunForwardSpeed, "accelerated towar
 -- Test 2: Coasting deceleration stops cleanly below StopSpeedThreshold
 local vx, vz = 0, -MovementConfig.RunForwardSpeed
 for _ = 1, 240 do
-	vx, vz = DoomMovementMath.stepHorizontalVelocity({
+	vx, vz = MovementMath.stepHorizontalVelocity({
 		vx = vx,
 		vz = vz,
 		forwardInput = 0,
@@ -137,7 +137,7 @@ assertNear(vz, 0, 1e-9, "coasting stop vz")
 	made the cursor path (a half-pressed key) behave differently from a keyboard
 	one; the clamp is gone and the value is asserted instead.
 ]=]
-local diagX, diagZ, diagSpeed = DoomMovementMath.computeWishVelocity(1, 1, 0, true, MovementConfig)
+local diagX, diagZ, diagSpeed = MovementMath.computeWishVelocity(1, 1, 0, true, MovementConfig)
 assertNear(diagSpeed * 13.2 / 35, 21.3438, 1e-3, "SR40 diagonal is 21.3438 mu/tic")
 assertNear(diagSpeed, 56.591, 1e-2, "SR40 is 56.59 studs/s")
 assertNear(diagSpeed / MovementConfig.RunForwardSpeed, 1.2806, 1e-3, "SR40 is +28.06% over running")
@@ -145,7 +145,7 @@ assertNear(diagSpeed, MovementConfig.MaxRunDiagonalSpeed, 1e-6, "diagonal matche
 assert(diagSpeed > MovementConfig.RunForwardSpeed, "diagonal is faster than forward")
 
 -- The straight-line run stays exactly 16.6667 mu/tic.
-local _, _, straightSpeed = DoomMovementMath.computeWishVelocity(1, 0, 0, true, MovementConfig)
+local _, _, straightSpeed = MovementMath.computeWishVelocity(1, 0, 0, true, MovementConfig)
 assertNear(straightSpeed, 44.1919, 1e-3, "straight run is 44.19 studs/s")
 assertNear(straightSpeed, 583.3333 / 13.2, 1e-3, "straight run is 16.6667 mu/tic")
 
@@ -162,12 +162,12 @@ assert(21.3438 / math.sqrt(2) < 30, "SR40 keeps each axis under MAXMOVE")
 
 -- Test 4: Wall sliding at 45 degrees preserves tangential speed, removes normal component
 local invSqrt2 = 1 / math.sqrt(2)
-local slideX, slideZ = DoomMovementMath.clipVelocityAgainstWall(0, -30, invSqrt2, invSqrt2)
+local slideX, slideZ = MovementMath.clipVelocityAgainstWall(0, -30, invSqrt2, invSqrt2)
 assertNear(slideX, 15, 1e-6, "wall slide 45deg X")
 assertNear(slideZ, -15, 1e-6, "wall slide 45deg Z")
 
 -- Test 5: Pitch clamping and yaw wrapping
-local yaw, pitch = DoomMovementMath.applyMouseLook(
+local yaw, pitch = MovementMath.applyMouseLook(
 	0, 0, 0, -100000,
 	CameraConfig.SensitivityX, CameraConfig.SensitivityY, CameraConfig.InvertY,
 	CameraConfig.MinPitchDeg, CameraConfig.MaxPitchDeg
@@ -175,7 +175,7 @@ local yaw, pitch = DoomMovementMath.applyMouseLook(
 assertNear(pitch, math.rad(CameraConfig.MaxPitchDeg), 1e-9, "pitch upper clamp")
 assertNear(yaw, 0, 1e-9, "yaw unchanged on vertical mouse delta")
 
-local _, lowPitch = DoomMovementMath.applyMouseLook(
+local _, lowPitch = MovementMath.applyMouseLook(
 	0, 0, 0, 100000,
 	CameraConfig.SensitivityX, CameraConfig.SensitivityY, CameraConfig.InvertY,
 	CameraConfig.MinPitchDeg, CameraConfig.MaxPitchDeg
@@ -185,7 +185,7 @@ assertNear(lowPitch, math.rad(CameraConfig.MinPitchDeg), 1e-9, "pitch lower clam
 -- Test 6: Nerfed Quake AirAccelerate curves trajectory and respects MaxAirSpeed
 local airVx, airVz = 0, -MovementConfig.RunForwardSpeed
 for _ = 1, 60 do
-	airVx, airVz = DoomMovementMath.stepHorizontalVelocity({
+	airVx, airVz = MovementMath.stepHorizontalVelocity({
 		vx = airVx,
 		vz = airVz,
 		forwardInput = 0,
@@ -211,7 +211,7 @@ local function assertNear(actual, expected, eps, label)
 end
 
 local C = MovementConfig
-local M = DoomMovementMath
+local M = MovementMath
 local S = ScaleConfig
 
 ----------------------------------------------------------------------
@@ -1204,7 +1204,7 @@ local function assertNear(actual, expected, eps, label)
 	end
 end
 
-local M = DoomMovementMath
+local M = MovementMath
 local parkour = MovementProfiles.get("CS_PARKOUR")
 local campaign = MovementProfiles.get("RETRO_CAMPAIGN")
 local DT = 1 / parkour.SimulationRate
@@ -1743,7 +1743,7 @@ return "12 goldsrc invariants"
 	const suites = [
 
 
-		["DoomMovementMath", movementTests],
+		["MovementMath", movementTests],
 		["Physics", physicsTests],
 		["MovementProfiles", profileTests],
 		["R6Geometry", r6GeometryTests],

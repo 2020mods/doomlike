@@ -1,7 +1,7 @@
 // Structural checks for the Rojo project that the Luau compile check cannot see.
 //
 // Background: two Studio reports showed the client failing with
-//   "DoomMovementMath module ... is missing required functions"
+//   "MovementMath module ... is missing required functions"
 // and
 //   "attempt to call a nil value" in FirstPersonCameraController.
 // Both were Rojo sync problems -- files that exist in the repo but never reached

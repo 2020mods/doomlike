@@ -108,7 +108,7 @@ function SinglePartBody.Apply(
 	end
 
 	local existing = character:FindFirstChild(BODY_NAME)
-	if existing and existing:IsA("BasePart") and existing:GetAttribute("DoomlikeBody") then
+	if existing and existing:IsA("BasePart") and existing:GetAttribute("GodlikeBody") then
 		-- Already converted (e.g. a second AttachCharacter call on respawn).
 		self._character = character
 		self._body = existing
@@ -154,7 +154,7 @@ function SinglePartBody.Apply(
 	body.TopSurface = Enum.SurfaceType.Smooth
 	body.BottomSurface = Enum.SurfaceType.Smooth
 	body.Parent = character
-	body:SetAttribute("DoomlikeBody", true)
+	body:SetAttribute("GodlikeBody", true)
 	table.insert(self._createdParts, body)
 
 	-- 3. Rig everything to the body so the rig still follows it visually. The
@@ -226,7 +226,7 @@ function SinglePartBody.Restore(self: InternalSinglePartBody)
 	local character = self._character
 	if character then
 		local body = character:FindFirstChild("HumanoidRootPart")
-		if body and body:IsA("BasePart") and body:GetAttribute("DoomlikeBody") then
+		if body and body:IsA("BasePart") and body:GetAttribute("GodlikeBody") then
 			local original = character:FindFirstChild("OriginalRoot")
 			if original and original:IsA("BasePart") then
 				original.Name = "HumanoidRootPart"

@@ -23,16 +23,15 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
 
-local sharedRoot = ReplicatedStorage:WaitForChild("DoomlikeShared")
+local sharedRoot = ReplicatedStorage:WaitForChild("GodlikeShared")
 local CameraConfig = require(sharedRoot:WaitForChild("config"):WaitForChild("CameraConfig"))
-local DoomMovementMath =
-	require(sharedRoot:WaitForChild("movement"):WaitForChild("DoomMovementMath"))
+local MovementMath = require(sharedRoot:WaitForChild("movement"):WaitForChild("MovementMath"))
 
 assert(
-	type(DoomMovementMath) == "table"
-		and type(DoomMovementMath.wrapAngleRadians) == "function"
-		and type(DoomMovementMath.applyMouseLook) == "function",
-	"DoomMovementMath module in ReplicatedStorage.DoomlikeShared.movement is missing required functions (check that it is not empty in Studio)."
+	type(MovementMath) == "table"
+		and type(MovementMath.wrapAngleRadians) == "function"
+		and type(MovementMath.applyMouseLook) == "function",
+	"MovementMath module in ReplicatedStorage.GodlikeShared.movement is missing required functions (check that it is not empty in Studio)."
 )
 
 local RENDER_STEP_NAME = "DoomlikeFirstPersonCamera"
@@ -224,7 +223,7 @@ function FirstPersonCameraController.AttachCharacter(
 
 	-- Align the initial yaw with the spawn facing direction; reset pitch to level.
 	local _, initialYaw, _ = rootPart.CFrame:ToOrientation()
-	self._yaw = DoomMovementMath.wrapAngleRadians(initialYaw)
+	self._yaw = MovementMath.wrapAngleRadians(initialYaw)
 	self._pitch = 0
 
 	self:_applyCharacterTransparency(character, 1)
@@ -286,7 +285,7 @@ function FirstPersonCameraController.StepLook(
 		return
 	end
 
-	self._yaw, self._pitch = DoomMovementMath.applyMouseLook(
+	self._yaw, self._pitch = MovementMath.applyMouseLook(
 		self._yaw,
 		self._pitch,
 		deltaX,
@@ -308,7 +307,7 @@ function FirstPersonCameraController.GetPitch(self: InternalCameraController): n
 end
 
 function FirstPersonCameraController.SetYaw(self: InternalCameraController, yaw: number)
-	self._yaw = DoomMovementMath.wrapAngleRadians(yaw)
+	self._yaw = MovementMath.wrapAngleRadians(yaw)
 end
 
 --[=[
@@ -376,13 +375,13 @@ function FirstPersonCameraController._onRenderStep(self: InternalCameraControlle
 	-- spline between them during the 0.4 s duck. Reading one attribute keeps the
 	-- camera in the head through all three states. The body-height ratio is the
 	-- fallback for the frame before the first simulation step has run.
-	local eyeOffset = rootPart:GetAttribute("DoomlikeEyeOffsetStuds")
+	local eyeOffset = rootPart:GetAttribute("GodlikeEyeOffsetStuds")
 	local bodyHeight = rootPart.Size.Y
 	local eyePosition
 	if typeof(eyeOffset) == "number" then
 		eyePosition = rootPart.Position + Vector3.new(0, eyeOffset, 0)
 	else
-		local eyeRatio = rootPart:GetAttribute("DoomlikeEyeRatio")
+		local eyeRatio = rootPart:GetAttribute("GodlikeEyeRatio")
 		if typeof(eyeRatio) ~= "number" then
 			eyeRatio = 64 / 72
 		end

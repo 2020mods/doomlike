@@ -11,8 +11,8 @@
 # ЧАСТЬ 1. Убрать лишнее
 
 Всё, что ниже, Rojo **не удалит сам**: он владеет только
-`ReplicatedStorage.DoomlikeShared`, `ServerScriptService.DoomlikeServer` и
-`StarterPlayer.StarterCharacterScripts.DoomlikeClient`. Всё остальное — ваше, и
+`ReplicatedStorage.GodlikeShared`, `ServerScriptService.GodlikeServer` и
+`StarterPlayer.StarterCharacterScripts.GodlikeClient`. Всё остальное — ваше, и
 если оно осталось от прошлых версий, оно работает **вместе** с новым кодом и
 ломает его.
 
@@ -25,44 +25,44 @@
 
 1. В Explorer нажмите на **`StarterPlayer`**, разверните.
 2. Найдите **`StarterPlayerScripts`**.
-3. Если внутри есть **`DoomlikeClient`** — **правый клик → Delete**.
+3. Если внутри есть **`GodlikeClient`** — **правый клик → Delete**.
 4. Убедитесь, что осталось **только**:
 
 ```
 StarterPlayer
 ├── StarterCharacterScripts
-│   └── DoomlikeClient      ← единственная копия, отсюда
-└── StarterPlayerScripts    ← пустая или без DoomlikeClient
+│   └── GodlikeClient      ← единственная копия, отсюда
+└── StarterPlayerScripts    ← пустая или без GodlikeClient
 ```
 
 > **Почему:** две копии = два контроллера движения и две камеры на одного
 > персонажа. Они пишут позицию по очереди, и это выглядит как «дёргается и
 > застревает». Это самая частая причина «ужасной физики» именно в старом place.
 
-## 1.2. Удалить старый `DoomlikeServer` и `DoomlikeShared`
+## 1.2. Удалить старый `GodlikeServer` и `GodlikeShared`
 
 Если раньше вы копировали эти папки руками, то теперь их **две** — ручная и
 пришедшая от Rojo. Скрипты запускаются дважды.
 
 **Что делать:**
 
-1. `ServerScriptService` → если там есть **`DoomlikeServer`** — удалить.
-2. `ReplicatedStorage` → если там есть **`DoomlikeShared`** — удалить.
+1. `ServerScriptService` → если там есть **`GodlikeServer`** — удалить.
+2. `ReplicatedStorage` → если там есть **`GodlikeShared`** — удалить.
 3. Нажмите в Rojo-плагине **Connect** (или Disconnect → Connect).
 4. Rojo создаст их заново, по одному экземпляру:
 
 ```
 ReplicatedStorage
-└── DoomlikeShared              ← 1 штука
+└── GodlikeShared              ← 1 штука
 
 ServerScriptService
-└── DoomlikeServer              ← 1 штука
+└── GodlikeServer              ← 1 штука
     ├── config
     ├── gameplay
     └── world
 ```
 
-> **Почему:** дубликат `DoomlikeShared` даёт «модуль пустой» — код требует
+> **Почему:** дубликат `GodlikeShared` даёт «модуль пустой» — код требует
 > случайную из двух копий. Это было в отчётах раньше.
 
 ## 1.3. Удалить остатки прошлых версий
@@ -92,14 +92,14 @@ ServerScriptService
 3. Должно найтись **ровно столько**:
 
 ```
-DoomlikeShared                  (ReplicatedStorage)
-DoomlikeServer                  (ServerScriptService)
-DoomlikeClient                  (StarterPlayer.StarterCharacterScripts)
+GodlikeShared                  (ReplicatedStorage)
+GodlikeServer                  (ServerScriptService)
+GodlikeClient                  (StarterPlayer.StarterCharacterScripts)
 DoomlikeTestArena               (Workspace)      ← появится после Play
 DoomlikeMovementDebugHud        (PlayerGui, во время игры)
 ```
 
-Если `DoomlikeClient` встречается **дважды** — вернитесь к 1.1.
+Если `GodlikeClient` встречается **дважды** — вернитесь к 1.1.
 
 ---
 
@@ -351,7 +351,7 @@ step-up не ограничен, это баг.
    ```
    StarterPlayer
    ├── StarterCharacterScripts
-   │   └── DoomlikeClient
+   │   └── GodlikeClient
    └── StarterPlayerScripts
    ```
 3. **Одну фразу**: что именно не так. Например: «лестница не поднимает»,
@@ -372,7 +372,7 @@ step-up не ограничен, это баг.
 | Прохожу сквозь стены | Тело без коллизии | `[FAIL] body does NOT collide` |
 | Застреваю в углах, ноги цепляют ступени | Тело не заменено | `[FAIL] body was NOT converted` |
 | Дёргается, трясётся у стен | Adaptive stepping | Workspace.PhysicsSteppingMethod = Fixed |
-| Странные скачки позиции | Два контроллера | `[FAIL] OLD copy of DoomlikeClient` |
+| Странные скачки позиции | Два контроллера | `[FAIL] OLD copy of GodlikeClient` |
 | Лестница не совпадает с физикой | Старая арена | `[FAIL] arena is from an OLDER build` |
 | Вижу сквозь стены сверху | Камера выше тела | `[FAIL] camera is ABOVE the body` |
 | «модуль пустой», nil value | Две копии Shared | Часть 1.2 |
@@ -384,18 +384,18 @@ step-up не ограничен, это баг.
 
 | Экземпляр | Класс | Что делает |
 |---|---|---|
-| `StarterPlayer.StarterCharacterScripts.DoomlikeClient` | LocalScript | Запускает всё клиентское, печатает самопроверку |
-| `…/DoomlikeClient/movement/DoomMovementController` | ModuleScript | Физика движения, шаг, прыжок, смена режима |
-| `…/DoomlikeClient/movement/SinglePartBody` | ModuleScript | Превращает R6 в одну коробку |
-| `…/DoomlikeClient/movement/R6BodyCollider` | ModuleScript | Старый путь (не используется, оставлен для отката) |
-| `…/DoomlikeClient/camera/FirstPersonCameraController` | ModuleScript | Камера от первого лица |
-| `…/DoomlikeClient/ui/*` | ModuleScript | HUD, таблица, автокарта |
-| `ServerScriptService.DoomlikeServer/config/PhysicsRuntime` | Script | Гравитация и Fixed stepping на сервере |
-| `ServerScriptService.DoomlikeServer/world/TestArenaBuilder` | Script | Строит арену (со штампом сборки) |
-| `ServerScriptService.DoomlikeServer/gameplay/PlaytimeTracker` | Script | Атрибут `PlaytimeSeconds` |
-| `ReplicatedStorage.DoomlikeShared/config/*` | ModuleScript | Все числа: масштаб, скорости, камера |
-| `ReplicatedStorage.DoomlikeShared/movement/*` | ModuleScript | Чистая математика движения (без Roblox API) |
-| `ReplicatedStorage.DoomlikeShared/data/*` | ModuleScript | Оружие, враги, уровни, сложности |
+| `StarterPlayer.StarterCharacterScripts.GodlikeClient` | LocalScript | Запускает всё клиентское, печатает самопроверку |
+| `…/GodlikeClient/movement/GoldSrcController` | ModuleScript | Физика движения, шаг, прыжок, смена режима |
+| `…/GodlikeClient/movement/SinglePartBody` | ModuleScript | Превращает R6 в одну коробку |
+| `…/GodlikeClient/movement/R6BodyCollider` | ModuleScript | Старый путь (не используется, оставлен для отката) |
+| `…/GodlikeClient/camera/FirstPersonCameraController` | ModuleScript | Камера от первого лица |
+| `…/GodlikeClient/ui/*` | ModuleScript | HUD, таблица, автокарта |
+| `ServerScriptService.GodlikeServer/config/PhysicsRuntime` | Script | Гравитация и Fixed stepping на сервере |
+| `ServerScriptService.GodlikeServer/world/TestArenaBuilder` | Script | Строит арену (со штампом сборки) |
+| `ServerScriptService.GodlikeServer/gameplay/PlaytimeTracker` | Script | Атрибут `PlaytimeSeconds` |
+| `ReplicatedStorage.GodlikeShared/config/*` | ModuleScript | Все числа: масштаб, скорости, камера |
+| `ReplicatedStorage.GodlikeShared/movement/*` | ModuleScript | Чистая математика движения (без Roblox API) |
+| `ReplicatedStorage.GodlikeShared/data/*` | ModuleScript | Оружие, враги, уровни, сложности |
 
 # Приложение В. Что изменилось в этой правке кода
 

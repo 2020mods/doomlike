@@ -1,4 +1,4 @@
-# Two-mode Movement Place (`doomlike`)
+# Two-mode Movement Place (`godlike`)
 
 A standalone Roblox **R6** place with **two playable modes** that share one math core, one fixed-step integrator, one camera and one collision layer:
 
@@ -56,12 +56,12 @@ Names for the retro campaign are the **project's own**; this place is not a port
 - `default.project.json` — Rojo project mapping.
 - `src/shared/config/MovementConfig.luau` — Tunable movement, friction, strafe, diagonal, air, and collision parameters (Roblox studs and studs/s).
 - `src/shared/config/CameraConfig.luau` — Mouse sensitivity, FOV, pitch limits, and optional view bobbing (disabled by default).
-- `src/shared/movement/DoomMovementMath.luau` — Pure Luau movement, wall-sliding, and mouse-look math (frame-rate independent).
+- `src/shared/movement/MovementMath.luau` — Pure Luau movement, wall-sliding, and mouse-look math (frame-rate independent).
 - `src/client/camera/FirstPersonCameraController.luau` — Direct first-person free-look camera (zero roll, no smoothing, respawn/focus/UI safe).
-- `src/client/movement/DoomMovementController.luau` — Custom horizontal movement controller overriding default `Humanoid` locomotion.
+- `src/client/movement/GoldSrcController.luau` — Custom horizontal movement controller overriding default `Humanoid` locomotion.
 - `src/client/ui/MovementDebugHud.luau` — Toggleable (`F3`) telemetry HUD for tuning feel.
 - `src/client/ui/CustomLeaderboard.luau` — Custom `PLAYER` / `PLAYTIME` leaderboard replacing the Roblox player list.
-- `src/client/ui/DoomAutomap.luau` — DOOM II-style vector automap on `Backquote`.
+- `src/client/ui/Automap.luau` — DOOM II-style vector automap on `Backquote`.
 - `src/client/ClientBootstrap.client.luau` — Single client entrypoint managing every controller lifecycle.
 
 ### Data layer (single source of truth)
@@ -150,9 +150,9 @@ in Roblox.
 
 ## Studio Mapping (Manual or Rojo)
 
-- `src/shared` -> `ReplicatedStorage.DoomlikeShared`
-- `src/server` -> `ServerScriptService.DoomlikeServer`
-- `src/client` -> `StarterPlayer.StarterCharacterScripts.DoomlikeClient`
+- `src/shared` -> `ReplicatedStorage.GodlikeShared`
+- `src/server` -> `ServerScriptService.GodlikeServer`
+- `src/client` -> `StarterPlayer.StarterCharacterScripts.GodlikeClient`
 
 ## Default Controls
 

@@ -1,4 +1,4 @@
-# Полный гайд: как починить физику в place `doomlike`
+# Полный гайд: как починить физику в place `godlike`
 
 > Документ для человека, который открывает place в Roblox Studio. Всё, что можно
 > было сделать кодом, уже сделано и лежит в репозитории. Здесь — что настроить
@@ -14,7 +14,7 @@
 
 | # | Проблема | Как чинили |
 |---|---|---|
-| 1 | `Humanoid.EvaluateStateMachine` **не был выключен**. Humanoid продолжал применять свою физику, сенсоры и правку `CanCollide` между нашими записями скорости. | Выключили в `DoomMovementController` на спавне. |
+| 1 | `Humanoid.EvaluateStateMachine` **не был выключен**. Humanoid продолжал применять свою физику, сенсоры и правку `CanCollide` между нашими записями скорости. | Выключили в `GoldSrcController` на спавне. |
 | 2 | Тело — **шесть сваренных деталей**. Даже с выключенным Humanoid движок считает столкновения каждой из них: ноги цепляются за ступеньки, руки застревают в углах, а невидимый root внутри торса сбивает все проверки высоты. | `SinglePartBody`: одна деталь-коробка 2.42 × 5.45 × 2.42 студа (GoldSrc-хулл 32×72×32). |
 
 Это ровно то, как устроены Quake и GoldSrc: игрок — **один AABB**, движение
@@ -26,11 +26,11 @@
 
 ### 1.1. Пересобрать place целиком
 
-Пустой `DoomMovementMath` и nil-вызовы на скриншотах — это **рассинхрон Rojo**, а
+Пустой `MovementMath` и nil-вызовы на скриншотах — это **рассинхрон Rojo**, а
 не ошибка кода. Поэтому:
 
 1. Закрыть place.
-2. `rojo build default.project.json -o doomlike.rbxlx` (или `rojo serve` + подключиться).
+2. `rojo build default.project.json -o godlike.rbxlx` (или `rojo serve` + подключиться).
 3. Открыть **свежий** файл. Не «Sync» поверх старого place.
 
 Проверить в Explorer, что клиентский код лежит здесь:
@@ -38,10 +38,10 @@
 ```
 StarterPlayer
 └── StarterCharacterScripts
-    └── DoomlikeClient          ← .client.luau
+    └── GodlikeClient          ← .client.luau
         ├── camera
         ├── movement
-        │   ├── DoomMovementController
+        │   ├── GoldSrcController
         │   ├── R6BodyCollider
         │   └── SinglePartBody
         └── ui
@@ -78,7 +78,7 @@ StarterPlayer
 1. F5 (Play).
 2. В Explorer: `Workspace → <ваш ник>`.
 3. Ожидаемо:
-   - есть деталь **`HumanoidRootPart`** с атрибутом `DoomlikeBody = true`;
+   - есть деталь **`HumanoidRootPart`** с атрибутом `GodlikeBody = true`;
    - рядом лежит **`OriginalRoot`** (бывший R6-root), прозрачный;
    - у всех старых частей (`Torso`, `Left Leg`, …) `CanCollide = false`;
    - нет детали `DoomlikeMovementHull`.
@@ -190,7 +190,7 @@ print(c.HumanoidRootPart.Anchored)      -- ожидаем false
 |---|---|---|
 | Прыжок низкий, «как приклеен» | `Workspace.Gravity` = 196.2 | `print(workspace.Gravity)` |
 | Персонаж проходит сквозь стены | Тело `CanCollide = false`, либо два коллайдера | `HumanoidRootPart.CanCollide`, наличие `DoomlikeMovementHull` |
-| Залипает в углах | Не тот коллайдер (R6 остался) | Атрибут `DoomlikeBody` на root |
+| Залипает в углах | Не тот коллайдер (R6 остался) | Атрибут `GodlikeBody` на root |
 | Камера внутри головы/тела | Кэш root в камере или `EyeHeightOffset` | `EyeHeightOffset` должен быть < 2.73 |
 | Дёргается / трясётся | Два источника правды: Humanoid + контроллер | `EvaluateStateMachine` = false |
 | Ступеньки не работают | Проба не достаёт / `MaxStepHeight` не тот | 2.0 и 1.364 соответственно |
@@ -273,7 +273,7 @@ Quake и GoldSrc держат игрока как один AABB 32×72×32 юн�
 ## 7. Контрольный список перед следующим отчётом
 
 - [ ] Place собран заново из `default.project.json`
-- [ ] `HumanoidRootPart` имеет атрибут `DoomlikeBody`
+- [ ] `HumanoidRootPart` имеет атрибут `GodlikeBody`
 - [ ] `Humanoid.EvaluateStateMachine == false`
 - [ ] `workspace.Gravity == 60.606`
 - [ ] Прыжок поднимает примерно на 2 ступеньки (2.5 студа)

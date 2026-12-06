@@ -1,7 +1,7 @@
 --!strict
 
 --[=[
-	Client entrypoint placed in StarterPlayer.StarterCharacterScripts.DoomlikeClient.
+	Client entrypoint placed in StarterPlayer.StarterCharacterScripts.GodlikeClient.
 	Automatically starts with each spawned character (including a custom R6
 	StarterCharacter) and cleans up all controllers on respawn via script.Destroying.
 
@@ -9,7 +9,7 @@
 	-----------
 	Studio reports in the wild have shown two failure modes that look identical to
 	"the game is broken but the code is fine":
-	  * `DoomMovementMath module ... is missing required functions` -- the module
+	  * `MovementMath module ... is missing required functions` -- the module
 	    reached the client EMPTY, which is a Rojo sync problem, not a code problem.
 	  * `attempt to call a nil value` inside a controller -- the same thing, caught
 	    further away from the cause.
@@ -83,10 +83,10 @@ end
 
 -- Shared modules first: a failure here is always a sync problem, so we stop
 -- before building controllers that cannot work.
-local sharedRoot = ReplicatedStorage:FindFirstChild("DoomlikeShared")
+local sharedRoot = ReplicatedStorage:FindFirstChild("GodlikeShared")
 if not sharedRoot then
 	warn(
-		"[Doomlike] ReplicatedStorage.DoomlikeShared is missing entirely. Re-sync the Rojo project; default.project.json must map src/shared there."
+		"[Doomlike] ReplicatedStorage.GodlikeShared is missing entirely. Re-sync the Rojo project; default.project.json must map src/shared there."
 	)
 	return
 end
@@ -96,7 +96,7 @@ local configFolder = sharedRoot:FindFirstChild("config")
 local movementFolder = sharedRoot:FindFirstChild("movement")
 if not configFolder or not movementFolder then
 	warn(
-		"[Doomlike] DoomlikeShared is missing its `config` or `movement` folder. Re-sync the Rojo project."
+		"[Doomlike] GodlikeShared is missing its `config` or `movement` folder. Re-sync the Rojo project."
 	)
 	return
 end
@@ -104,14 +104,14 @@ end
 local MovementConfig =
 	requireModule(configFolder, "MovementConfig", { "FixedStepHz", "MaxStepHeight" })
 local MovementProfiles = requireModule(configFolder, "MovementProfiles", { "get", "validate" })
-local DoomMovementMath = requireModule(movementFolder, "DoomMovementMath", {
+local MovementMath = requireModule(movementFolder, "MovementMath", {
 	"stepMode",
 	"stepGoldSrcGround",
 	"stepGoldSrcAir",
 	"computeWishVelocity",
 })
 
-if not MovementConfig or not MovementProfiles or not DoomMovementMath then
+if not MovementConfig or not MovementProfiles or not MovementMath then
 	warn(
 		"[Doomlike] Client aborted because shared movement modules did not load. See the warnings above."
 	)
@@ -120,14 +120,14 @@ end
 
 local FirstPersonCameraController =
 	requireModule(clientRoot:WaitForChild("camera"), "FirstPersonCameraController", { "new" })
-local DoomMovementController =
-	requireModule(clientRoot:WaitForChild("movement"), "DoomMovementController", { "new" })
+local GoldSrcController =
+	requireModule(clientRoot:WaitForChild("movement"), "GoldSrcController", { "new" })
 local MovementDebugHud = requireModule(clientRoot:WaitForChild("ui"), "MovementDebugHud", { "new" })
 local CustomLeaderboard =
 	requireModule(clientRoot:WaitForChild("ui"), "CustomLeaderboard", { "new" })
-local DoomAutomap = requireModule(clientRoot:WaitForChild("ui"), "DoomAutomap", { "new" })
+local Automap = requireModule(clientRoot:WaitForChild("ui"), "Automap", { "new" })
 
-if not FirstPersonCameraController or not DoomMovementController then
+if not FirstPersonCameraController or not GoldSrcController then
 	warn(
 		"[Doomlike] Client aborted because a controller module did not load. See the warnings above."
 	)
@@ -140,7 +140,7 @@ end
 	so look and movement can never drift apart.
 ]=]
 local cameraController = FirstPersonCameraController.new()
-local movementController = DoomMovementController.new()
+local movementController = GoldSrcController.new()
 movementController:SetLookSink(cameraController)
 movementController:SetStateCallback(function(horizontalSpeed: number, isGrounded: boolean)
 	cameraController:SetMovementState(horizontalSpeed, isGrounded)
@@ -176,8 +176,8 @@ local debugHud = if MovementDebugHud
 	else nil
 
 local leaderboard = if CustomLeaderboard then CustomLeaderboard.new() else nil
-local automap = if DoomAutomap
-	then DoomAutomap.new(function(): BasePart?
+local automap = if Automap
+	then Automap.new(function(): BasePart?
 		local root = (character :: Model):FindFirstChild("HumanoidRootPart")
 		return if root and root:IsA("BasePart") then root else nil
 	end, function(): number
@@ -291,12 +291,12 @@ local function runSelfCheck()
 	--    Rojo does not delete it, because it is no longer in the project tree.
 	--    Two copies = two movement controllers and two cameras per character.
 	local staleSp = StarterPlayer:FindFirstChild("StarterPlayerScripts")
-	local staleClient = staleSp and staleSp:FindFirstChild("DoomlikeClient")
+	local staleClient = staleSp and staleSp:FindFirstChild("GodlikeClient")
 	local playerScripts = Players.LocalPlayer:FindFirstChild("PlayerScripts")
-	local runtimeStale = playerScripts and playerScripts:FindFirstChild("DoomlikeClient")
+	local runtimeStale = playerScripts and playerScripts:FindFirstChild("GodlikeClient")
 	if staleClient or runtimeStale then
 		fail(
-			"an OLD copy of DoomlikeClient is in StarterPlayer.StarterPlayerScripts",
+			"an OLD copy of GodlikeClient is in StarterPlayer.StarterPlayerScripts",
 			"delete it. The client must live ONLY in StarterCharacterScripts; two copies run two controllers and two cameras at once"
 		)
 	else
@@ -329,7 +329,7 @@ local function runSelfCheck()
 	--    constant.
 	local root = char:FindFirstChild("HumanoidRootPart")
 	local activeProfile = MovementProfiles.get(movementController:GetProfileId() :: any)
-	if root and root:IsA("BasePart") and root:GetAttribute("DoomlikeBody") then
+	if root and root:IsA("BasePart") and root:GetAttribute("GodlikeBody") then
 		pass(
 			string.format(
 				"body is ONE part: %.2f x %.2f x %.2f studs, CanCollide = %s",
@@ -423,7 +423,7 @@ local function runSelfCheck()
 	if not arena then
 		fail(
 			"Workspace.DoomlikeTestArena was not built",
-			"ServerScriptService.DoomlikeServer.world.TestArenaBuilder did not run; check Output for its error"
+			"ServerScriptService.GodlikeServer.world.TestArenaBuilder did not run; check Output for its error"
 		)
 	elseif arena:GetAttribute("BuildStamp") ~= "2026-12-05/one-part-body" then
 		fail(
