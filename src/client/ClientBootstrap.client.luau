@@ -324,8 +324,11 @@ local function runSelfCheck()
 		pass("no default Baseplate over the arena")
 	end
 
-	-- 6. One-part body.
+	-- 6. One-part body. Its HEIGHT is family-specific now (56 units campaign,
+	--    72 parkour), so check it against the active profile rather than a
+	--    constant.
 	local root = char:FindFirstChild("HumanoidRootPart")
+	local activeProfile = MovementProfiles.get(movementController:GetProfileId() :: any)
 	if root and root:IsA("BasePart") and root:GetAttribute("DoomlikeBody") then
 		pass(
 			string.format(
@@ -336,6 +339,20 @@ local function runSelfCheck()
 				tostring(root.CanCollide)
 			)
 		)
+		if activeProfile then
+			local expectedHeight = activeProfile.StandingHullStuds.height
+			if math.abs(root.Size.Y - expectedHeight) > 0.05 then
+				fail(
+					string.format(
+						"body height %.2f does not match profile %s (%.2f)",
+						root.Size.Y,
+						activeProfile.Id,
+						expectedHeight
+					),
+					"the body was built for a different profile; press M twice to re-apply, or respawn"
+				)
+			end
+		end
 		if not root.CanCollide then
 			fail(
 				"the body does NOT collide",

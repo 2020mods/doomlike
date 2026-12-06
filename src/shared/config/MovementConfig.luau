@@ -91,7 +91,7 @@ export type MovementConfigType = {
 	AirWishSpeedCap: number,
 	MaxAirSpeed: number,
 	AirFrictionPerTick: number,
-	QuakeWishSpeedStuds: number,
+	QuakeAirAddSpeedCapStuds: number,
 
 	-- Fixed simulation step (spec 3.4).
 	FixedStepHz: number,
@@ -176,17 +176,26 @@ local WALK_DIAGONAL_MU_PER_TICK =
 	math.sqrt((8 + 1 / 3) ^ 2 + (8 + 1 / 3) ^ 2 * WALK_STRAFE_RATIO ^ 2)
 
 --[=[
-	Quake constants mapped onto our run speed (see ScaleConfig for the rationale):
-	320 Quake units/s == one full ground run speed, so
-	  QuakeUnitsPerStud = 320 / run_speed_studs
-	  add-speed cap 30 u/s -> 30 * studs_per_quake_unit
+	Air model constants, in real Quake units. A Quake unit is a map unit here
+	(see ScaleConfig): 1 u = 1/13.2 stud.
+
+	The addspeed cap is the real Quake 30 u/s, NOT a 30/320 ratio of our run
+	speed. Two reasons, both tested:
+
+	  1. Scaling the ratio onto DOOM's 583 mu/s run gives a 4.14 studs/s cap,
+	     which is below the campaign's 44.2 studs/s ground speed, so it can never
+	     add anything -- air-strafing did nothing in the campaign;
+	  2. GoldSrc uses an absolute 30 u/s cap against a 250-320 u/s ground speed,
+	     so an absolute 30 is the faithful choice for the parkour family too.
+
+	30 u/s = 2.2727 studs/s. Speed gained per second in the air is therefore
+	about 23 studs/s in a perfect circle, against a 44 studs/s ground run: air
+	control is real but cannot replace ground speed, which is what DOOM and
+	GoldSrc both do.
 ]=]
-local QUAKE_REFERENCE_WISH_SPEED = 320
 local QUAKE_AIR_ACCELERATE = 10
 local QUAKE_ADD_SPEED_CAP_UNITS = 30
-local QUAKE_UNITS_PER_STUD = QUAKE_REFERENCE_WISH_SPEED / RUN_SPEED_STUDS
-local QUAKE_WISH_SPEED_STUDS = QUAKE_REFERENCE_WISH_SPEED / QUAKE_UNITS_PER_STUD
-local QUAKE_ADD_SPEED_CAP_STUDS = QUAKE_ADD_SPEED_CAP_UNITS / QUAKE_UNITS_PER_STUD
+local QUAKE_ADD_SPEED_CAP_STUDS = QUAKE_ADD_SPEED_CAP_UNITS / MU
 
 local MovementConfig: MovementConfigType = {
 	-- Classic DOOM simulation rate; used only to express per-tic constants.
@@ -212,6 +221,11 @@ local MovementConfig: MovementConfigType = {
 	MaxPlayerMove = 50,
 
 	DiagonalMode = "ClassicAdditive",
+	-- DOCUMENTED values, not clamps. DOOM never caps the combined diagonal; the
+	-- only clamp is MAXMOVE per axis (see MaxAirSpeed for the airborne one and
+	-- the profile's MaxVelocity for the ground one). Kept because the tests
+	-- assert SR40 against a named number instead of a magic constant, and
+	-- because a walk diagonal benefits MORE from the quirk (24/25 vs 40/50).
 	MaxRunDiagonalSpeed = RUN_DIAGONAL_MU_PER_TICK * TICRATE / MU,
 	MaxWalkDiagonalSpeed = WALK_DIAGONAL_MU_PER_TICK * TICRATE / MU,
 
@@ -223,25 +237,31 @@ local MovementConfig: MovementConfigType = {
 	-- Quake PM_AirAccelerate constants, scaled as documented in ScaleConfig.
 	AirAccelerate = QUAKE_AIR_ACCELERATE,
 	AirAddSpeedCap = QUAKE_ADD_SPEED_CAP_STUDS,
-	-- Cap applied to the wish speed used inside the formula. Quake uses the full
-	-- wish speed; it is exposed separately so it can be tuned without hiding it.
-	AirWishSpeedCap = QUAKE_WISH_SPEED_STUDS,
+	--[=[
+		Wish speed fed INTO PM_AirAccelerate. Quake uses the FULL wish speed here
+		and caps only the addspeed comparison. Setting this to 30 u/s as well would
+		clamp the push to 2.27 * 10 * dt, which with a 100 Hz step is 0.23
+		studs/s^2 -- an air-strafe that does nothing. It stays the run speed, so
+		the push equals the ground acceleration and the cap does its job.
+	]=]
+	AirWishSpeedCap = RUN_SPEED_STUDS,
 	--[=[
 		Emergency air speed limit ONLY, exactly as spec 3.3 requires: Quake does
 		not cap total air speed ("жёсткого капа общей скорости в воздухе нет,
 		кроме sv_maxvelocity как аварийного предела"). The growth from air-strafing
 		comes from the per-step addspeed cap above, not from a total-speed ceiling.
-		sv_maxvelocity = 2000 Quake units/s -> 2000/320 = 6.25x our run speed,
-		i.e. 303.8 studs/s: reachable only by deliberate long speed-jumping, and it
-		exists only to stop runaway values from physics glitches.
+		sv_maxvelocity is 2000 Quake units/s = 2000/13.2 = 151.5 studs/s: the same
+		number, in the same units, as the parkour profile. It is reachable only by
+		deliberate long speed-jumping and exists to stop runaway values from
+		physics glitches, not to shape normal play.
 	]=]
-	MaxAirSpeed = RUN_SPEED_STUDS * (2000 / QUAKE_REFERENCE_WISH_SPEED),
+	MaxAirSpeed = 2000 / MU,
 	-- Quake applies NO air friction (there is no friction call while airborne),
 	-- and adding any here measurably kills bunny-hop momentum: 0.998/tic would
 	-- bleed 6.8% of speed per second. The nerf this project wants is the hard
 	-- MaxAirSpeed ceiling above, not a drag term, so air friction is neutral.
 	AirFrictionPerTick = 1.0,
-	QuakeWishSpeedStuds = QUAKE_WISH_SPEED_STUDS,
+	QuakeAirAddSpeedCapStuds = QUAKE_ADD_SPEED_CAP_STUDS,
 
 	-- Fixed 120 Hz simulation: half a 60 FPS frame, so no frame ever needs more
 	-- than one or two physics steps and mouse deltas distribute evenly.

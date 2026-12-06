@@ -22,6 +22,8 @@ Two engine-level facts explain every movement complaint this project received:
 
 The design rationale is in **[docs/PHYSICS_FIX_GUIDE.md](docs/PHYSICS_FIX_GUIDE.md)**.
 
+**[docs/SPEC_AUDIT.md](docs/SPEC_AUDIT.md)** checks the specification itself against the Quake/GoldSrc/DOOM sources. Six statements in it were wrong (air-cap ratio, Quake unit scale, `sv_maxvelocity` applied to DOOM, one body size for both families, FOV, diagonal clamp) and each one produced a specific "the physics feels wrong" symptom even though the code was faithful to it.
+
 ### Gravity is owned by the project, and set on the client too
 
 The jump impulse is derived from **our** gravity (800 units/s² = 60.6 studs/s²), not Roblox's 196.2. If only the server set `Workspace.Gravity`, a client still running at 196.2 would apply the same impulse against 3.2× the pull and get a **0.33-stud hop** instead of the designed apex — which is exactly the "the jump is tiny" report. The controller therefore sets gravity on attach and re-asserts it every frame.

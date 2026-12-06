@@ -142,6 +142,10 @@ type InternalMovementController = MovementController & {
 	_bodyCollider: any,
 	_singlePartBody: any,
 	_profile: MovementProfiles.MovementProfile,
+	-- Root -> soles distance for the ACTIVE profile's body. Cached because the
+	-- body is rebuilt from the profile hull on every attach/profile change.
+	_feetOffset: number,
+	_bodyRadius: number,
 	_stepSeconds: number,
 	_setProfileInternal: (
 		self: InternalMovementController,
@@ -192,10 +196,6 @@ local STEP_PROBE_MIN_STEP = MovementConfig.StepProbeMinStep
 -- How far past the blocking face the downward probe looks for the tread. Must be
 -- shorter than the shallowest tread we expect to walk on (1.0 stud in the arena).
 local TREAD_CLEARANCE = 0.35
--- Standing clearance, measured from the soles to the top of the head. This must
--- NOT be derived from the root part: HumanoidRootPart is invisible and sits
--- inside the torso, so rays at root height pass through the Head.
-local R6_CLEARANCE = MovementConfig.ClearanceHeight
 
 function DoomMovementController.new(): MovementController
 	local raycastParams = RaycastParams.new()
@@ -343,16 +343,42 @@ function DoomMovementController.AttachCharacter(self: InternalMovementController
 		end)
 	end
 
+	--[=[
+		Body size follows the PROFILE, not one global constant.
+
+		The two families do not share a player box: DOOM's marine is 56 units tall
+		(radius 16), GoldSrc's hull is 72 (32x32). Building a fixed 72-unit body
+		for both made the campaign player 28.6% taller than the character the
+		campaign's speeds and step height were derived from, which is why
+		campaign steps felt like they were sized for the wrong person.
+
+		ScaleConfig.Body...() does the conversion, so a scale change still moves
+		the body with the model; MovementConfig keeps the 72-unit defaults for
+		anything that reads it before a profile is resolved.
+	]=]
 	if MovementConfig.SinglePartBody then
 		if not self._singlePartBody then
 			self._singlePartBody = SinglePartBody.new()
 		end
+		local hull = self._profile.StandingHullStuds
+		self._feetOffset = hull.height * 0.5
+		self._bodyRadius = hull.width * 0.5 + 0.06
 		local bodyPart = self._singlePartBody:Apply(character, {
-			Width = MovementConfig.BodyWidth,
-			Height = MovementConfig.BodyHeight,
-			Depth = MovementConfig.BodyDepth,
-			FeetOffset = MovementConfig.FeetOffset,
+			Width = hull.width,
+			Height = hull.height,
+			Depth = hull.width,
+			FeetOffset = self._feetOffset,
 		})
+		if bodyPart then
+			-- Eye position as a fraction of the body height, taken from the
+			-- ACTIVE family: 64/72 for the GoldSrc hull, 41/56 for the DOOM
+			-- marine. The camera reads this instead of a constant.
+			bodyPart:SetAttribute(
+				"DoomlikeEyeRatio",
+				if self._profile.Family == "DoomLike" then 41 / 56 else 64 / 72
+			)
+			bodyPart:SetAttribute("DoomlikeFamily", self._profile.Family)
+		end
 		if bodyPart then
 			-- From here on the body IS the root. Everything else in this module
 			-- works off a single part, exactly as a Quake player hull does.
@@ -489,7 +515,7 @@ function DoomMovementController._probeGrounded(
 ): boolean
 	local result = workspace:Spherecast(
 		rootPart.Position,
-		MovementConfig.CollisionRadius * 0.65,
+		self._bodyRadius * 0.65,
 		Vector3.new(0, -MovementConfig.GroundProbeDistance, 0),
 		self._raycastParams
 	)
@@ -545,7 +571,7 @@ function DoomMovementController._tryStepUp(
 	local dirZ = vz / speed
 	local dir = Vector3.new(dirX, 0, dirZ)
 
-	local feetY = rootPart.Position.Y - MovementConfig.FeetOffset
+	local feetY = rootPart.Position.Y - self._feetOffset
 	local probeDistance = MovementConfig.StepProbeDistance
 
 	local maxStep = MovementConfig.MaxStepHeight
@@ -663,7 +689,7 @@ function DoomMovementController._tryStepDown(
 		return nil
 	end
 
-	local feetY = rootPart.Position.Y - MovementConfig.FeetOffset
+	local feetY = rootPart.Position.Y - self._feetOffset
 	local origin = Vector3.new(rootPart.Position.X, feetY + 0.25, rootPart.Position.Z)
 	local snapDistance = MovementConfig.MaxStepHeight + 0.6
 
@@ -709,7 +735,7 @@ function DoomMovementController._resolveWallSlides(
 
 		local result = workspace:Spherecast(
 			rootPart.Position,
-			MovementConfig.CollisionRadius,
+			self._bodyRadius,
 			Vector3.new(dirX * probeDistance, 0, dirZ * probeDistance),
 			self._raycastParams
 		)
@@ -817,7 +843,7 @@ function DoomMovementController._simulateStep(
 	if profile.Family == "GoldSrcLike" and isGrounded and profile.EdgeFriction > 1 then
 		local speedNow = math.sqrt(self._vx * self._vx + self._vz * self._vz)
 		if speedNow > profile.EdgeFrictionMinSpeedStudsPerSecond then
-			local feet = rootPart.Position - Vector3.new(0, MovementConfig.FeetOffset, 0)
+			local feet = rootPart.Position - Vector3.new(0, self._feetOffset, 0)
 			local ahead = 0.55
 			local dirX = if speedNow > 0 then self._vx / speedNow else 0
 			local dirZ = if speedNow > 0 then self._vz / speedNow else 0
@@ -923,7 +949,7 @@ function DoomMovementController._simulateStep(
 	rootPart.CFrame = CFrame.new(targetPosition) * CFrame.Angles(0, yaw, 0)
 	rootPart.AssemblyAngularVelocity = Vector3.zero
 	if self._bodyCollider then
-		self._bodyCollider:Sync(rootPart, MovementConfig.FeetOffset)
+		self._bodyCollider:Sync(rootPart, self._feetOffset)
 	end
 end
 

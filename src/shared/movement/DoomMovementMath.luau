@@ -160,10 +160,6 @@ function DoomMovementMath.computeWishVelocity(
 	end
 
 	local strafeSpeed = if isRunning then params.RunStrafeSpeed else params.WalkStrafeSpeed
-	local maxDiagonalSpeed = if isRunning
-		then params.MaxRunDiagonalSpeed
-		else params.MaxWalkDiagonalSpeed
-
 	local localForward = fwd * forwardSpeed
 	local localStrafe = str * strafeSpeed
 
@@ -174,13 +170,26 @@ function DoomMovementMath.computeWishVelocity(
 			localStrafe /= inputMag
 		end
 	else
-		-- ClassicAdditive: combine both axes, then clamp to the SR40 ceiling.
-		local combinedMag = math.sqrt(localForward * localForward + localStrafe * localStrafe)
-		if combinedMag > maxDiagonalSpeed and combinedMag > 0 then
-			local scale = maxDiagonalSpeed / combinedMag
-			localForward *= scale
-			localStrafe *= scale
-		end
+		--[=[
+			ClassicAdditive: DOOM applies forward and strafe thrust to the X and Y
+			axes SEPARATELY and never normalises the result, so holding both keys
+			is faster than holding one. Forward thrust 50 and strafe thrust 40
+			settle at 16.6667 and 13.3333 mu/tic, and the diagonal is
+			sqrt(16.6667^2 + 13.3333^2) = 21.3438 mu/tic, which is +28.06%. That
+			is SR40.
+
+			The engine does NOT cap the combined vector. Its only clamp is
+			MAXMOVE = 30 mu/tic PER AXIS, applied before the move, and SR40's
+			15.09 mu/tic per axis is nowhere near it.
+
+			This used to scale the combined vector down whenever it exceeded the
+			documented SR40 value. It produced the right number for a full
+			keyboard diagonal, but it also clipped every intermediate input: an
+			analog/mouse-driven half press took a different path than a keyboard
+			one, and the diagonal direction got silently rotated toward 45
+			degrees. The clamp is removed; `maxDiagonalSpeed` is now only the
+			value the tests assert against.
+		]=]
 	end
 
 	local sinYaw = math.sin(yaw)
@@ -634,8 +643,9 @@ function DoomMovementMath.stepMode(
 		return { vx = nextVx, vz = nextVz, Model = "GoldSrcAir", wishSpeedRaw = wishSpeedRaw }
 	end
 
-	-- DoomLike keeps the verbatim Quake PM_AirAccelerate with the project's
-	-- relative 30/320 cap.
+	-- DoomLike keeps the verbatim Quake PM_AirAccelerate. The addspeed cap is the
+	-- absolute Quake 30 u/s (2.2727 studs), and the wish speed fed in is the full
+	-- run speed, exactly as `accelspeed = accel * wishspeed * dt` in Quake.
 	local result = DoomMovementMath.stepAirAccelerate(vx, vz, wishX, wishZ, {
 		ReferenceTickRate = 35,
 		RunForwardSpeed = profile.MaxSpeedStudsPerSecond,

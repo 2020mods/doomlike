@@ -117,14 +117,25 @@ local MovementProfiles: { [ProfileId]: MovementProfile } = {
 		GroundFriction = 0.90625,
 		StopSpeedStudsPerSecond = (1 / 16) * 35 * STUDS_PER_UNIT,
 		AirAccelerate = 10,
-		AirWishSpeedCapStudsPerSecond = (30 / 320) * DOOM_RUN_STUDS,
-		MaxVelocityStudsPerSecond = DOOM_RUN_STUDS * (2000 / 320),
+		-- Absolute Quake 30 u/s = 2.2727 studs, not a 30/320 ratio of the run
+		-- speed. See MovementConfig: the ratio left 4.14 studs/s of cap against a
+		-- 44.2 studs/s ground speed, so air-strafing could never add anything.
+		AirWishSpeedCapStudsPerSecond = studs(30),
+		-- Classic DOOM clamps each axis to MAXMOVE = 30 map units per tic, i.e.
+		-- 1050 u/s = 79.55 studs/s. This profile used sv_maxvelocity 2000 from
+		-- GoldSrc by mistake, which is 3646 studs/s -- 3.47x higher than the
+		-- clamp in the engine being emulated, so the campaign had no speed
+		-- ceiling at all.
+		MaxVelocityStudsPerSecond = studs(30 * 35),
 		GravityStudsPerSecondSquared = GRAVITY_STUDS,
 		-- 2.5 studs of z on 60.6 studs/s^2: ~0.574 s of air time and a ~25.4-stud
 		-- flat reach. Raised from 1.075 after a play-test: the smaller apex was
 		-- faithful to the unit conversion but read as "the jump does not work".
 		JumpVelocityStudsPerSecond = math.sqrt(2 * GRAVITY_STUDS * 2.5),
 		StepHeightStuds = studs(GOLDSRC_STEP),
+		-- DOOM marine: 32x32 box, 56 units tall (info.c MT_PLAYER). The body is
+		-- built from THIS, so the campaign player is the size its speeds and its
+		-- 18-unit step were derived for.
 		StandingHullStuds = { width = studs(32), height = studs(56) },
 		DuckingHullStuds = { width = studs(32), height = studs(36) },
 		EdgeFriction = 1,

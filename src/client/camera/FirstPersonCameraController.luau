@@ -53,6 +53,10 @@ export type CameraController = {
 
 type InternalCameraController = CameraController & {
 	_character: Model?,
+	-- Root -> eye distance. Recomputed from the body the movement controller
+	-- built: the campaign body is 56 units tall and the parkour body 72, and the
+	-- eye sits at a different fraction of each (DOOM viewheight 41, GoldSrc 64).
+	_eyeOffset: number,
 	_rootPart: BasePart?,
 	_humanoid: Humanoid?,
 	_yaw: number,
@@ -83,6 +87,7 @@ function FirstPersonCameraController.new(): CameraController
 	local self = (
 		setmetatable({
 			_character = nil,
+			_eyeOffset = CameraConfig.EyeHeightOffset,
 			_rootPart = nil,
 			_humanoid = nil,
 			_yaw = 0,
@@ -363,7 +368,18 @@ function FirstPersonCameraController._onRenderStep(self: InternalCameraControlle
 		UserInputService.MouseIconEnabled = false
 	end
 
-	local eyePosition = rootPart.Position + Vector3.new(0, CameraConfig.EyeHeightOffset, 0)
+	-- Eye offset is a fraction of the CURRENT body: 64/72 of its height for the
+	-- GoldSrc hull, 41/56 for the DOOM marine. Reading the body instead of a
+	-- constant keeps the camera inside the head when the profile swaps the body.
+	local bodyHeight = rootPart.Size.Y
+	local eyeRatio = if math.abs(bodyHeight - 72 / 13.2) < 0.05 then (64 / 72) else (41 / 56)
+	if rootPart:GetAttribute("DoomlikeBody") then
+		local ratio = rootPart:GetAttribute("DoomlikeEyeRatio")
+		if typeof(ratio) == "number" then
+			eyeRatio = ratio
+		end
+	end
+	local eyePosition = rootPart.Position + Vector3.new(0, bodyHeight * (eyeRatio - 0.5), 0)
 
 	-- Optional view bobbing (disabled by default so raw movement stays readable).
 	if CameraConfig.ViewBobEnabled and self._isGrounded and self._horizontalSpeed > 1 then

@@ -15,7 +15,20 @@ export type CameraConfigType = {
 	MinPitchDeg: number,
 	MaxPitchDeg: number,
 
-	-- Field of view in degrees.
+	--[=[
+		Field of view: VERTICAL degrees, because Roblox's Camera.FieldOfView is
+		vertical.
+
+		DOOM, Quake and GoldSrc all use a 90-degree HORIZONTAL field of view at
+		4:3. Converting that to one number for Roblox: keeping the 4:3 vertical
+		value (73.74 deg) on a 16:9 screen gives 106.26 deg horizontal, which is
+		the aspect-correct behaviour every one of those engines has.
+
+		This used to be 85 vertical, which is 116.9 deg horizontal at 16:9 -- 30%
+		wider than Counter-Strike on the same monitor. That is why the parkour
+		mode did not read as CS: geometry, corners and jump distances all look
+		further away with a wider lens.
+	]=]
 	FieldOfView: number,
 
 	-- Eye height offset above the body centre (studs).
@@ -43,10 +56,19 @@ local CameraConfig: CameraConfigType = {
 	MinPitchDeg = -85,
 	MaxPitchDeg = 85,
 
-	FieldOfView = 85,
+	-- 90 deg horizontal at 4:3 -> vertical for Roblox.
+	FieldOfView = 2 * math.deg(math.atan(math.tan(math.rad(45)) * 3 / 4)),
 
-	-- 28 GoldSrc units above the body centre = 2.1212 studs (64-unit eye height
-	-- on the 72-unit hull). Measured from the ROOT, which is the body centre.
+	--[=[
+		Eye offset above the ROOT (which is the body centre), for the DEFAULT
+		body. The controller recomputes it per profile: the two families have
+		different eye positions and different body heights.
+
+		  GoldSrc: eye 64 u above the feet, hull 72 u, centre 36 -> 28 u above
+		           centre = 2.1212 studs;
+		  DOOM:    viewheight 41 u above the feet, box 56 u, centre 28 -> 13 u
+		           above centre = 0.9848 studs.
+	]=]
 	EyeHeightOffset = 28 / 13.2,
 
 	ViewBobEnabled = false,

@@ -123,10 +123,41 @@ end
 assertNear(vx, 0, 1e-9, "coasting stop vx")
 assertNear(vz, 0, 1e-9, "coasting stop vz")
 
--- Test 3: ClassicAdditive diagonal speed is faster than pure forward and capped
-local _, _, diagSpeed = DoomMovementMath.computeWishVelocity(1, 1, 0, true, MovementConfig)
-assert(diagSpeed > MovementConfig.RunForwardSpeed, "ClassicAdditive diagonal should exceed forward speed")
-assert(diagSpeed <= MovementConfig.MaxRunDiagonalSpeed + 1e-6, "ClassicAdditive diagonal should respect cap")
+--[=[
+	Test 3: SR40, the defining quirk of DOOM movement.
+
+	Forward thrust and strafe thrust are applied INDEPENDENTLY and the result is
+	not normalised, so running diagonally is faster than running forward:
+	16.6667 mu/tic forward plus 13.3333 mu/tic strafe settles at
+	sqrt(16.6667^2 + 13.3333^2) = 21.3438 mu/tic = 747 mu/s, i.e. +28.06% over
+	the 16.6667 mu/tic run. Nothing in the engine caps the DIAGONAL -- the clamp
+	is per axis at MAXMOVE, and SR40's 15.09 mu/tic per axis is far below it.
+	The old code clamped the combined vector to exactly its own SR40 value, which
+	made the cursor path (a half-pressed key) behave differently from a keyboard
+	one; the clamp is gone and the value is asserted instead.
+]=]
+local diagX, diagZ, diagSpeed = DoomMovementMath.computeWishVelocity(1, 1, 0, true, MovementConfig)
+assertNear(diagSpeed * 13.2 / 35, 21.3438, 1e-3, "SR40 diagonal is 21.3438 mu/tic")
+assertNear(diagSpeed, 56.591, 1e-2, "SR40 is 56.59 studs/s")
+assertNear(diagSpeed / MovementConfig.RunForwardSpeed, 1.2806, 1e-3, "SR40 is +28.06% over running")
+assertNear(diagSpeed, MovementConfig.MaxRunDiagonalSpeed, 1e-6, "diagonal matches the documented SR40 value")
+assert(diagSpeed > MovementConfig.RunForwardSpeed, "diagonal is faster than forward")
+
+-- The straight-line run stays exactly 16.6667 mu/tic.
+local _, _, straightSpeed = DoomMovementMath.computeWishVelocity(1, 0, 0, true, MovementConfig)
+assertNear(straightSpeed, 44.1919, 1e-3, "straight run is 44.19 studs/s")
+assertNear(straightSpeed, 583.3333 / 13.2, 1e-3, "straight run is 16.6667 mu/tic")
+
+-- The SR40 diagonal is NOT at 45 degrees: forward thrust (50) is larger than
+-- strafe thrust (40), so the direction leans forward. That asymmetry is the
+-- real DOOM behaviour and the reason SR40 gains 28% while a 45-degree input
+-- would gain sqrt(2) = 41%. Assert the actual components.
+assertNear(math.abs(diagZ) / diagSpeed, 50 / math.sqrt(50 * 50 + 40 * 40), 1e-6, "SR40 leans forward")
+assertNear(math.abs(diagX) / diagSpeed, 40 / math.sqrt(50 * 50 + 40 * 40), 1e-6, "SR40 side component")
+
+-- DOOM's hard per-axis clamp is MAXMOVE = 30 mu/tic = 1050 mu/s = 79.55 studs/s.
+-- SR40 must sit below it, or the engine being emulated would clip it.
+assert(21.3438 / math.sqrt(2) < 30, "SR40 keeps each axis under MAXMOVE")
 
 -- Test 4: Wall sliding at 45 degrees preserves tangential speed, removes normal component
 local invSqrt2 = 1 / math.sqrt(2)
@@ -403,8 +434,13 @@ assert(firstGain > theoretical, "a full 0.75 s strafe gains more than one vector
 -- Spec 3.3: there is NO hard total-speed cap in the air, only an emergency
 -- limit equivalent to sv_maxvelocity. Verify the limit is far above gameplay
 -- speeds (so normal air-strafing is never clipped) and that it does hold.
-assert(C.MaxAirSpeed > C.RunForwardSpeed * 5, "emergency limit is far above normal play speeds")
-assertNear(C.MaxAirSpeed, C.RunForwardSpeed * (2000 / 320), 1e-6, "limit equals sv_maxvelocity equivalent")
+assert(C.MaxAirSpeed > C.RunForwardSpeed * 3, "emergency limit is far above normal play speeds")
+-- sv_maxvelocity is 2000 Quake units/s, and a Quake unit is a map unit (1/13.2
+-- stud), so the limit is 151.5 studs/s -- the same number the parkour profile
+-- uses. It used to be a 6.25x ratio of the run speed (303.8 studs/s), which was
+-- 2000/320 applied to a speed that is not 320.
+assertNear(C.MaxAirSpeed, 2000 / 13.2, 1e-6, "limit equals sv_maxvelocity 2000 u/s")
+assertNear(C.MaxAirSpeed, 151.5151, 1e-4, "limit is ~151.5 studs/s")
 
 local cx, cz = 0, -startSpeed
 for _ = 1, 200 do
@@ -1390,6 +1426,64 @@ assert(CameraConfig.EyeHeightOffset < C.BodyHeight * 0.5, "eye stays inside the 
 -- is crawling; anything at BodyHeight/2 puts the eye on top of the head.
 assertNear(CameraConfig.EyeHeightOffset, 28 / 13.2, 1e-9, "eye is 28 GoldSrc units above the body centre")
 assert(CameraConfig.EyeHeightOffset < C.BodyHeight * 0.5 - 0.5, "eye keeps a margin below the top of the head")
+
+--[=[
+	Body size and eye height must come from the PROFILE, not from one constant.
+
+	The two families have different player boxes and different eye positions:
+	  DOOM:    32x32x56 box, viewheight 41 -> eye 13 u above the centre;
+	  GoldSrc: 32x32x72 hull, eye 64      -> eye 28 u above the centre.
+	Building a 72-unit body for the campaign made its player 28.6% taller than
+	the character its speeds and step height were derived from.
+]=]
+for _, id in { "RETRO_CAMPAIGN", "CS_PARKOUR", "CS_PARKOUR_SURF" } do
+	local profile = MovementProfiles.get(id)
+	assert(profile ~= nil, id .. " profile exists")
+	local hullHeightStuds = profile.StandingHullStuds.height
+	local hullWidthStuds = profile.StandingHullStuds.width
+	local eyeRatio = if profile.Family == "DoomLike" then 41 / 56 else 64 / 72
+	local eyeAboveCentre = (eyeRatio - 0.5) * hullHeightStuds
+	assert(
+		eyeAboveCentre > 0 and eyeAboveCentre < hullHeightStuds * 0.5,
+		id .. ": eye stays inside the body"
+	)
+	assert(hullWidthStuds < hullHeightStuds, id .. ": the hull is taller than it is wide")
+end
+
+local campaignProfile = MovementProfiles.get("RETRO_CAMPAIGN")
+assertNear(campaignProfile.StandingHullStuds.height, 56 / 13.2, 1e-9, "campaign body is the 56-unit DOOM box")
+assertNear(campaignProfile.StandingHullStuds.width, 32 / 13.2, 1e-9, "campaign body is the 32-unit DOOM box")
+local parkourProfile = MovementProfiles.get("CS_PARKOUR")
+assertNear(parkourProfile.StandingHullStuds.height, 72 / 13.2, 1e-9, "parkour body is the 72-unit GoldSrc hull")
+assertNear(((41 / 56) - 0.5) * campaignProfile.StandingHullStuds.height, 13 / 13.2, 1e-9, "DOOM eye is 13 units above centre")
+
+--[=[
+	The air addspeed cap must be able to ADD speed. The campaign's original
+	"30/320 of run speed" gave 4.14 studs/s against a 44.19 studs/s ground speed,
+	i.e. an air-strafe that could never raise anything. An absolute Quake 30 u/s
+	(2.27 studs/s) keeps the mechanism alive and is what GoldSrc does.
+]=]
+assertNear(campaignProfile.AirWishSpeedCapStudsPerSecond, 30 / 13.2, 1e-9, "campaign air cap is the Quake 30 u/s")
+assertNear(campaignProfile.AirWishSpeedCapStudsPerSecond, 2.2727, 1e-4, "campaign air cap is 2.27 studs/s")
+assert(
+	campaignProfile.AirWishSpeedCapStudsPerSecond < campaignProfile.MaxSpeedStudsPerSecond,
+	"the addspeed cap sits below the ground speed, as in Quake/GoldSrc"
+)
+-- Classic DOOM clamps each axis to MAXMOVE 30 u/tic = 1050 u/s = 79.55 studs/s.
+assertNear(campaignProfile.MaxVelocityStudsPerSecond, 30 * 35 / 13.2, 1e-9, "campaign ceiling is DOOM MAXMOVE")
+assertNear(campaignProfile.MaxVelocityStudsPerSecond, 79.5454, 1e-4, "campaign ceiling is ~79.5 studs/s")
+
+-- A Quake unit is a map unit. The old 320/run-speed factor made it 7.24 studs,
+-- which printed the parkour mode's real 320 u/s run as 175 u/s in the HUD.
+assertNear(ScaleConfig.QuakeUnitsPerStud, 13.2, 1e-12, "a Quake unit is a map unit")
+assertNear(ScaleConfig.Derived.QuakeAirAddSpeedCapStudsPerSecond, 30 / 13.2, 1e-9, "30 u/s in studs")
+
+-- Field of view: DOOM/Quake/GoldSrc use 90 degrees HORIZONTAL at 4:3. Roblox
+-- takes vertical, so the aspect-correct value is 73.74, NOT 85 (which is 117
+-- horizontal at 16:9 -- 30% wider than CS on the same monitor).
+assertNear(CameraConfig.FieldOfView, 2 * math.deg(math.atan(math.tan(math.rad(45)) * 3 / 4)), 1e-9, "FOV is the 4:3 vertical of 90 horizontal")
+assertNear(CameraConfig.FieldOfView, 73.7398, 1e-3, "FOV is ~73.74 vertical")
+assert(CameraConfig.FieldOfView < 80, "FOV is not the old 85-wide lens")
 
 --[=[
 	Step-up drop sampling. Emulates the controller's probe: a horizontal fan finds
