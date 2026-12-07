@@ -1407,6 +1407,52 @@ end
 return "8 parkour end-to-end scenarios"
 `;
 
+
+	// The dump is the instrument every play-test is read through, so it gets its
+	// own suite: an instrument that silently drops fields is worse than none.
+	// This reproduces the real failure -- Lighting.Technology is restricted to
+	// RobloxScript and raises from a normal LocalScript -- and asserts the other
+	// environment lines survive it.
+	const dumpTests = String.raw`
+local lines
+do
+	local realGame = game
+	local function svc(n) return setmetatable({}, { __index = function(_, k) error(n .. "." .. k .. " restricted") end }) end
+	local envWorld = {
+		Gravity = 60.606,
+		GetDescendants = function() return {} end,
+		StreamingEnabled = false,
+		FallenPartsDestroyHeight = -500,
+	}
+	game = {
+		PlaceId = 1, Name = "t", CreatorId = 2, JobId = "j",
+		GetService = function(_, n)
+			if n == "Lighting" then
+				-- Exactly the real refusal.
+				return setmetatable({}, { __index = function() error("The current thread cannot read 'Technology' (lacking capability RobloxScript)") end })
+			end
+			if n == "Workspace" then return envWorld end
+			return { GetDescendants = function() return {} end, RespectFilteringEnabled = true }
+		end,
+	}
+	workspace = envWorld
+	local dumper = (function()
+DUMPSRC
+	end)()
+	lines = dumper.collectEnvironmentForTest()
+	game = realGame
+end
+
+-- The restricted read must not erase the section.
+assert(lines, "environment section returned nothing")
+assert(#lines >= 5, string.format("one restricted property collapsed the section to %d lines", #lines))
+local blob = table.concat(lines, "\n")
+assert(blob:find("60.606", 1, true), "Workspace.Gravity was lost when Technology raised")
+assert(blob:find("799.9992", 1, true), "engine-unit gravity was lost")
+assert(blob:find("(restricted)", 1, true), "the refused property is not reported as restricted")
+return string.format("%d environment lines survive a restricted property", #lines)
+`
+
 	const suites = [
 
 
@@ -1422,6 +1468,7 @@ return "8 parkour end-to-end scenarios"
 		["LevelData", levelTests],
 		["UiConfig", uiTests.replaceAll("PICKUP_DATA", "PickupData")],
 		["GoldSrcMovement", goldSrcTests],
+		["PlaceDump", dumpTests.replace("DUMPSRC", read("shared/diagnostics/PlaceDump.luau"))],
 		["Parkour", parkourTests],
 	];
 

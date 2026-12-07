@@ -368,6 +368,20 @@ function GoldSrcController.AttachCharacter(self: InternalMovementController, cha
 	end
 
 	--[=[
+		Disabling a state is not the same as leaving it.
+
+		`SetStateEnabled(FallingDown, false)` stops the humanoid ENTERING that
+		state, but a humanoid that is already in it stays there, and the dump
+		then reports `state=FallingDown` beside `onGround=true` -- which reads
+		like the controller is fighting the engine even though it owns it
+		completely. Put the machine in a neutral state explicitly, after the
+		disables so nothing above can put it back.
+	]=]
+	pcall(function()
+		humanoid:ChangeState(Enum.HumanoidStateType.Running)
+	end)
+
+	--[=[
 		Body size follows the PROFILE, not one global constant.
 
 		The two families do not share a player box: DOOM's marine is 56 units tall
