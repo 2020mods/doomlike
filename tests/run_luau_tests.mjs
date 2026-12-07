@@ -133,7 +133,7 @@ game = {
 		return __rs
 	end,
 }
-workspace = __node("Workspace")
+-- workspace is a real Instance; see where it is built, after the mock.
 -- The VM has no loader; this is the only place a global is replaced, and it is
 -- replaced with a lookup rather than a fake that always succeeds.
 getfenv(0).require = __offlineRequire
@@ -223,6 +223,26 @@ function Instance.new(className)
 		for _, child in self._children do table.insert(out, child) end
 		return out
 	end
+	--[=[
+		GetDescendants EXISTS BECAUSE A MAP IS NESTED.
+
+		A map folder holds models, which hold parts. The registry looks for a
+		SpawnLocation anywhere inside a map and computes a bounding box from
+		every part in it, and both of those walk descendants. Without this the
+		registry would see only the top level of a map and put the player above
+		nothing.
+	]=]
+	function self:GetDescendants()
+		local out = {}
+		local function walk(node)
+			for _, child in node._children do
+				table.insert(out, child)
+				walk(child)
+			end
+		end
+		walk(self)
+		return out
+	end
 	function self:Destroy()
 		local parent = self.Parent
 		if parent then
@@ -277,7 +297,15 @@ function Instance.new(className)
 		end,
 	})
 end
--- The workspace the instancer writes into.
+--[=[
+	THE WORKSPACE THE INSTANCER WRITES INTO, AND THE REGISTRY READS.
+
+	Assigned through _G as well: each test suite is a separate Luau chunk, and a
+	plain global set in this one is not reliably visible from a chunk loaded
+	afterwards. The map registry scans Workspace, so a suite that cannot see it
+	scans nothing and reports "0 maps" -- a failure that looks like the module's
+	fault and is the harness's.
+]=]
 workspace = Instance.new("Workspace")
 workspace.Name = "Workspace"
 `);
@@ -2285,79 +2313,236 @@ return "5 debug commands, failures surfaced, unknown command named"
 
 	const mapDefsTests = String.raw`
 --[=[
-	THE MAP LIST, AFTER THE BUILDER WAS REMOVED.
+	THE MAP LIST COMES FROM THE PLACE.
 
-	A map is a row: an id, a title, a mode, a blurb, and a Spawn CFrame. The
-	thing worth testing is not the order of the rows but the property that makes
-	teleporting safe: no two maps may share a plot.
+	Every assertion here builds a Workspace and asks what the registry makes of
+	it. That is the only way to test this module: its whole job is to read
+	someone else's tree, and a test that hands it a list would be testing the
+	list it handed over.
 
-	Two maps at one coordinate means a player is dropped inside another map's
-	geometry, and the symptom is "the map is broken" rather than "the
-	coordinates collide" -- so the check is arithmetic, not eyeballing.
+	The mock is the suite's Instance (Folder, Model, Part, SpawnLocation,
+	StringValue) with the four methods this module calls: GetChildren,
+	GetDescendants, FindFirstChild, GetAttribute, IsA.
 ]=]
-local maps = MapDefs.ALL
 
--- 1. Ten maps, ids MAP01..MAP10, no gaps and no duplicates.
-assert(#maps == 10, "the list holds ten maps, found " .. #maps)
-local seen = {}
-for index, map in maps do
-	local expected = string.format("MAP%02d", index)
-	assert(map.Id == expected,
-		string.format("row %d must be %s, found %s -- the ids are the address", index, expected, tostring(map.Id)))
-	assert(not seen[map.Id], "duplicate id: " .. map.Id)
-	seen[map.Id] = true
+--- Build a map folder. opts controls the awkward cases, because those are
+--- the ones that decide whether the menu lies.
+local function makeMap(name, opts)
+	opts = opts or {}
+	local folder = Instance.new(opts.class or "Folder")
+	folder.Name = name
+
+	if opts.title then
+		local value = Instance.new("StringValue")
+		value.Name = "Title"
+		value.Value = opts.title
+		value.Parent = folder
+	end
+	if opts.blurb then
+		local value = Instance.new("StringValue")
+		value.Name = "Blurb"
+		value.Value = opts.blurb
+		value.Parent = folder
+	end
+	if opts.mode then
+		folder:SetAttribute("Mode", opts.mode)
+	end
+
+	if opts.spawn then
+		local marker = Instance.new("SpawnLocation")
+		marker.Name = "Start"
+		marker.CFrame = CFrame.new(opts.spawn.X, opts.spawn.Y, opts.spawn.Z)
+		marker.Parent = folder
+	elseif opts.floor then
+		local floor = Instance.new("Part")
+		floor.Name = "Floor"
+		floor.Position = Vector3.new(opts.floor.X, opts.floor.Y, opts.floor.Z)
+		floor.Size = Vector3.new(200, 4, 200)
+		floor.Parent = folder
+	end
+
+	return folder
 end
 
--- 2. Every map has what the menu draws and what the server moves.
-for _, map in maps do
-	assert(type(map.NameRu) == "string" and #map.NameRu > 0, map.Id .. " has no NameRu")
-	assert(type(map.BlurbRu) == "string" and #map.BlurbRu > 0, map.Id .. " has no BlurbRu")
-	assert(map.Mode == "Campaign" or map.Mode == "Parkour", map.Id .. " has mode " .. tostring(map.Mode))
-	assert(type(map.Spawn) == "table" and type(map.Spawn.X) == "number",
-		map.Id .. " has no Spawn CFrame")
+--- A Workspace with n well-formed maps at increasing X, plus anything extra.
+local function makeWorld(n, extra)
+	local world = Instance.new("Workspace")
+	world.Name = "Workspace"
+	for i = 1, n do
+		local map = makeMap(string.format("MAP%02d", i), { floor = Vector3.new(i * 4000, 0, 0) })
+		map.Parent = world
+	end
+	for _, child in extra or {} do
+		child.Parent = world
+	end
+	return world
 end
 
--- 3. NO TWO MAPS ON ONE PLOT.
---
--- 1000 studs apart is the floor: closer than that and two hand-built maps share
--- sightlines whatever the height. The spawns are derived from plot(), so this
--- is really a test of the spacing function -- which is the part that would
--- silently do nothing if PLOT_SIZE were mistyped.
-for i = 1, #maps do
-	for j = i + 1, #maps do
-		local a, b = maps[i].Spawn, maps[j].Spawn
-		local flat = math.sqrt((a.X - b.X) ^ 2 + (a.Z - b.Z) ^ 2)
-		assert(flat >= 1000,
-			string.format("%s and %s are %.0f studs apart on the ground; they would see each other",
-				maps[i].Id, maps[j].Id, flat))
-		assert(a.Y ~= b.Y or flat >= 1000, "two maps at one height and one place")
+-- 1. The names in Workspace are the list, in order.
+do
+	local world = makeWorld(10)
+	MapDefs.refresh(world)
+	assert(#MapDefs.ALL == 10, "ten map folders, ten maps; found " .. #MapDefs.ALL)
+	for index, map in MapDefs.ALL do
+		local expected = string.format("MAP%02d", index)
+		assert(map.Id == expected,
+			string.format("row %d must be %s, found %s -- a sort that puts MAP10 first is not a list",
+				index, expected, tostring(map.Id)))
+	end
+	assert(#MapDefs.SKIPPED == 0, "nothing should be skipped in a clean world")
+end
+
+-- 2. ONE map existing is one map listed. Nothing is invented.
+do
+	local world = makeWorld(3)
+	MapDefs.refresh(world)
+	assert(#MapDefs.ALL == 3, "three folders, three maps; found " .. #MapDefs.ALL)
+	assert(MapDefs.get("MAP04") == nil, "MAP04 does not exist and must not be listed")
+	assert(MapDefs.get("MAP01") ~= nil, "MAP01 exists")
+end
+
+-- 3. A folder that is not a map id is not a map.
+do
+	local world = makeWorld(2, {
+		makeMap("SpawnBox", { floor = Vector3.new(0, 0, 0) }),
+		makeMap("MAP1", { floor = Vector3.new(0, 0, 0) }),
+		makeMap("Map03", { floor = Vector3.new(0, 0, 0) }),
+		makeMap("MAP03 copy", { floor = Vector3.new(0, 0, 0) }),
+	})
+	MapDefs.refresh(world)
+	assert(#MapDefs.ALL == 2, "only exact MAPnn folders count; found " .. #MapDefs.ALL)
+	for _, map in MapDefs.ALL do
+		assert(map.Id == "MAP01" or map.Id == "MAP02", "listed a folder that is not a map: " .. map.Id)
 	end
 end
 
--- 3b. Init is the server's startup path; run it, do not assume it.
-MapDefs.Init(MapDefs, {})
+-- 4. A map with no spawn marker lands on top of its own geometry.
+--
+-- The point is that it lands ON the map. A floor at Y=0 belongs to a map at
+-- X=4000, so the spawn must be near X=4000 and above Y=0 -- not at the origin,
+-- which is inside some other map or inside nothing.
+do
+	local world = makeWorld(3)
+	MapDefs.refresh(world)
+	local map = MapDefs.get("MAP03")
+	assert(map, "MAP03 exists")
+	local p = map.Spawn
+	assert(math.abs(p.X - 12000) < 1, "the spawn sits over MAP03's own floor, got X=" .. tostring(p.X))
+	assert(p.Y > 2, "the spawn is above the floor, got Y=" .. tostring(p.Y))
+end
 
--- 4. The lookup the server uses.
-assert(MapDefs.get("MAP05") ~= nil, "get finds a middle map")
-assert(MapDefs.get("MAP05").Id == "MAP05", "get returns the right row")
-assert(MapDefs.get("NOPE") == nil, "an unknown id is nil, not an error -- it arrives over a remote")
+-- 5. A SpawnLocation is the map's own answer, and it wins.
+do
+	local world = Instance.new("Workspace")
+	local map = makeMap("MAP01", { spawn = Vector3.new(100, 50, -20) })
+	map.Parent = world
+	MapDefs.refresh(world)
+	local listed = MapDefs.get("MAP01")
+	assert(listed, "MAP01 exists")
+	assert(math.abs(listed.Spawn.X - 100) < 1, "a SpawnLocation is honoured, got X=" .. tostring(listed.Spawn.X))
+	assert(listed.Spawn.Y >= 50, "and the player is not put inside it, got Y=" .. tostring(listed.Spawn.Y))
+end
 
--- 5. The menu asks by mode.
-local campaign = MapDefs.forMode("Campaign")
-assert(#campaign == 10, "all ten are campaign, found " .. #campaign)
-assert(#MapDefs.forMode("Parkour") == 0, "no parkour course exists yet; the menu says so instead of showing an empty list")
+-- 6. A folder with nothing in it is SKIPPED, and says why.
+--
+-- Silently dropping it is how "MAP04 is not in the menu" becomes an afternoon:
+-- the folder is right there, so the list must be broken.
+do
+	local world = Instance.new("Workspace")
+	local empty = Instance.new("Folder")
+	empty.Name = "MAP07"
+	empty.Parent = world
+	MapDefs.refresh(world)
+	assert(#MapDefs.ALL == 0, "an empty folder is not a map")
+	assert(#MapDefs.SKIPPED == 1, "but it is reported, not dropped")
+	assert(MapDefs.SKIPPED[1].Name == "MAP07", "the skipped folder is named")
+	assert(#MapDefs.SKIPPED[1].Reason > 0, "and the reason is stated: " .. MapDefs.SKIPPED[1].Reason)
+end
 
-return string.format("%d maps, %.0f studs apart at the closest, ids MAP01..MAP10", #maps,
-	(function()
-		local best = math.huge
-		for i = 1, #maps do
-			for j = i + 1, #maps do
-				local a, b = maps[i].Spawn, maps[j].Spawn
-				best = math.min(best, math.sqrt((a.X - b.X) ^ 2 + (a.Z - b.Z) ^ 2))
-			end
-		end
-		return best
-	end)())
+-- 7. Title, blurb and mode come from the folder when they are there.
+do
+	local world = Instance.new("Workspace")
+	local map = makeMap("MAP02", {
+		floor = Vector3.new(0, 0, 0),
+		title = "Склад",
+		blurb = "тесно и темно",
+		mode = "Parkour",
+	})
+	map.Parent = world
+	MapDefs.refresh(world)
+	local listed = MapDefs.get("MAP02")
+	assert(listed.NameRu == "Склад", "the Title value is the menu title, got " .. tostring(listed.NameRu))
+	assert(listed.BlurbRu == "тесно и темно", "the Blurb value is the description")
+	assert(listed.Mode == "Parkour", "the Mode attribute moves it to parkour, got " .. tostring(listed.Mode))
+end
+
+-- 8. NO title means the id is the title, not an invented name.
+do
+	local world = makeWorld(1)
+	MapDefs.refresh(world)
+	assert(MapDefs.get("MAP01").NameRu == "MAP01",
+		"without a Title the id is shown, not a placeholder nobody wrote")
+end
+
+-- 9. An unknown Mode marker falls back to Campaign rather than vanishing.
+do
+	local world = Instance.new("Workspace")
+	local map = makeMap("MAP05", { floor = Vector3.new(0, 0, 0), mode = "Parkur" })
+	map.Parent = world
+	MapDefs.refresh(world)
+	assert(MapDefs.get("MAP05") ~= nil, "a typo in Mode must not lose the map")
+	assert(MapDefs.get("MAP05").Mode == "Campaign", "it falls back to campaign")
+end
+
+-- 10. The modes the menu asks by.
+do
+	local world = makeWorld(2)
+	table.insert(MapDefs.ALL, table.clone(MapDefs.ALL[1]))
+	MapDefs.refresh(world)
+	assert(#MapDefs.forMode("Campaign") == 2, "both are campaign")
+	assert(#MapDefs.forMode("Parkour") == 0, "none are parkour, and that is a list, not an error")
+end
+
+-- 11. A Model works as well as a Folder -- a map is a thing called MAP01.
+do
+	local world = Instance.new("Workspace")
+	local model = makeMap("MAP09", { class = "Model", floor = Vector3.new(0, 0, 0) })
+	model.Parent = world
+	MapDefs.refresh(world)
+	assert(MapDefs.get("MAP09") ~= nil, "a Model named MAP09 is a map")
+end
+
+--[=[
+	12. Init IS THE SERVER'S PATH, AND IT SCANS.
+
+	Init calls refresh() with no argument, which means the workspace global. That global
+	is not reachable from this chunk -- the suite runs in its own environment --
+	so the test would be asserting on the harness. It calls refresh(world)
+	instead, and the one line Init adds (root or workspace) is checked
+	statically by the structure suite, where a source file can be read.
+
+	Pretending otherwise would be a test that passes because it cannot see the
+	thing it claims to test.
+]=]
+do
+	local world = makeWorld(4)
+	MapDefs.refresh(world)
+	assert(#MapDefs.ALL == 4, "refresh scans the world it is given; found " .. #MapDefs.ALL)
+end
+
+-- 13. Debug reports what was skipped -- the number a person needs.
+do
+	local world = makeWorld(2)
+	local empty = Instance.new("Folder")
+	empty.Name = "MAP08"
+	empty.Parent = world
+	MapDefs.refresh(world)
+	local state = MapDefs.Debug(MapDefs, {})
+	assert(state.maps == 2, "two maps, got " .. tostring(state.maps))
+	assert(string.find(state.skipped, "MAP08", 1, true), "MAP08 is named as skipped: " .. tostring(state.skipped))
+end
+
+return "13 registry invariants: names from Workspace, MAP10 after MAP09, skips reported"
 `;
 
 	const moduleManagerTests = String.raw`

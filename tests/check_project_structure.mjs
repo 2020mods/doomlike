@@ -822,22 +822,24 @@ check(
 			"it used to be a closure over locals in a 1000-line script");
 	}
 
-	// 6. A map is a row and a coordinate. Choosing one MOVES the player.
+	// 6. THE LIST IS THE PLACE, NOT A CONSTANT.
 	//
-	// The builder is gone: seven modules that turned rooms into parts, plus three
-	// hand-written maps. What survives is the list, so a map costs a title and a
-	// CFrame instead of a geometry definition.
+	// The maps are folders in Workspace named MAP01, MAP02, ... and the registry
+	// reads them. Ten rows written in the file was the previous design, when the
+	// maps were generated and something had to place them; now a second copy of
+	// their positions can only disagree with the real ones.
 	const registry = fs.readFileSync(path.join(SRC, "shared", "maps", "MapDefs.luau"), "utf8");
-	const ids = [...registry.matchAll(/entry\(\d+,\s*"(MAP\d{2})"/g)].map((m) => m[1]);
-	check(ids.length === 10, "the list holds ten maps", "found " + ids.length);
-	const expected = Array.from({ length: 10 }, (_, i) => "MAP" + String(i + 1).padStart(2, "0"));
-	check(ids.join(",") === expected.join(","), "the ids run MAP01..MAP10 without gaps",
-		"found " + ids.join(","));
-	check(/Spawn\s*=\s*plot\(index\)/.test(registry), "a spawn comes from plot()",
-		"a hand-typed CFrame per map drifts the moment a plot moves");
-	check(registry.includes("PLOT_SIZE") && registry.includes("HEIGHT_STEP"),
-		"plots are separated horizontally and vertically",
-		"at one height, one plot's skybox shows the next plot's geometry");
+	check(/function MapDefs\.refresh\(/.test(registry), "the registry scans for maps",
+		"a hard-coded list is a second answer to what maps exist");
+	check(registry.includes("workspace"), "and it scans Workspace");
+	check(/ID_PATTERN\s*=\s*"\^MAP%d%d\$"/.test(registry), "only MAPnn folders count",
+		"a loose pattern would include the developer's scratch folder and teleport players into it");
+	check(registry.includes("GetChildren"), "the list comes from the children of the world");
+	check(registry.includes("SpawnLocation"), "a map's own SpawnLocation is its spawn");
+	check(registry.includes("SKIPPED"), "a folder that looks like a map but cannot be one is reported",
+		"dropping it silently is how \"MAP04 is missing\" becomes an afternoon");
+	check(!/entry\(\d+,/.test(registry), "there is no hard-coded map list left",
+		"ten literal rows here would drift from ten folders in the place");
 
 	const mapServiceSource = fs.readFileSync(path.join(SRC, "shared", "services", "MapService.luau"), "utf8");
 	const mapService = mapServiceSource.replace(/--\[=\[[\s\S]*?\]=]/g, "").split("\n")

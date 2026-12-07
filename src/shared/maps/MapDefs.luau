@@ -1,35 +1,55 @@
 --!strict
 
 --[=[
-	THE MAP LIST.
+	THE MAP LIST, READ FROM THE PLACE.
 
-	This file used to be the top of an auto-builder: nine modules that turned a
-	table of rooms into parts, planned doorways, checked step heights and
-	printed a build report. That is gone. The maps are made by hand in the place
-	now, so the only thing left to describe is WHICH map is which.
+	The maps live in Workspace as folders named MAP01, MAP02, ... and this file
+	LISTS THEM. It does not decide them. A folder that does not exist is not a
+	map; a folder that does exist is, and the menu, the server and the teleport
+	all read the same list.
 
-	WHAT A MAP IS
+	WHAT IT REPLACED
 
-	A row in a list, a spot in the world, and a title. Nothing else:
+	Ten rows written in this file, each with a coordinate produced by a `plot()`
+	function -- 4000 studs apart, every third one 500 studs higher. That was
+	necessary when the maps were generated, because something had to place them.
+	It is not necessary now: the maps are in the place, and a second copy of
+	their positions can only disagree with the real ones.
 
-	    Id        "MAP01" -- what the menu calls it and what the server looks up
-	    NameRu    what the player reads
+	WHAT A MAP NEEDS
+
+	    Id        the folder's Name -- "MAP01", "MAP02"; sorting the Names sorts
+	              the list, so MAP10 comes after MAP09 rather than after MAP01
+	    NameRu    a title the menu shows
 	    Mode      "Campaign" or "Parkour"
-	    BlurbRu   one line under the name, for the menu
-	    Spawn     the CFrame a player is put at when this map is chosen
+	    BlurbRu   one line under the name
+	    Spawn     where a player is put when this map is chosen
 
-	EVERY MAP LIVES IN THE SAME PLACE
+	THE TITLE COMES FROM THE PLACE TOO, IF IT IS THERE
 
-	All ten are in one place file, far apart and at different heights so one
-	cannot be seen from another. Choosing a map does not BUILD anything -- it
-	moves the player. That is the whole of MapService now, and it is the reason
-	a new map costs a title and a coordinate instead of a geometry definition.
+	A StringValue named "Title" inside the folder, or a String attribute of the
+	same name, becomes NameRu. A StringValue "Blurb" does the same for BlurbRu.
+	Without them the id is the title, which is honest: a folder called MAP03
+	shows as MAP03 rather than as an invented name.
 
-	Spawns are written here rather than read from spawn markers in the place,
-	because a spawn is a decision about which part of the world belongs to which
-	map, and that decision should be reviewable in a diff. A missing marker is
-	then a player standing in the void, which is obvious, instead of a menu row
-	that silently does nothing.
+	A MODE WITHOUT A MARKER IS CAMPAIGN
+
+	A folder is a campaign map unless it says otherwise. `Mode` as a String
+	attribute or a StringValue is the one thing to set for a parkour course.
+
+	WHERE THE PLAYER ARRIVES
+
+	The map's own SpawnLocation, if it has one -- that is what a SpawnLocation is
+	for, and the person building the map has already placed it. Failing that,
+	the top centre of the folder's bounding box, five studs up. Falling onto the
+	roof of a map is obvious; arriving at the origin and walking around inside
+	nothing is not.
+
+	WHY THE CLIENT CAN READ IT
+
+	Workspace replicates: the folders are in the client's Workspace too, with
+	their names and their children. So the menu builds its list from the same
+	place the server teleports to, and neither is a copy of the other.
 ]=]
 
 export type Mode = "Campaign" | "Parkour"
@@ -43,101 +63,184 @@ export type MapEntry = {
 }
 
 --[=[
-	THE SPACING RULE.
+	WHICH FOLDERS COUNT.
 
-	Each map gets a plot on a 4000-stud grid, stepping along +X, and a Y offset
-	that alternates so no map looks at its neighbour's skybox. 4000 is chosen so
-	that at the default fog distance nothing from one plot is visible from
-	another; the Y step keeps the far plots below the horizon rather than past
-	it.
-
-	These numbers are a starting point for hand-built geometry, not a rule the
-	world enforces. If a map ends up bigger than its plot, move the plot.
+	MAP01..MAP99, exactly. A folder called "Map01", "MAP1" or "MAP01 copy" is
+	not a map and must not appear in the menu -- and the reason to be strict is
+	that a loose pattern would happily include the developer's scratch folder
+	and teleport players into it.
 ]=]
-local PLOT_SIZE = 4000
-local HEIGHT_STEP = 500
-
---- Where map `index` (1-based) sits. The plot is spaced along +X; every other
---- plot is raised by HEIGHT_STEP so the map below cannot see it.
----@param index number
----@return CFrame
-local function plot(index: number): CFrame
-	local x = (index - 1) * PLOT_SIZE
-	local y = ((index - 1) % 3) * HEIGHT_STEP
-	return CFrame.new(x, y, 0)
-end
-
---- A map row with a generated spawn, for the ten campaign plots.
----@param index number
----@param id string
----@param nameRu string
----@param blurbRu string
----@param mode Mode
----@return MapEntry
-local function entry(index: number, id: string, nameRu: string, blurbRu: string, mode: Mode): MapEntry
-	return {
-		Id = id,
-		NameRu = nameRu,
-		Mode = mode,
-		BlurbRu = blurbRu,
-		-- 5 studs above the plot floor: enough to clear a plate, not enough to
-		-- be a fall. A hand-built map puts a floor under this.
-		Spawn = plot(index) * CFrame.new(0, 5, 0),
-	}
-end
+local ID_PATTERN = "^MAP%d%d$"
 
 local MapDefs = {
 	Name = "MapDefs",
 	Dependencies = {},
 }
 
---[=[
-	THE TEN MAPS.
+--- Every map, sorted by id. Filled by Init from Workspace.
+MapDefs.ALL = {} :: { MapEntry }
 
-	Titles are placeholders because the maps do not exist yet. Renaming one is
-	one string; moving one is one call to plot(). Adding an eleventh is a row --
-	and if it is what you build next, put it at plot(11).
-]=]
-MapDefs.ALL = {
-	entry(1, "MAP01", "MAP01", "первая карта", "Campaign"),
-	entry(2, "MAP02", "MAP02", "вторая карта", "Campaign"),
-	entry(3, "MAP03", "MAP03", "третья карта", "Campaign"),
-	entry(4, "MAP04", "MAP04", "четвёртая карта", "Campaign"),
-	entry(5, "MAP05", "MAP05", "пятая карта", "Campaign"),
-	entry(6, "MAP06", "MAP06", "шестая карта", "Campaign"),
-	entry(7, "MAP07", "MAP07", "седьмая карта", "Campaign"),
-	entry(8, "MAP08", "MAP08", "восьмая карта", "Campaign"),
-	entry(9, "MAP09", "MAP09", "девятая карта", "Campaign"),
-	entry(10, "MAP10", "MAP10", "десятая карта", "Campaign"),
-} :: { MapEntry }
+--- How many map folders were found but not listed, and why. Filled by Init.
+MapDefs.SKIPPED = {} :: { { Name: string, Reason: string } }
 
---[=[
-	A PARKOUR PLOT, IF YOU WANT ONE.
+--- Read a StringValue child or a String attribute of `folder`.
+---@param folder Instance
+---@param name string
+---@return string?
+local function textOf(folder: Instance, name: string): string?
+	local attribute = folder:GetAttribute(name)
+	if type(attribute) == "string" and #attribute > 0 then
+		return attribute :: string
+	end
+	local child = folder:FindFirstChild(name)
+	if child and child:IsA("StringValue") then
+		local value = (child :: any).Value
+		if type(value) == "string" and #value > 0 then
+			return value
+		end
+	end
+	return nil
+end
 
-	The parkour mode still exists in the menu, and with no parkour map the list
-	is empty and the mode has nothing to start. One plot is reserved for it at
-	index 11 so that adding a course later is one row and not a refactor. Until
-	then the mode is offered and reports "no maps" -- which is honest, and
-	better than a mode that looks broken.
-]=]
-MapDefs.PARKOUR_PLOT = 11
+--- The map's SpawnLocation, or the top of its bounding box, or nothing.
+---@param folder Instance
+---@param id string
+---@return CFrame?, string?
+local function spawnOf(folder: Instance, id: string): (CFrame?, string?)
+	--[=[
+		A SpawnLocation IN THE MAP WINS.
+
+		It is the thing the builder placed to say "players start here", it
+		replicates, and reading it costs one descendant search. Searching
+		descendants rather than children because maps are built as
+		Model-in-folder more often than not.
+	]=]
+	for _, descendant in folder:GetDescendants() do
+		if descendant:IsA("SpawnLocation") then
+			local part = descendant :: any
+			local cf = part.CFrame
+			if cf then
+				return (cf + Vector3.new(0, 3, 0)) :: CFrame, nil
+			end
+		end
+	end
+
+	--[=[
+		NO MARKER: THE TOP OF THE MAP.
+
+		Every BasePart inside the folder contributes to a bounding box, and the
+		player is put above the middle of it. `GetBoundingBox` would be fewer
+		lines but it works on a Model, and a map may be a folder with several
+		models in it -- the union is what is wanted here either way.
+	]=]
+	local minX, minY, minZ = math.huge, math.huge, math.huge
+	local maxX, maxY, maxZ = -math.huge, -math.huge, -math.huge
+	local found = false
+
+	for _, descendant in folder:GetDescendants() do
+		if descendant:IsA("BasePart") then
+			local part = descendant :: any
+			local position, size = part.Position, part.Size
+			if position and size then
+				found = true
+				minX = math.min(minX, position.X - size.X / 2)
+				maxX = math.max(maxX, position.X + size.X / 2)
+				minY = math.min(minY, position.Y - size.Y / 2)
+				maxY = math.max(maxY, position.Y + size.Y / 2)
+				minZ = math.min(minZ, position.Z - size.Z / 2)
+				maxZ = math.max(maxZ, position.Z + size.Z / 2)
+			end
+		end
+	end
+
+	if not found then
+		return nil, "no SpawnLocation and no parts to put a player above"
+	end
+
+	local centre = Vector3.new((minX + maxX) / 2, maxY + 5, (minZ + maxZ) / 2)
+	return CFrame.new(centre) :: CFrame, nil
+end
+
+--- Build one row from one folder, or say why it cannot be a map.
+---@param folder Instance
+---@return MapEntry?, string?
+local function readMap(folder: Instance): (MapEntry?, string?)
+	local id = folder.Name
+	if not string.match(id, ID_PATTERN) then
+		return nil, "not a map id (expected MAP01..MAP99)"
+	end
+
+	local spawn, spawnProblem = spawnOf(folder, id)
+	if not spawn then
+		return nil, spawnProblem or "no spawn"
+	end
+
+	local mode = textOf(folder, "Mode")
+	if mode ~= "Parkour" then
+		-- Anything that is not an explicit parkour marker is campaign. A typo
+		-- in the marker must not silently drop a map out of the campaign list.
+		mode = "Campaign"
+	end
+
+	return {
+		Id = id,
+		NameRu = textOf(folder, "Title") or id,
+		BlurbRu = textOf(folder, "Blurb") or "",
+		Mode = mode :: Mode,
+		Spawn = spawn,
+	}, nil
+end
+
+--- Scan Workspace for map folders, in id order.
+---@param root Instance?
+--- Scan Workspace for map folders, in id order.
+---@param root Instance?
+function MapDefs.refresh(root: Instance?)
+	local container = root or workspace
+	MapDefs.ALL = {}
+	MapDefs.SKIPPED = {}
+
+	local folders: { Instance } = {}
+	for _, child in container:GetChildren() do
+		if child:IsA("Folder") or child:IsA("Model") then
+			--[=[
+				MODELS COUNT AS WELL AS FOLDERS.
+
+				A map is "a thing in Workspace called MAP01". Whether someone
+				parented it as a Folder or as a Model is a detail of how they
+				built it, and refusing one of the two would make the menu
+				silently ignore half the maps in the place.
+			]=]
+			if string.match(child.Name, ID_PATTERN) then
+				table.insert(folders, child)
+			end
+		end
+	end
+
+	-- MAP10 after MAP09, which a plain string sort does not give.
+	table.sort(folders, function(a, b)
+		return a.Name < b.Name
+	end)
+
+	for _, folder in folders do
+		local entry, problem = readMap(folder)
+		if entry then
+			table.insert(MapDefs.ALL, entry)
+		else
+			--[=[
+				A FOLDER THAT LOOKS LIKE A MAP BUT CANNOT BE ONE IS REPORTED.
+
+				Dropping it silently is how "MAP04 does not appear in the menu"
+				becomes an afternoon: the folder is right there in Workspace, so
+				the list must be wrong. It is in SKIPPED, and Debug() prints it.
+			]=]
+			table.insert(MapDefs.SKIPPED, { Name = folder.Name, Reason = problem or "unknown" })
+		end
+	end
+end
 
 function MapDefs.Init(_self: any, _manager: any)
-	for _, map in MapDefs.ALL :: { MapEntry } do
-		assert(type(map.Id) == "string" and #map.Id > 0, "MapDefs: a map row has no Id")
-		--[=[
-			Checked by shape, not by `typeof`.
-			`typeof` is a Roblox global; the offline suite runs this Init and has
-			no such function, so the assertion itself raised "attempt to call a
-			nil value" instead of checking anything. Reading X/Y/Z is true in
-			Roblox and true in a test, which is what an assertion wants.
-		]=]
-		local spawn = map.Spawn :: any
-		assert(
-			type(spawn) == "table" and type(spawn.X) == "number" and type(spawn.Y) == "number",
-			string.format("MapDefs: %s has no Spawn CFrame", map.Id)
-		)
-	end
+	MapDefs.refresh()
 end
 
 function MapDefs.Debug(_self: any, _manager: any): { [string]: any }
@@ -145,9 +248,14 @@ function MapDefs.Debug(_self: any, _manager: any): { [string]: any }
 	for _, map in MapDefs.ALL :: { MapEntry } do
 		table.insert(ids, map.Id)
 	end
+	local skipped: { string } = {}
+	for _, entry in MapDefs.SKIPPED :: { any } do
+		table.insert(skipped, string.format("%s (%s)", entry.Name, entry.Reason))
+	end
 	return {
 		maps = #MapDefs.ALL,
 		ids = table.concat(ids, ","),
+		skipped = table.concat(skipped, "; "),
 	}
 end
 

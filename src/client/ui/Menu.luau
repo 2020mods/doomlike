@@ -296,6 +296,20 @@ end
 	looks broken even when every hole is intentional.
 ]=]
 function MainMenu._buildRows(self: InternalMainMenu)
+	--[=[
+		RE-READ THE WORLD BEFORE DRAWING IT.
+
+		The list is whatever folders called MAPnn are in Workspace, and that can
+		change while the menu is open: a map added by a teammate, a folder
+		renamed, a plot moved. Rebuilding the rows from a stale array is how the
+		menu ends up offering a map the server cannot find -- the two would be
+		reading different snapshots of the same place.
+
+		MapDefs.refresh is cheap (one GetChildren plus a measurement per map) and
+		this runs when the list actually changes: on open, and on a mode switch.
+	]=]
+	MapDefs.refresh()
+
 	for _, row in self._rows do
 		row.button:Destroy()
 	end
@@ -468,6 +482,18 @@ end
 --- Create the menu only if it does not already exist. The bootstrap's
 --- ownership check: a second call on a respawn returns the live menu instead of
 --- building a second one.
+--- Re-read the map list and redraw, if the screen exists.
+---
+--- Called by MenuService when the world changes underneath an open menu. The
+--- menu is the only thing on screen before a map is chosen, so "the list is
+--- stale" and "the game is broken" look identical to the player.
+function MainMenu.Refresh(self: MainMenu)
+	local internal = self :: any
+	if internal._gui and internal._gui.Parent then
+		internal:_buildRows()
+	end
+end
+
 function MainMenu.new(): MainMenu
 	local playerGui, gui = UiRegistry.claim("GodlikeMainMenu")
 	assert(playerGui and gui, "MainMenu.new needs a PlayerGui")

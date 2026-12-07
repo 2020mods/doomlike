@@ -134,6 +134,20 @@ local function handleRequest(player: Player, mapId: any): (boolean, string)
 		return false, "map id must be a string"
 	end
 
+	--[=[
+		THE LIST IS THE PLACE, SO RE-READ IT.
+
+		Maps are folders in Workspace, and Workspace is live: a map added by a
+		teammate while the server is running is a map, and a request for it must
+		find it. The scan is one GetChildren plus a bounding box per map -- the
+		kind of cost that is invisible next to teleporting a player.
+
+		Reading a cached list instead is how "the menu shows MAP05 but the
+		server says no such map" happens: the two snapshots were taken minutes
+		apart and nobody wrote down when.
+	]=]
+	defs.refresh()
+
 	local map = defs.get(mapId)
 	if not map then
 		local known: { string } = {}
