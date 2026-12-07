@@ -1788,7 +1788,111 @@ do
 	near(#log:Entries(), entries, 0, "summarising must not clear the ring")
 end
 
-return string.format("9 action-log invariants over a %d-entry ring", ActionLog.CAPACITY)
+-- 11. REGRESSION: air time cannot exceed the window it is reported in.
+-- The field summary said "84.3s air" in a 10-second window, then 465.2s,
+-- then 855.1s -- growing every window. A walk-off ledge lands WITHOUT a
+-- preceding jump, so _airStartTick was still 0 and every landing billed the
+-- whole session's ticks as air time.
+do
+	local log = ActionLog.new()
+	-- spawn landing: no jump yet, so the take-off tick is still 0
+	log:AdvanceTick()
+	log:NoteLand({ 0, 3.7, 10 }, 0)
+	-- a long session with many walk-off ledges, no jumps at all
+	for i = 1, 3000 do
+		log:AdvanceTick()
+		log:NotePosition({ 0, 3.7, 10 }, 0.0, true, 10)
+		if i % 300 == 0 then
+			log:NoteLand({ 0, 3.7, 10 }, 0)
+		end
+	end
+	-- The window is 10 s, so read the FIRST summary: it covers ticks 1..1000.
+	-- (Later summaries cover later windows; the bug was that each one billed the
+	-- whole session, so reading one is enough to catch it.)
+	local text = log:TakeSummary() or "(none)"
+	local air = tonumber(string.match(text, "([%d%.]+)s air") or "0")
+	assert(air <= 10.01, "air time in a 10 s window must not exceed 10 s, got " .. tostring(air) .. " in: " .. text)
+end
+
+-- 13. REGRESSION: a respawn is not distance walked.
+-- "moved 140 studs" beside "max 1.5 studs/s" is arithmetically impossible for
+-- walking; the missing hundred studs was the body being teleported to spawn.
+do
+	local log = ActionLog.new()
+	log:AdvanceTick()
+	log:NotePosition({ 0, 3.7, 10 }, 0, true, 10)
+	-- Walk for four seconds, then die and respawn far away, then walk again.
+	-- The window must fire, so the tick count has to cross 1000: TakeSummary
+	-- returns nil until then, which is the whole point of the window.
+	--
+	-- The position has to move at the speed it claims. The first version of
+	-- this test advanced 0.19 studs per tick (19 studs/s) while declaring
+	-- 1.5 -- so the check failed on its own bad data, not on the bug.
+	for i = 1, 400 do
+		log:AdvanceTick()
+		if i % 10 == 0 then
+			log:NotePosition({ i * 0.015, 3.7, 10 }, 1.5, true, 10)
+		end
+	end
+	-- the body is teleported to a spawn point 100 studs away
+	log:AdvanceTick()
+	log:NotePosition({ 0, 3.7, 110 }, 0, true, 10)
+	for i = 1, 700 do
+		log:AdvanceTick()
+		if i % 10 == 0 then
+			log:NotePosition({ i * 0.015, 3.7, 110 }, 1.5, true, 10)
+		end
+	end
+	local text = log:TakeSummary() or ""
+	local reported = tonumber(string.match(text, "moved (%d+) studs") or "0")
+	assert(reported < 20, "a respawn must not count as distance walked, got: " .. text)
+	assert(string.find(text, "respawn", 1, true), "the respawn must be reported, not hidden: " .. text)
+end
+
+-- 14. "still" must not contradict "moved" when the pace is uneven.
+-- The first version walked at a CONSTANT slow speed, where a speed threshold
+-- and a distance threshold agree -- so it passed with the old code and proved
+-- nothing. Real play is stop-start: sprint, stand, sprint.
+do
+	local log = ActionLog.new()
+	log:AdvanceTick()
+	log:NotePosition({ 0, 3.7, 10 }, 0, true, 10)
+	local x = 0
+	for i = 1, 1100 do
+		log:AdvanceTick()
+		if i % 10 == 0 then
+			-- sprint for half the window, stand for half, at a declared 2 studs/s
+			-- (0.2 per sample). A speed check with a 0.5 cut-off reads every
+			-- sample as still; a distance check correctly sees the sprint.
+			if i <= 550 then
+				x += 0.2
+			end
+			log:NotePosition({ x, 3.7, 10 }, if i <= 550 then 2.0 else 0.0, true, 10)
+		end
+	end
+	local text = log:TakeSummary() or ""
+	assert(string.find(text, "moved", 1, true), "the sprint must be reported as movement: " .. text)
+	assert(not string.find(text, "still 100%", 1, true),
+		"a body that moved half the window must not read as 100% still: " .. text)
+	assert(string.find(text, "still 5", 1, true),
+		"half a window standing still should read about 50%: " .. text)
+end
+
+-- 12. REGRESSION: a walk-off ledge must not report a fall it did not measure.
+-- Without a take-off the drop is unknown, and a plausible-looking number is
+-- worse than saying "walked off".
+do
+	local log = ActionLog.new()
+	log:AdvanceTick()
+	-- player walks off a ledge at height 20 and lands at 1, no jump
+	log:NoteLand({ 0, 1.0, 10 }, 10.0)
+	local entries = log:Entries()
+	local text = entries[#entries].text or ""
+	assert(string.find(text, "walked off", 1, true),
+		"a landing with no recorded take-off must say so instead of inventing a fall: " .. text)
+end
+
+return string.format("13 action-log invariants over a %d-entry ring", ActionLog.CAPACITY)
 `;
 
 	const suites = [
