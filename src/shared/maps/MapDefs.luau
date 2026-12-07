@@ -88,6 +88,16 @@ local LOBBY_ID = "MAP00"
 -- Zones, Spawnpoint and Endpoint are matched against these.
 local ZONE_PATTERN = "^Zone(%d%d)$"
 local SPAWN_NAME = "Spawnpoint"
+
+--[=[
+	THE STANDING HULL, IN STUDS.
+
+	72 map units at 13.2 units per stud -- the same body MovementConfig builds
+	for the parkour profile, and the height every map's geometry is sized
+	against. A spawn point is placed one of these above the plate so the
+	soles land on it.
+]=]
+local SPAWN_HULL_HEIGHT = 72 / 13.2
 local END_NAME = "Endpoint"
 
 local MapDefs = {
@@ -162,14 +172,29 @@ local function spawnOf(folder: Instance): (CFrame?, string?)
 		)
 	end
 	--[=[
-		A FEW STUDS UP.
+		ABOVE THE PLATE, BY THE HULL'S OWN HALF-HEIGHT, NOT BY "A FEW STUDS".
 
-		A Spawnpoint sits ON the floor. Putting the root exactly at its centre
-		puts the character's feet inside the plate, and the first frame of
-		movement resolves a penetration that the player did not cause.
+		The centre of the body is what gets placed, and the soles are half a
+		hull below it -- 2.727 studs for the standing GoldSrc hull. A fixed
+		+3 put the root at 4.9 over a plate whose top is 2.4, which leaves the
+		soles at 2.17: INSIDE the plate by 0.227. That is the "I spawn next to
+		the Spawnpoint, not on it" report -- the movement core then resolves
+		the overlap by pushing the body out, sideways and up, on the first
+		steps.
+
+		So the offset is the plate's top plus HALF a hull: the CENTRE goes one
+		half-height above the surface, which puts the soles exactly on it -- a
+		standing body at rest, not a body being ejected, and not a body
+		dropping.
+
+		WHY NOT REUSE THE CURRENT PROFILE'S HULL: this module is shared and
+		runs before any profile is chosen. The standing hull is the one every
+		map is built against, and MovementConfig already owns the number.
 	]=]
 	local part = marker :: any
-	return (part.CFrame + Vector3.new(0, 3, 0)) :: CFrame, nil
+	local plate = part.Size :: Vector3
+	local topY = part.Position.Y + plate.Y * 0.5
+	return CFrame.new(part.Position.X, topY + SPAWN_HULL_HEIGHT * 0.5, part.Position.Z), nil
 end
 
 --- Every ZoneNN part in the folder, in numeric order.

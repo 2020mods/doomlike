@@ -125,4 +125,31 @@ function Movement.controller(): any
 	return controller
 end
 
+--[=[
+	PUT THE BODY SOMEWHERE, AND TELL THE SIMULATION.
+
+	THE BUG THIS EXISTS FOR.
+
+	The server owns the teleport: it is the thing that must not be
+	client-authoritative, so `MapService` moves the character. But the
+	movement controller integrates its own position and writes
+	`HumanoidRootPart.CFrame` every step, so the server's move was undone on
+	the very next frame -- the player was seen to arrive and immediately snap
+	back. `MovementSystem.TeleportTo` was written to fix that and then never
+	called by anything, which is the same bug with a nicer name.
+
+	So this is the one entry point: move the controller's state, and move the
+	body with it. The server's own `PivotTo` is redundant once this has run --
+	the client writes the position every step anyway -- but it is what carries
+	the teleport for anything that is not this local player's controller, and
+	leaving it out would be relying on the client to be honest about where
+	someone else is.
+]=]
+---@param position Vector3
+function Movement.teleportTo(position: Vector3)
+	if controller then
+		controller:TeleportTo(position)
+	end
+end
+
 return Movement

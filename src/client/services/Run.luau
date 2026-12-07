@@ -64,7 +64,11 @@ local state: any = RunCore.new()
 local mapId = ""
 local timer: any = nil
 local gameMode: any = nil
+local movement: any = nil
 local accumulator = 0
+-- Has the player stood OFF the Endpoint since the last finish? See the block
+-- in the heartbeat for why this is an edge and not a level.
+local leftPlate = true
 local connection: RBXScriptConnection? = nil
 local restartConnection: RBXScriptConnection? = nil
 
@@ -102,6 +106,7 @@ end
 
 function Run.Init(_self: any, manager: any)
 	gameMode = manager:get("GameMode")
+	movement = manager:get("Movement")
 	timer = manager:get("TimerPanel").new()
 end
 
@@ -163,28 +168,72 @@ function Run.Start(_self: any, _manager: any)
 		local now = os.clock()
 
 		accumulator += dt
-		if accumulator >= DETECT_PERIOD and state.Phase ~= "finished" then
+		if accumulator >= DETECT_PERIOD then
 			accumulator = 0
 
-			local zone = zoneAt(map, root.Position)
-			if zone ~= "" then
-				local changed
-				state, changed = RunCore.enterZone(state, zone, now)
-				if changed then
-					print(string.format("[godlike run] %s -> %s at %s", mapId, zone, RunCore.format(RunCore.totalSeconds(state, now))))
-				end
+			local onEnd = atEnd(map, root.Position)
+
+			--[=[
+				THE PLATE IS AN EDGE, NOT A LEVEL.
+
+				Two failures come from treating "standing in the Endpoint box"
+				as "finish the run" every 50 ms:
+
+				  * the body is still on the plate while the restart teleport
+				    is in flight, so a new run finishes instantly and again,
+				    and again, until the move lands;
+				  * after the teleport the player is back at the Spawnpoint,
+				    which is fine -- but a map whose Spawnpoint overlaps its
+				    Endpoint would be unplayable with no message.
+
+				So a finish requires having LEFT the plate since the last one.
+				`onPlate` remembers the previous test's answer; the first
+				finish after arriving is the one that counts, and the flag is
+				cleared by standing off the plate, which a teleport to the
+				Spawnpoint does immediately.
+			]=]
+			if not onEnd then
+				leftPlate = true
 			end
 
-			if atEnd(map, root.Position) then
+			if state.Phase ~= "finished" and onEnd and leftPlate then
 				local finished
 				state, finished = RunCore.finish(state, now)
 				if finished then
 					local seconds = RunCore.totalSeconds(state, now)
 					timer:Flash()
 					print(string.format("[godlike run] %s finished in %s", mapId, RunCore.format(seconds)))
+
 					local remote = ReplicatedStorage:FindFirstChild("GodlikeFinishRun")
 					if remote and remote:IsA("RemoteEvent") then
 						remote:FireServer(mapId, seconds, state.Splits)
+					end
+
+					--[=[
+						AND STRAIGHT BACK TO THE START.
+
+						Finishing is not the end of the session: the player
+						wants the time, then wants to run it again. `restart`
+						asks the server to put the body on the Spawnpoint and
+						starts a fresh clock, so the next thing they see is the
+						start of the map rather than a stopped timer and no
+						instruction.
+					]=]
+					leftPlate = false
+					Run.restart()
+				end
+			elseif state.Phase ~= "finished" then
+				local zone = zoneAt(map, root.Position)
+				if zone ~= "" then
+					local changed
+					state, changed = RunCore.enterZone(state, zone, now)
+					if changed then
+						print(string.format(
+							"[godlike run] %s -> %s at %s",
+							mapId,
+							zone,
+							RunCore.format(RunCore.totalSeconds(state, now))
+						))
 					end
 				end
 			end
@@ -207,12 +256,20 @@ function Run.restart()
 	if not (remote and remote:IsA("RemoteFunction")) then
 		return
 	end
-	local callOk, serverOk, result = pcall(function()
+	local callOk, serverOk, result, spawn = pcall(function()
 		return remote:InvokeServer()
 	end)
 	if not callOk or serverOk ~= true then
 		warn(string.format("[godlike run] restart refused: %s", tostring(if callOk then result else serverOk)))
 		return
+	end
+	--[=[
+		result is the map id, spawn is the CFrame the server put the body at.
+		The controller integrates its own position, so it has to be told the
+		same destination or it writes the old one back on the next step.
+	]=]
+	if spawn then
+		movement.teleportTo(spawn.Position)
 	end
 	beginRun(tostring(result))
 end

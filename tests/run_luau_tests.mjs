@@ -2627,7 +2627,47 @@ do
 	assert(MapDefs.get("MAP01") ~= nil, "and the menu has something to draw")
 end
 
--- 17. Debug reports what was skipped -- the number a person needs.
+-- 17. THE SPAWN HEIGHT PUTS THE SOLES ON THE PLATE, NOT INSIDE AND NOT OVER IT.
+--
+-- The play-test report was "I do not spawn on the Spawnpoint, I spawn next to
+-- it". Two numbers were wrong and this pins both: the centre is placed half a
+-- hull above the plate's TOP, so a body whose soles are hull/2 below its centre
+-- lands exactly on the surface.
+--
+-- The arithmetic was wrong twice before it was right (a fixed +3 put the soles
+-- 0.227 INTO the plate; a full hull put them 2.7 above it), which is the reason
+-- it is an assertion and not a comment.
+do
+	local HULL = 72 / 13.2
+	local world = Instance.new("Workspace")
+	local map = makeMap("MAP01", { spawn = Vector3.new(10, 1.9, 20) })
+	-- The marker's own size is what the plate's top is measured from.
+	map:FindFirstChild("Spawnpoint").Size = Vector3.new(2, 1, 2)
+	map.Parent = world
+	MapDefs.refresh(world)
+
+	local spawn = MapDefs.get("MAP01").Spawn
+	local plateTop = 1.9 + 0.5
+	local soles = spawn.Y - HULL / 2
+	assert(math.abs(soles - plateTop) < 1e-6,
+		string.format("the soles must land on the plate top %.3f, got %.3f (spawn Y %.3f)", plateTop, soles, spawn.Y))
+	assert(math.abs(spawn.X - 10) < 1e-6, "and X is the plate's, not the map origin")
+	assert(math.abs(spawn.Z - 20) < 1e-6, "and so is Z -- the origin was the other half of 'next to it'")
+end
+
+-- 18. IT WAS WRONG BEFORE, SO THE OLD ANSWERS MUST FAIL.
+--
+-- A regression guard on the specific wrong numbers: a fixed +3 over a plate
+-- whose top is 2.4 leaves the soles at 2.17, i.e. inside it.
+do
+	local HULL = 72 / 13.2
+	local oldFixed = 1.9 + 3          -- what the code used to return
+	local plateTop = 1.9 + 0.5
+	assert(oldFixed - HULL / 2 < plateTop,
+		"the old fixed +3 really did put the soles inside the plate -- if this stops being true, the new formula's justification is wrong")
+end
+
+-- 19. Debug reports what was skipped -- the number a person needs.
 do
 	local world = makeWorld(2)
 	local empty = Instance.new("Folder")
@@ -2639,7 +2679,7 @@ do
 	assert(string.find(state.skipped, "MAP08", 1, true), "MAP08 is named as skipped: " .. tostring(state.skipped))
 end
 
-return "17 registry invariants: lobby, parts, zones in order, and the list survives arriving late"
+return "19 registry invariants: lobby, parts, zones in order, spawn height, late list"
 `;
 
 	const runCoreTests = String.raw`

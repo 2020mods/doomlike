@@ -140,7 +140,7 @@ end
 	someone else is standing in a map. The request is refused with a reason the
 	player can read, which is better than a silent no-op.
 ]=]
-local function handleRequest(player: Player, mapId: any): (boolean, string)
+local function handleRequest(player: Player, mapId: any): (boolean, string, CFrame?)
 	if type(mapId) ~= "string" then
 		return false, "map id must be a string"
 	end
@@ -204,7 +204,20 @@ local function handleRequest(player: Player, mapId: any): (boolean, string)
 		math.floor(map.Spawn.Z)
 	))
 
-	return true, string.format("%s loaded", mapId)
+	--[=[
+		AND SAY WHERE.
+
+		The client's movement controller integrates its own position and writes
+		the body every step, so a server-side PivotTo alone is undone on the
+		next frame. The client needs the destination so it can move its own
+		simulation to it; without this the player arrives and is snapped back,
+		and the report is "I do not spawn on the Spawnpoint".
+
+		Returned rather than looked up again: the Spawn is this function's
+		answer, and a second read of it in the client could disagree with the
+		one the body was actually moved to.
+	]=]
+	return true, string.format("%s loaded", mapId), map.Spawn
 end
 
 --[=[
@@ -274,7 +287,7 @@ end
 	it would let the first person to press R drag everyone else through the
 	round trip.
 ]=]
-local function handleRestart(player: Player): (boolean, string)
+local function handleRestart(player: Player): (boolean, string, CFrame?)
 	local mapId = playerMap[player]
 	if not mapId then
 		return false, "no map to restart; pick one from the menu"
@@ -288,7 +301,7 @@ local function handleRestart(player: Player): (boolean, string)
 	end
 
 	task.spawn(place, player, map.Spawn)
-	return true, mapId
+	return true, mapId, map.Spawn
 end
 
 --- Which map a player is in, or nil before the first deploy.
