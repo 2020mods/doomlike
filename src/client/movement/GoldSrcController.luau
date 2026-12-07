@@ -181,6 +181,7 @@ type InternalMovementController = MovementController & {
 	-- boundary; nothing above this line thinks in studs.
 	_engineState: any,
 	_collisionWorld: any,
+	_disconnectStreaming: (() -> ())?,
 	_worldAdapter: any,
 	_moveVars: any,
 	_hullHeightUnits: number,
@@ -256,6 +257,7 @@ function GoldSrcController.new(): MovementController
 			_profile = MovementProfiles.get(DEFAULT_PROFILE) :: MovementProfiles.MovementProfile,
 			_engineState = GoldSrcMovement.newState(0, 0, 0, true),
 			_collisionWorld = nil,
+			_disconnectStreaming = nil,
 			_worldAdapter = nil,
 			_moveVars = MovementProfiles.toMoveVars(
 				MovementProfiles.get(DEFAULT_PROFILE) :: MovementProfiles.MovementProfile
@@ -472,6 +474,21 @@ function GoldSrcController.AttachCharacter(self: InternalMovementController, cha
 	end)
 	self._collisionWorld = self._worldAdapter:world()
 
+	--[=[
+		KEEP THE WORLD IN STEP WITH STREAMING.
+
+		`workspace` on a client is a moving subset of the server's when
+		`StreamingEnabled = true`, and this place has it on. The world built
+		above is only what had loaded when the character spawned -- the dump
+		showed 33 boxes where the arena has 44 -- so it has to grow as parts
+		arrive. Without this the player walks at geometry the core thinks does
+		not exist, and the spawn plate can be missing from the very first
+		snapshot.
+	]=]
+	self._disconnectStreaming = self._worldAdapter:WireStreamingRefresh(0.25, function()
+		self:_resettleAfterStream()
+	end)
+
 	-- Snap the engine state to the part's current position so the first step
 	-- does not teleport the player to the origin.
 	local startMap = self._worldAdapter.toMapUnits(rootPart.Position)
@@ -527,6 +544,10 @@ function GoldSrcController.DetachCharacter(self: InternalMovementController)
 	self._character = nil
 	self._rootPart = nil
 	self._humanoid = nil
+	if self._disconnectStreaming then
+		self._disconnectStreaming()
+		self._disconnectStreaming = nil
+	end
 	self._collisionWorld = nil
 	self._worldAdapter = nil
 	self._isAlive = false
@@ -789,6 +810,79 @@ function GoldSrcController._readInputs(self: InternalMovementController): InputS
 	}
 end
 
+--[=[
+	Re-settle after geometry streams in.
+
+	The world at spawn can be missing the spawn plate itself; when it arrives
+	the hull may be sitting inside it. `settleToGround` is exactly the routine
+	that lifts a hull out of the floor and drops it back onto the surface, so
+	it is the right thing to re-run -- but only while the player has not
+	committed to a move. Re-settling a player who is mid-air would teleport
+	them to the floor, so the guard is strict: grounded, nearly stationary,
+	and never during a duck transition.
+
+	This is the last line of defence for "I spawn inside the plate and get
+	ejected". Even if streaming delivers the plate late, the player is put
+	back on top of it instead of being left stuck inside.
+]=]
+--[=[
+	THE LAST LINE OF DEFENCE AGAINST BEING STUCK IN GEOMETRY.
+
+	Everything above this can fail for reasons outside the movement core: the
+	collision world is built from streamed parts, the arena is replicated by
+	the server after the client spawns, a respawn can drop the body onto a
+	surface that was not in the snapshot. Any of those leaves the hull inside
+	the spawn plate, and an embedded hull is ejected on every step -- which is
+	the "it throws me into the air and I cannot interact with anything" report.
+
+	Rather than reasoning about WHEN the world becomes correct, this runs every
+	frame and asks the only question that matters: does the hull fit? If it does
+	not, lift it out. It costs one trace per frame while healthy, because
+	`hullFits` short-circuits on the first box that contains the hull.
+]=]
+function GoldSrcController._resettleAfterStream(self: InternalMovementController): ()
+	local state = self._engineState
+	if not state or not self._collisionWorld then
+		return
+	end
+	if state.ducked or state.inDuck then
+		return
+	end
+
+	--[=[
+		Two reasons to settle, and the second one is the important one.
+
+		(a) A grounded, nearly stationary player may simply be resting at the
+		    wrong height because the floor under them only just arrived.
+
+		(b) A player whose hull does NOT fit is stuck inside geometry. That is
+		    the "I get ejected the moment I move" state, and it has to be
+		    fixed even though `onGround` says true -- an embedded hull reports
+		    grounded precisely because the floor is in reach. Waiting for a
+		    "clean" ground state is what let the original bug survive.
+	]=]
+	local stuck = not CollisionWorld.hullFits(self._collisionWorld, { state.ox, state.oy, state.oz }, GoldSrcPlayerMove.STAND_HULL)
+	if not stuck then
+		if not state.onGround then
+			return
+		end
+		local speed = math.sqrt(state.vx * state.vx + state.vy * state.vy)
+		if speed > 1 then
+			return
+		end
+	end
+	-- The guard above already refuses a ducked or transitioning body, so the
+	-- standing hull is the correct one here. Using a made-up "current hull"
+	-- field would be a lie: the only two hulls are standing and ducked.
+	local settled = GoldSrcPlayerMove.settleToGround(
+		self._collisionWorld,
+		{ state.ox, state.oy, state.oz },
+		GoldSrcPlayerMove.STAND_HULL,
+		200
+	)
+	state.ox, state.oy, state.oz = settled[1], settled[2], settled[3]
+end
+
 function GoldSrcController._onPreSimulation(self: InternalMovementController, frameDt: number)
 	local rootPart = self._rootPart
 	local humanoid = self._humanoid
@@ -799,6 +893,7 @@ function GoldSrcController._onPreSimulation(self: InternalMovementController, fr
 	if humanoid.WalkSpeed ~= 0 then
 		humanoid.WalkSpeed = 0
 	end
+	self:_resettleAfterStream()
 	-- Defend the gravity contract: a plugin, another script or a Studio session
 	-- can restore the default at any time, and the symptom is a silently tiny
 	-- jump. One comparison per frame is free.
@@ -966,6 +1061,12 @@ function GoldSrcController.GetDiagnostics(self: InternalMovementController): any
 			skipped = adapterStats and adapterStats.skipped or 0,
 			tracesLastStep = self._tracesLastStep,
 			lastStepSeconds = self._lastStepSeconds,
+			-- How many anchored+collidable parts the client has streamed in.
+			-- Under StreamingEnabled this can be far below the arena's true
+			-- count, and a small number means the core is missing geometry.
+			StreamedIn = if self._worldAdapter
+				then self._worldAdapter:StreamedInCount()
+				else nil,
 		},
 		input = {
 			forward = self._forwardInput,

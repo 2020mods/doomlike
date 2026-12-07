@@ -609,12 +609,29 @@ local function runSelfCheck()
 			if hover then string.format(", hovering %.2f above the floor", hover) else ""
 		)
 		if eye < top + 0.001 then
-			pass("camera is inside the body (" .. detail .. ")")
+			--[=[
+				THE SINKING CASE. This check only ever tested `hover > 0.5`, so a
+				body 0.22 studs INSIDE the spawn plate still printed
+				`[OK] camera is inside the body (... hovering -0.22 ...)` and the
+				whole report said ALL GOOD while the player was embedded in
+				geometry and being ejected every step. A check that cannot fail
+				in the failure mode it exists to catch is worse than no check.
+
+				Both directions now fail: hovering high (the ground trace is not
+				resolving) and sunk (the hull was never unstuck).
+			]=]
 			if hover and hover > 0.5 then
 				fail(
 					string.format("the body hovers %.2f studs above the floor", hover),
 					"the movement core is not resolving the ground trace; it is a physics bug, not a camera setting"
 				)
+			elseif hover and hover < -0.05 then
+				fail(
+					string.format("the body is sunk %.2f studs INTO the floor", -hover),
+					"the hull was never lifted out of the surface; it is embedded, so every movement step resolves the overlap and throws the player -- send the Output"
+				)
+			else
+				pass("camera is inside the body (" .. detail .. ")")
 			end
 		else
 			fail(
@@ -631,13 +648,31 @@ local function runSelfCheck()
 			"Workspace.GodlikeTestArena was not built",
 			"ServerScriptService.GodlikeServer.world.TestArenaBuilder did not run; check Output for its error"
 		)
-	elseif arena:GetAttribute("BuildStamp") ~= "2026-12-05/one-part-body" then
+	elseif arena:GetAttribute("BuildStamp") ~= "2026-12-07/persistent-arena" then
 		fail(
 			"the arena is from an OLDER build (no matching BuildStamp)",
 			"delete Workspace.GodlikeTestArena and press Play again; it rebuilds itself with the current step heights and gaps"
 		)
 	else
 		pass("arena build stamp matches this build")
+		--[=[
+			Persistent must survive to the client.
+
+			If this reads anything but Persistent, the arena can be streamed
+			partially and the movement core can be handed a floor with holes
+			in it -- which is what left the hull embedded in the spawn plate.
+			It is also a one-line answer in every future report: either the
+			geometry guarantee is in place or it is not.
+		]=]
+		local mode = (arena :: any).ModelStreamingMode
+		if mode == Enum.ModelStreamingMode.Persistent then
+			pass("the arena is Persistent (cannot be streamed out from under the player)")
+		else
+			fail(
+				string.format("the arena is NOT Persistent (ModelStreamingMode = %s)", tostring(mode)),
+				"it can be streamed partially, so the collision world can be missing floors; delete Workspace.GodlikeTestArena and press Play"
+			)
+		end
 	end
 
 	-- 11. Active profile and step.

@@ -50,7 +50,7 @@ local JUMP_REACH_STUDS = RUN_SPEED_STUDS * AIR_TIME_SECONDS
 	respawn does not rebuild 100 parts.
 ]=]
 local ARENA_FOLDER_NAME = "GodlikeTestArena"
-local ARENA_BUILD_STAMP = "2026-12-05/one-part-body"
+local ARENA_BUILD_STAMP = "2026-12-07/persistent-arena"
 
 local existingArena = workspace:FindFirstChild(ARENA_FOLDER_NAME)
 if existingArena then
@@ -60,9 +60,37 @@ if existingArena then
 	existingArena:Destroy()
 end
 
-local arena = Instance.new("Folder")
+--[=[
+	MODELSTREAMINGMODE. This arena is 180x180 studs and the place runs with
+	`StreamingEnabled = true` and a 64-stud minimum radius, so at spawn the
+	client only has the parts near the player. The movement core builds its
+	collision world from what the client can see, so a partially streamed
+	arena means a partially known floor -- and a hull that cannot be unstuck
+	from a plate that has not arrived yet.
+
+	The player must be standing on a floor the client can always see. A Model
+	(or Folder) marked Persistent is replicated as a unit before the player
+	spawns and is never streamed out, which removes the whole race. It is also
+	what Roblox documents this mode for: spawn areas and critical geometry.
+]=]
+--[=[
+	A Model, not a Folder, because `ModelStreamingMode` only exists on Model.
+
+	`Persistent` means the server sends the whole arena as one unit before the
+	player spawns and never streams it out. That is the fix for the race this
+	whole section describes: the client cannot be missing the spawn plate when
+	the character is placed on it. Roblox documents the mode for exactly this
+	-- spawn areas and geometry the player must not fall through.
+
+	Nothing in the client requires the arena to be a Folder; both the
+	self-check and the automap only look it up by name.
+]=]
+local arena = Instance.new("Model")
 arena.Name = ARENA_FOLDER_NAME
 arena:SetAttribute("BuildStamp", ARENA_BUILD_STAMP)
+pcall(function()
+	arena.ModelStreamingMode = Enum.ModelStreamingMode.Persistent
+end)
 arena.Parent = workspace
 
 local function makePart(

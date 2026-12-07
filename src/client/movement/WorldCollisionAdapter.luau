@@ -43,6 +43,8 @@ export type Adapter = typeof(setmetatable(
 		_parts: { BasePart },
 		_included: { [Model]: boolean }?,
 		_maxDistanceStuds: number,
+		_streamedIn: number,
+		_destroyed: boolean,
 		_stats: { converted: number, skipped: number, culled: number },
 	},
 	WorldCollisionAdapter
@@ -92,6 +94,8 @@ function WorldCollisionAdapter.new(root: Instance, filter: ((BasePart) -> boolea
 	self._parts = {}
 	self._included = {}
 	self._maxDistanceStuds = math.huge
+	self._streamedIn = 0
+	self._destroyed = false
 	self._stats = { converted = 0, skipped = 0, culled = 0 }
 	self._root = root
 	self._filter = filter
@@ -109,6 +113,24 @@ function WorldCollisionAdapter.refresh(self: Adapter): ()
 	local parts = {}
 	local converted, skipped = 0, 0
 
+	--[=[
+		STREAMING. `GetDescendants()` on a client returns only the parts that
+		have streamed IN, and this place has `StreamingEnabled = true` with a
+		64-stud minimum radius against a 180x180 arena. A refresh taken at
+		spawn therefore sees a fraction of the level: the dump reported
+		`boxes 33` where the arena has 44 collidable parts.
+
+		That is not a cosmetic miscount. `settleToGround` runs right after this
+		and uses the world it was given; if the spawn plate or the floor is
+		missing from the snapshot the hull cannot be unstuck, it stays inside
+		the plate, and every step then re-resolves that penetration -- the
+		player is ejected and cannot move horizontally.
+
+		`WireStreamingRefresh` re-scans when parts arrive, so the world grows
+		to the full level instead of staying frozen at whatever happened to be
+		loaded in the first frame after spawn.
+	]=]
+	self._streamedIn = 0
 	for _, descendant in self._root:GetDescendants() do
 		if descendant:IsA("BasePart") and descendant.Anchored and descendant.CanCollide then
 			if self._filter == nil or self._filter(descendant) then
@@ -120,6 +142,7 @@ function WorldCollisionAdapter.refresh(self: Adapter): ()
 				else
 					skipped += 1
 				end
+				self._streamedIn += 1
 			end
 		end
 	end
@@ -140,9 +163,57 @@ function WorldCollisionAdapter.stats(
 	return self._stats
 end
 
+--- How many anchored+collidable parts the client has actually streamed in.
+function WorldCollisionAdapter.StreamedInCount(self: Adapter): number
+	return self._streamedIn
+end
+
 --- Converts a Roblox position to movement-core map units.
 function WorldCollisionAdapter.toMapUnits(position: Vector3): Vector3
 	return position * STUD_TO_UNIT
+end
+
+--[=[
+	Rebuilds the world whenever Workspace streams parts in.
+
+	Why this is required rather than nice-to-have: under `StreamingEnabled`
+	the client's `workspace` is a MOVING SUBSET of the server's. A collision
+	world snapshotted once at spawn is missing whatever had not loaded yet,
+	and a player who walks toward it is walking at geometry the movement core
+	does not know exists -- they clip through it, or (worse) they are stuck
+	inside a part that was never registered.
+
+	`DescendantAdded` on Workspace fires for streamed-in parts on a client, so
+	it is the correct signal. The refresh is debounced: streaming arrives in
+	bursts, and rebuilding a few hundred boxes per part would be wasteful.
+	Returns a disconnect function.
+]=]
+function WorldCollisionAdapter.WireStreamingRefresh(
+	self: Adapter,
+	debounceSeconds: number?,
+	onRefreshed: (() -> ())?
+): () -> ()
+	local debounce = debounceSeconds or 0.25
+	local scheduled = false
+	local connection = self._root.DescendantAdded:Connect(function(descendant: Instance)
+		if scheduled or not descendant:IsA("BasePart") then
+			return
+		end
+		scheduled = true
+		task.delay(debounce, function()
+			scheduled = false
+			if self._destroyed then
+				return
+			end
+			self:refresh()
+			if onRefreshed then
+				onRefreshed()
+			end
+		end)
+	end)
+	return function()
+		connection:Disconnect()
+	end
 end
 
 --- Map units back to studs.
