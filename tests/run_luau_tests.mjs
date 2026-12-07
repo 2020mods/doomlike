@@ -1715,7 +1715,80 @@ do
 	near(entries[#entries].pos[3], total, 0, "the newest entry must be the last one written")
 end
 
-return string.format("5 action-log invariants over a %d-entry ring", ActionLog.CAPACITY)
+-- 7. AN IDLE WINDOW PRINTS NOTHING. This is the whole point of windowing:
+-- a player standing in a menu for a minute must not produce six lines.
+do
+	local log = ActionLog.new()
+	local printed = 0
+	for i = 1, 3000 do
+		log:AdvanceTick()
+		if i % 10 == 0 then
+			log:NotePosition({ 500, 1, 10 }, 0, true, 10)
+		end
+		if log:TakeSummary() then
+			printed += 1
+		end
+	end
+	near(printed, 0, 0, "30 idle seconds must print nothing at all")
+end
+
+-- 8. A BUSY window prints ONCE per window, not once per action.
+do
+	local log = ActionLog.new()
+	local printed = 0
+	local summaries = {}
+	for i = 1, 1000 do
+		log:AdvanceTick()
+		log:NotePosition({ i * 0.189, 1, 10 }, 18.9, true, 10)
+		if i % 100 == 0 then
+			log:NoteInput(1, 0, true, false, { i * 0.189, 1, 10 })
+			log:NoteJump({ i * 0.189, 1, 10 }, 268.3282, 250.0, false)
+		end
+		local text = log:TakeSummary()
+		if text then
+			printed += 1
+			summaries[#summaries + 1] = text
+		end
+	end
+	near(printed, 1, 0, "ten busy seconds must print exactly one line")
+	local text = summaries[1] or ""
+	assert(string.find(text, "10s", 1, true), "the summary must state its window: " .. text)
+	assert(string.find(text, "jump", 1, true), "the summary must count the jumps: " .. text)
+	assert(string.find(text, "moved", 1, true), "the summary must report the distance: " .. text)
+end
+
+-- 9. The distance in the window is the distance TRAVELLED IN IT.
+-- 10 s at 18.9 studs/s is 189 studs; a run that happened before the window
+-- must not be counted again, which the first implementation did.
+do
+	local log = ActionLog.new()
+	local travelled = 0
+	local x = 0
+	for i = 1, 1000 do
+		log:AdvanceTick()
+		x += 0.189
+		travelled = x
+		log:NotePosition({ x, 1, 10 }, 18.9, true, 10)
+	end
+	local text = log:TakeSummary() or ""
+	local reported = tonumber(string.match(text, "moved (%d+) studs") or "0")
+	near(reported, math.floor(travelled), 1, "the window must report the distance it actually covered")
+end
+
+-- 10. Nothing is lost: the summary is a digest, the ring keeps the detail.
+do
+	local log = ActionLog.new()
+	for i = 1, 1000 do
+		log:AdvanceTick()
+		log:Note({ 0, 0, 0 }, { 0, 0, i }, "detail" .. tostring(i))
+	end
+	local entries = #log:Entries()
+	assert(entries > 0, "the ring must still hold the individual entries after a summary")
+	log:TakeSummary()
+	near(#log:Entries(), entries, 0, "summarising must not clear the ring")
+end
+
+return string.format("9 action-log invariants over a %d-entry ring", ActionLog.CAPACITY)
 `;
 
 	const suites = [

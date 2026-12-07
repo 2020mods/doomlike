@@ -569,7 +569,45 @@ check(
 		"the ACTIONS section has a body",
 		"an empty section would print a header and no entries",
 	);
+	check(
+		controller.includes("SetActionSummaryCallback"),
+		"the controller exposes a summary callback",
+		"the summary has to leave the controller to be visible",
+	);
+	const bootstrap = fs.readFileSync(path.join(SRC, "client", "ClientBootstrap.client.luau"), "utf8");
+	check(
+		bootstrap.includes("[godlike act]"),
+		"the summary is printed with a fixed short tag",
+		"a stable tag is what makes the Output filter useful",
+	);
+	check(
+		bootstrap.includes("SetActionSummaryCallback"),
+		"the bootstrap wires the summary up",
+		"without the wiring the log is recorded and never seen",
+	);
 	const log = fs.readFileSync(path.join(SRC, "shared", "diagnostics", "ActionLog.luau"), "utf8");
+	check(
+		log.includes("TakeSummary") && log.includes("_summaryEveryTicks"),
+		"the action log emits on a window, not per action",
+		"printing per action is the console spam this exists to avoid",
+	);
+	check(
+		log.includes("didSomething"),
+		"an idle window emits nothing",
+		"a player standing still must not fill the Output",
+	);
+	// Block comments span many lines, so a line-by-line filter cannot tell a
+	// mention from a call. Remove the block comments first, then look.
+	const logCode = log
+		.replace(/--\[=\[[\s\S]*?\]=]/g, "")
+		.split("\n")
+		.filter((line) => !line.trim().startsWith("--"))
+		.join("\n");
+	check(
+		!/\bprint\s*\(/.test(logCode),
+		"the action log never prints by itself",
+		"a module that prints cannot be tested for silence; the caller decides",
+	);
 	check(
 		/ActionLog\.__index = ActionLog/.test(log),
 		"the action log sets __index on itself",

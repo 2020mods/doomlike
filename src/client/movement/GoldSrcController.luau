@@ -173,6 +173,10 @@ type InternalMovementController = MovementController & {
 	_pendingMouseY: number,
 	-- WHAT the player did, not just where they ended up. See ActionLog.
 	_actionLog: any,
+	-- Called at most once per summary window with one line of text. The
+	-- controller never prints: whether a summary is shown, and where, is the
+	-- caller's decision (ClientBootstrap prints it, a test collects it).
+	_onActionSummary: ((text: string) -> ())?,
 	_walkHeld: boolean,
 	_jumpHeld: boolean,
 	_onStateUpdated: ((horizontalSpeed: number, isGrounded: boolean) -> ())?,
@@ -257,6 +261,7 @@ function GoldSrcController.new(): MovementController
 			_pendingMouseX = 0,
 			_pendingMouseY = 0,
 			_actionLog = ActionLog.new(),
+			_onActionSummary = nil,
 			_walkHeld = false,
 			_jumpHeld = false,
 			_onStateUpdated = nil,
@@ -294,6 +299,21 @@ end
 
 function GoldSrcController.SetLookSink(self: InternalMovementController, sink: LookSink)
 	self._lookSink = sink
+end
+
+--[=[
+	Where the periodic action summary goes. One line per window at most, and
+	the controller only calls it when the window actually elapsed.
+
+	Deliberately a callback and not a `print` inside the controller: the
+	controller runs in every test, and a module that prints cannot be tested
+	for silence. ClientBootstrap decides that the line goes to Output.
+]=]
+function GoldSrcController.SetActionSummaryCallback(
+	self: InternalMovementController,
+	callback: ((text: string) -> ())?
+): ()
+	self._onActionSummary = callback
 end
 
 function GoldSrcController.SetStateCallback(
@@ -1056,6 +1076,22 @@ function GoldSrcController._onPreSimulation(self: InternalMovementController, fr
 			break
 		end
 		self:_simulateStep(rootPart, self._stepSeconds, stepMouseX, stepMouseY)
+	end
+
+	--[=[
+		THE WINDOWED SUMMARY, and the reason this file prints nothing else.
+
+		Roblox's own optimisation guide is blunt: printing is slow, `print()`
+		costs memory, and a stream of it chokes lower-end devices. A log that
+		announced every keypress would be the very lag it exists to diagnose.
+
+		So the controller writes to the ring in silence and asks the log for a
+		summary once per frame. `TakeSummary` returns nil until ten seconds have
+		elapsed, which makes the common case a subtraction and a comparison.
+	]=]
+	local summary = self._actionLog and self._actionLog:TakeSummary()
+	if summary and self._onActionSummary then
+		self._onActionSummary(summary)
 	end
 
 	if self._onStateUpdated then

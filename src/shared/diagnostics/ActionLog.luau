@@ -30,6 +30,20 @@
 	Time is in SIMULATION TICKS, not wall clock. A tick is 1/100 s in every
 	profile, so the numbers line up with the engine and can be compared between
 	runs on different hardware.
+
+	PRINTING: NEVER PER ACTION. Roblox's own optimisation guide says printing
+	is slow, that `print()` costs memory, and that it should be reserved for
+	Studio -- lower-end devices choke on a stream of it. A log that printed
+	every key and every jump would be the very lag it exists to diagnose.
+
+	So the log is written to silently, and a SUMMARY is emitted once per
+	window (10 s by default). The summary is one `print` of at most a few
+	lines: what the player did, counted. Nothing is lost, because the detail
+	stays in the ring and the full dump can still show it entry by entry.
+
+	Errors are the one exception: they print immediately. Sampling rules from
+	production logging are unanimous that a dropped error is worse than a
+	thousand lines of noise.
 ]=]
 
 local ActionLog = {}
@@ -85,6 +99,28 @@ export type ActionLog = typeof(setmetatable(
 		_airStartTick: number,
 		_airStartY: number,
 		_lastLandY: number,
+		-- Per-window counters. Reset every summary, so the numbers describe
+		-- the last window rather than the whole session.
+		_winStartTick: number,
+		_winKeys: number,
+		_winJumps: number,
+		_winJumpsBhop: number,
+		_winLands: number,
+		_winMaxSpeed: number,
+		_winAirTicks: number,
+		_winFallMax: number,
+		_winLookPx: number,
+		_winStillTicks: number,
+		-- Distance travelled, summed per window from the position samples.
+		-- Taken from the ring instead, the FIRST window after a run still
+		-- contained that run's samples and every idle window that followed
+		-- kept reporting motion that ended half a minute ago.
+		_winMoved: number,
+		_winLastX: number,
+		_winLastZ: number,
+		_winHasLast: boolean,
+		_winWentAirborne: boolean,
+		_summaryEveryTicks: number,
 	},
 	ActionLog
 ))
@@ -107,6 +143,24 @@ function ActionLog.new(): ActionLog
 	self._airStartTick = 0
 	self._airStartY = 0
 	self._lastLandY = 0
+	self._winStartTick = 0
+	self._winKeys = 0
+	self._winJumps = 0
+	self._winJumpsBhop = 0
+	self._winLands = 0
+	self._winMaxSpeed = 0
+	self._winAirTicks = 0
+	self._winFallMax = 0
+	self._winLookPx = 0
+	self._winStillTicks = 0
+	self._winWentAirborne = false
+	self._winMoved = 0
+	self._winLastX = 0
+	self._winLastZ = 0
+	self._winHasLast = false
+	-- 10 s at 100 Hz. Ten is long enough that the line rate is trivial and
+	-- short enough that a `print` still lines up with what is on screen.
+	self._summaryEveryTicks = 1000
 	return self :: any
 end
 
@@ -165,6 +219,7 @@ function ActionLog.NoteInput(
 	self._prevDuck = duck
 
 	if #parts > 0 then
+		self._winKeys += 1
 		push(self, "key", pos, table.concat(parts, " + "), {
 			forward = forward,
 			strafe = strafe,
@@ -193,6 +248,7 @@ function ActionLog.NoteLook(self: ActionLog, dx: number, dy: number, pos: { numb
 	local pitchDeg = -dy * degreesPerPixel
 	self._lastLookX = dx
 	self._lastLookY = dy
+	self._winLookPx += math.sqrt(dx * dx + dy * dy)
 	push(
 		self,
 		"look",
@@ -205,6 +261,10 @@ end
 --- Record a jump take-off, with the speed that the engine gave it.
 function ActionLog.NoteJump(self: ActionLog, pos: { number }, speedUp: number, groundSpeed: number, bunnyHop: boolean): ()
 	self._inAir = true
+	self._winJumps += 1
+	if bunnyHop then
+		self._winJumpsBhop += 1
+	end
 	self._airStartTick = self._tick
 	-- pos is {x, y, z} with y = height, so the take-off height is pos[2].
 	-- It was pos[3] here, i.e. the Z coordinate, which made every recorded
@@ -232,6 +292,11 @@ function ActionLog.NoteLand(self: ActionLog, pos: { number }, speed: number): ()
 		wrong at the call site.
 	]=]
 	local drop = math.max(0, self._airStartY - pos[2])
+	self._winLands += 1
+	self._winAirTicks += airTicks
+	if drop > self._winFallMax then
+		self._winFallMax = drop
+	end
 	push(
 		self,
 		"land",
@@ -249,6 +314,23 @@ function ActionLog.NotePosition(self: ActionLog, pos: { number }, speed: number,
 		return
 	end
 	self._lastSampleTick = self._tick
+	if speed > self._winMaxSpeed then
+		self._winMaxSpeed = speed
+	end
+	if self._winHasLast then
+		local dx = pos[1] - self._winLastX
+		local dz = pos[3] - self._winLastZ
+		self._winMoved += math.sqrt(dx * dx + dz * dz)
+	end
+	self._winLastX = pos[1]
+	self._winLastZ = pos[3]
+	self._winHasLast = true
+	if speed < 0.5 then
+		self._winStillTicks += intervalTicks
+	end
+	if not onGround then
+		self._winWentAirborne = true
+	end
 	push(
 		self,
 		"pos",
@@ -289,6 +371,137 @@ end
 --- How many entries fell off the back of the ring.
 function ActionLog.Dropped(self: ActionLog): number
 	return self._dropped
+end
+
+--[=[
+	The 10-second summary, or nil when the window has not elapsed.
+
+	Called once per frame from the controller. It does no work at all until the
+	tick count crosses the window, which is why the per-frame cost is a
+	subtraction and a comparison.
+
+	The summary has to answer the question a play-test report actually asks --
+	"what was happening before it broke" -- in a couple of lines, so it carries
+	only facts that CHANGE an interpretation:
+
+	  * how far and how fast the player moved (distance from the position ring)
+	  * how much of the window was spent standing still
+	  * jumps, and how many were bhops
+	  * landings, the hardest fall, the longest time in the air
+	  * how far the mouse travelled
+	  * nothing at all, if the player did nothing -- silent windows print
+	    nothing, which is the whole point of windowing
+
+	Ticks, not seconds, are compared here; the seconds are only for the label.
+]=]
+function ActionLog.TakeSummary(self: ActionLog): string?
+	if self._tick - self._winStartTick < self._summaryEveryTicks then
+		return nil
+	end
+
+	local windowTicks = self._tick - self._winStartTick
+	self._winStartTick = self._tick
+
+	--[=[
+		Distance comes from the per-window accumulator, not from the ring.
+
+		The first version scanned the ring for the first and last "pos" entry
+		and measured the span. That reported motion from BEFORE the window:
+		after a 20-second run, every idle window for the next five seconds kept
+		printing "moved 378 studs" because the ring still held the run. An idle
+		player must produce no line, and this is what makes that true.
+	]=]
+	local moved = self._winMoved
+
+	local parts: { string } = {}
+	local seconds = windowTicks / 100
+
+	--[=[
+		An IDLE window prints NOTHING.
+
+		This is the difference between a log that is useful and one that is
+		muted: a player standing in a menu for a minute must not produce six
+		lines. The report only gets a line when something happened.
+	]=]
+	local didSomething = self._winKeys > 0
+		or self._winJumps > 0
+		or self._winLands > 0
+		or moved >= 1.0
+		or self._winLookPx >= 40
+
+	if not didSomething then
+		self._winKeys = 0
+		self._winJumps = 0
+		self._winJumpsBhop = 0
+		self._winLands = 0
+		self._winMaxSpeed = 0
+		self._winAirTicks = 0
+		self._winFallMax = 0
+		self._winLookPx = 0
+		self._winStillTicks = 0
+		self._winWentAirborne = false
+		self._winMoved = 0
+		self._winHasLast = false
+		return nil
+	end
+
+	parts[#parts + 1] = string.format("%.0fs", seconds)
+
+	if moved >= 0.05 then
+		parts[#parts + 1] = string.format("moved %.0f studs", moved)
+	end
+	if self._winMaxSpeed >= 0.5 then
+		parts[#parts + 1] = string.format("max %.1f studs/s", self._winMaxSpeed)
+	end
+	if self._winJumps > 0 then
+		local jumps = string.format("%d jump", self._winJumps)
+		if self._winJumps > 1 then
+			jumps = string.format("%d jumps", self._winJumps)
+		end
+		if self._winJumpsBhop > 0 then
+			jumps = jumps .. string.format(" (%d bhop)", self._winJumpsBhop)
+		end
+		parts[#parts + 1] = jumps
+	end
+	if self._winLands > 0 then
+		local lands = string.format("%d land", self._winLands)
+		if self._winLands > 1 then
+			lands = string.format("%d lands", self._winLands)
+		end
+		parts[#parts + 1] = lands
+	end
+	if self._winFallMax >= 0.5 then
+		parts[#parts + 1] = string.format("fell up to %.1f", self._winFallMax)
+	end
+	if self._winAirTicks > 0 then
+		parts[#parts + 1] = string.format("%.1fs air", self._winAirTicks / 100)
+	end
+	if self._winLookPx >= 40 then
+		parts[#parts + 1] = string.format("mouse %.0f px", self._winLookPx)
+	end
+	if self._winStillTicks > 0 and self._winStillTicks >= windowTicks * 0.5 then
+		parts[#parts + 1] = string.format("still %.0f%%", self._winStillTicks / windowTicks * 100)
+	end
+
+	self._winKeys = 0
+	self._winJumps = 0
+	self._winJumpsBhop = 0
+	self._winLands = 0
+	self._winMaxSpeed = 0
+	self._winAirTicks = 0
+	self._winFallMax = 0
+	self._winLookPx = 0
+	self._winStillTicks = 0
+	self._winWentAirborne = false
+	self._winMoved = 0
+	self._winHasLast = false
+
+	return table.concat(parts, "  |  ")
+end
+
+--- The window length in seconds, for documentation and the dump header.
+function ActionLog.SummarySeconds(self: ActionLog): number
+	return self._summaryEveryTicks / 100
 end
 
 return ActionLog

@@ -582,6 +582,14 @@ local function actionsSection(context: any): { string }
 		actions.dropped or 0,
 		512
 	)
+	--[=[
+		Say HOW the log reaches Output, not just what it holds.
+
+		The log prints one summary line per window and nothing per action, so a
+		reader who expects a line per jump will think it is broken. Stating the
+		cadence here answers that before the question is asked.
+	]=]
+	lines[#lines + 1] = "prints one summary line per window; idle windows print nothing"
 	if #entries == 0 then
 		lines[#lines + 1] = "(nothing recorded yet: no input, no movement)"
 		return lines
