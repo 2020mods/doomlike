@@ -45,6 +45,7 @@ local RunService = game:GetService("RunService")
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local RunCore = require(Shared:WaitForChild("maps"):WaitForChild("RunCore"))
 local MapDefs = require(Shared:WaitForChild("maps"):WaitForChild("MapDefs"))
+local ZoneTest = require(Shared:WaitForChild("maps"):WaitForChild("ZoneTest"))
 
 local Run = {
 	Name = "Run",
@@ -67,19 +68,16 @@ local accumulator = 0
 local connection: RBXScriptConnection? = nil
 local restartConnection: RBXScriptConnection? = nil
 
---- The zone the point is inside, or "".
----@param map any
----@param position Vector3
----@return string
+--[=[
+	THE GEOMETRY TESTS LIVE IN ZoneTest.
+
+	They were two loops in this file, which meant they could only be exercised
+	by running the whole client. They are arithmetic on numbers, so they are a
+	module that takes numbers and returns an answer, and the awkward cases --
+	touching zones, a point exactly on an edge -- are in the offline suite.
+]=]
 local function zoneAt(map: any, position: Vector3): string
-	for _, zone in map.Zones do
-		local half = zone.Size * 0.5
-		local dx, dy, dz = position.X - zone.Position.X, position.Y - zone.Position.Y, position.Z - zone.Position.Z
-		if math.abs(dx) <= half.X and math.abs(dy) <= half.Y and math.abs(dz) <= half.Z then
-			return zone.Id
-		end
-	end
-	return ""
+	return ZoneTest.zoneAt(map.Zones, position)
 end
 
 --- Is the point inside the Endpoint's box?
@@ -87,13 +85,7 @@ end
 ---@param position Vector3
 ---@return boolean
 local function atEnd(map: any, position: Vector3): boolean
-	if not map.End then
-		return false
-	end
-	local size = map.EndSize or Vector3.new(0, 0, 0)
-	local half = size * 0.5
-	local dx, dy, dz = position.X - map.End.X, position.Y - map.End.Y, position.Z - map.End.Z
-	return math.abs(dx) <= half.X and math.abs(dy) <= half.Y and math.abs(dz) <= half.Z
+	return ZoneTest.atEnd(map.End, map.EndSize, position)
 end
 
 --- Start a fresh clock for `id`.

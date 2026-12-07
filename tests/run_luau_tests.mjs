@@ -48,6 +48,7 @@ const PURE_MODULES = [
 	["shared/core/DebugMenu.luau", "DebugMenu"],
 	["shared/maps/MapDefs.luau", "MapDefs"],
 	["shared/maps/RunCore.luau", "RunCore"],
+	["shared/maps/ZoneTest.luau", "ZoneTest"],
 	["shared/core/GameMode.luau", "GameMode"],
 ];
 
@@ -155,6 +156,19 @@ function Vector3.new(x, y, z)
 end
 function Vector3.__add(a, b) return Vector3.new((a.X or 0) + (b.X or 0), (a.Y or 0) + (b.Y or 0), (a.Z or 0) + (b.Z or 0)) end
 function Vector3.__sub(a, b) return Vector3.new((a.X or 0) - (b.X or 0), (a.Y or 0) - (b.Y or 0), (a.Z or 0) - (b.Z or 0)) end
+--[=[
+	VECTOR3 * NUMBER.
+
+	Real Vector3 supports it and the code uses it constantly -- half a size, a
+	unit-to-stud conversion, an offset. The mock did not, so the first module
+	that needed it failed with "attempt to perform arithmetic on table", which
+	is the mock's fault and reads like the module's.
+]=]
+function Vector3.__mul(a, b)
+	if type(a) == "number" then a, b = b, a end
+	return Vector3.new((a.X or 0) * b, (a.Y or 0) * b, (a.Z or 0) * b)
+end
+function Vector3.__div(a, b) return Vector3.new((a.X or 0) / b, (a.Y or 0) / b, (a.Z or 0) / b) end
 Vector3.zero = Vector3.new(0, 0, 0)
 
 Color3 = {}
@@ -2587,7 +2601,33 @@ do
 	assert(MapDefs.get("MAP09") ~= nil, "a Model named MAP09 is a map")
 end
 
--- 16. Debug reports what was skipped -- the number a person needs.
+-- 16. THE LIST BUILT BEFORE THE MAPS ARRIVED MUST FILL ITSELF IN.
+--
+-- This is the play-test bug, in one assertion: the client boots while Workspace
+-- is still replicating, so refresh() finds nothing and the menu draws "нет
+-- карт". If a later refresh also finds nothing, the menu is stuck forever --
+-- which is exactly what happened. The test is that the SAME registry, re-read
+-- after the folders arrive, produces the rows.
+do
+	local world = Instance.new("Workspace")
+	MapDefs.refresh(world)
+	assert(#MapDefs.ALL == 0, "at first there are no map folders on the client")
+
+	-- Replication delivers them.
+	for i = 1, 2 do
+		local map = makeMap(string.format("MAP%02d", i), {
+			spawn = Vector3.new(i * 4000, 10, 0),
+			finish = Vector3.new(i * 4000 + 100, 10, 0),
+		})
+		map.Parent = world
+	end
+
+	MapDefs.refresh(world)
+	assert(#MapDefs.ALL == 2, "after they arrive the same scan finds two, got " .. #MapDefs.ALL)
+	assert(MapDefs.get("MAP01") ~= nil, "and the menu has something to draw")
+end
+
+-- 17. Debug reports what was skipped -- the number a person needs.
 do
 	local world = makeWorld(2)
 	local empty = Instance.new("Folder")
@@ -2599,7 +2639,7 @@ do
 	assert(string.find(state.skipped, "MAP08", 1, true), "MAP08 is named as skipped: " .. tostring(state.skipped))
 end
 
-return "16 registry invariants: MAP00 lobby, Spawnpoint/Endpoint parts, ZoneNN in numeric order"
+return "17 registry invariants: lobby, parts, zones in order, and the list survives arriving late"
 `;
 
 	const runCoreTests = String.raw`
@@ -2737,6 +2777,114 @@ do
 end
 
 return "10 run invariants: splits close once, the clock stops at the finish, MAP00 order"
+`;
+
+	const zoneTestTests = String.raw`
+--[=[
+	THE DETECTOR, WITH NUMBERS.
+
+	This is the code that decides when a split closes, and it was two loops
+	inside a client service that cannot run offline. The unit tests are the
+	reason it is a module now.
+]=]
+
+local function zone(id, x, z, sizeX, sizeZ)
+	return {
+		Id = id,
+		Position = Vector3.new(x, 0, z),
+		Size = Vector3.new(sizeX, 40, sizeZ),
+	}
+end
+
+-- 1. INSIDE AND OUTSIDE ARE NOT OPPOSITE MISTAKES.
+do
+	local box = { Position = Vector3.new(0, 0, 0), Size = Vector3.new(10, 10, 10) }
+	assert(ZoneTest.inside(box, Vector3.new(0, 0, 0)), "the centre is inside")
+	assert(ZoneTest.inside(box, Vector3.new(4.9, 0, 0)), "just inside X is inside")
+	assert(not ZoneTest.inside(box, Vector3.new(5.1, 0, 0)), "just outside X is outside")
+	assert(not ZoneTest.inside(box, Vector3.new(0, 5.1, 0)), "and the same in Y")
+	assert(not ZoneTest.inside(box, Vector3.new(0, 0, -5.1)), "and in Z")
+end
+
+-- 2. THE EDGE COUNTS AS INSIDE.
+--
+-- Standing exactly on a zone boundary is standing in the zone. The other
+-- choice makes the zone one stud narrower than it looks, and opens a
+-- one-frame gap where the clock does not start.
+do
+	local box = { Position = Vector3.new(0, 0, 0), Size = Vector3.new(10, 10, 10) }
+	assert(ZoneTest.inside(box, Vector3.new(5, 0, 0)), "exactly on the +X face is inside")
+	assert(ZoneTest.inside(box, Vector3.new(0, 5, 0)), "exactly on the +Y face is inside")
+	assert(ZoneTest.inside(box, Vector3.new(0, 0, -5)), "exactly on the -Z face is inside")
+end
+
+-- 3. TWO ZONES THAT TOUCH: A POINT ON THE SEAM BELONGS TO THE FIRST.
+--
+-- Not because first is more correct in the world, but because it is DECIDED.
+-- An undecided seam is a split that closes depending on table order.
+do
+	local zones = {
+		zone("Zone01", 0, 0, 40, 40),
+		zone("Zone02", 0, 40, 40, 40),   -- starts exactly where Zone01 ends
+	}
+	assert(ZoneTest.zoneAt(zones, Vector3.new(0, 0, 19)) == "Zone01", "well inside the first")
+	assert(ZoneTest.zoneAt(zones, Vector3.new(0, 0, 20)) == "Zone01", "on the shared seam, the first zone wins")
+	assert(ZoneTest.zoneAt(zones, Vector3.new(0, 0, 21)) == "Zone02", "past the seam is the second")
+	assert(ZoneTest.zoneAt(zones, Vector3.new(0, 0, 61)) == "", "past both is no zone at all")
+end
+
+-- 4. FAR APART ZONES, AND THE GAP BETWEEN THEM IS NO ZONE.
+do
+	local zones = { zone("Zone01", 0, 0, 20, 20), zone("Zone02", 0, 100, 20, 20) }
+	assert(ZoneTest.zoneAt(zones, Vector3.new(0, 0, 0)) == "Zone01", "first")
+	assert(ZoneTest.zoneAt(zones, Vector3.new(0, 0, 50)) == "", "nothing in the gap")
+	assert(ZoneTest.zoneAt(zones, Vector3.new(0, 0, 100)) == "Zone02", "second")
+end
+
+-- 5. HEIGHT MATTERS: a zone 40 studs tall is not a zone in the sky.
+do
+	local zones = { zone("Zone01", 0, 0, 20, 20) }   -- centre Y=0, half-height 20
+	assert(ZoneTest.zoneAt(zones, Vector3.new(0, 19, 0)) == "Zone01", "still in the box near the top")
+	assert(ZoneTest.zoneAt(zones, Vector3.new(0, 21, 0)) == "", "above it is out -- a stretched zone has a ceiling")
+end
+
+-- 6. NO ZONES IS AN EMPTY ANSWER, NOT AN ERROR.
+do
+	assert(ZoneTest.zoneAt({}, Vector3.new(0, 0, 0)) == "", "a map with no zones has no zone here")
+end
+
+-- 7. THE END PLATE, INCLUDING THE LOBBY'S MISSING ONE.
+do
+	assert(ZoneTest.atEnd(nil, nil, Vector3.new(0, 0, 0)) == false,
+		"a map with no Endpoint -- the lobby -- is never finished")
+	assert(ZoneTest.atEnd(Vector3.new(0, 0, 0), Vector3.new(4, 4, 4), Vector3.new(0, 0, 0)) == true,
+		"standing on the plate is the finish")
+	assert(ZoneTest.atEnd(Vector3.new(0, 0, 0), Vector3.new(4, 4, 4), Vector3.new(3, 0, 0)) == false,
+		"a stud off it is not")
+end
+
+-- 8. AN END PLATE INSIDE THE LAST ZONE STILL FINISHES.
+--
+-- This is the normal build: the plate sits in the middle of the final zone.
+-- The two tests are independent, so the split closes and the run finishes on
+-- the same frame -- and RunCore's finish closes the open split rather than
+-- dropping it.
+do
+	local zones = { zone("Zone01", 0, 0, 40, 60) }
+	local endPos, endSize = Vector3.new(0, 0, 20), Vector3.new(4, 4, 4)
+	local point = Vector3.new(0, 0, 20)
+	assert(ZoneTest.zoneAt(zones, point) == "Zone01", "the plate is inside the last zone")
+	assert(ZoneTest.atEnd(endPos, endSize, point), "and it is a finish")
+
+	local state = RunCore.forMap("MAP01")
+	state = RunCore.enterZone(state, "Zone01", 0)
+	-- Zone01 is open at t=10 and the finish closes it.
+	state = RunCore.finish(state, 10)
+	assert(#state.Splits == 1, "the final zone's split is closed by the finish, not lost")
+	assert(math.abs(state.Splits[1].Seconds - 10) < 1e-9, "with its full time")
+end
+
+return "8 detector invariants: edges count, seams are decided, the end plate is a box"
 `;
 
 	const moduleManagerTests = String.raw`
@@ -3018,6 +3166,7 @@ return "mode defaults to Menu, Loading is not Playing, set/get round trips"
 		["DebugMenu", debugMenuTests],
 		["MapDefs", mapDefsTests],
 		["RunCore", runCoreTests],
+		["ZoneTest", zoneTestTests],
 		["ModuleManager", moduleManagerTests],
 		["GameMode", gameModeTests],
 	];
