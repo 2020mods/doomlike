@@ -30,6 +30,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local SettingsCore = require(ReplicatedStorage.Shared.settings.SettingsCore)
 local UiConfig = require(ReplicatedStorage.Shared.config.UiConfig)
+local UiTheme = require(ReplicatedStorage.Shared.config.UiTheme)
 local GameMode = require(ReplicatedStorage.Shared.core.GameMode)
 
 local UiRegistry = require(ReplicatedStorage.Shared.core.UiRegistry)
@@ -64,9 +65,18 @@ type Internal = SettingsPanel & {
 local SettingsPanel = {}
 SettingsPanel.__index = SettingsPanel
 
-local FONT = Enum.Font[UiConfig.FontName]
-local TEXT = UiConfig.TextSizes.Normal
-local SMALL = UiConfig.TextSizes.Small
+--[=[
+	THE SAME LOOK AS THE MENU, BY CONSTRUCTION.
+
+	The brief was "keep to exactly this style everywhere", so this screen does
+	not own a palette or a font: the label font, the ink, the slab and the
+	selected/unselected rule all come from `UiTheme`. The only thing kept from
+	`UiConfig` is the monospace, for nothing -- the settings screen is chrome,
+	not a readout, so it uses the theme's font like the map list does.
+]=]
+local FONT = Enum.Font[UiTheme.Font]
+local TEXT = UiTheme.PanelTextSize
+local SMALL = 16
 
 local function color(c: UiConfig.DoomColor): Color3
 	return Color3.fromRGB(c.R, c.G, c.B)
@@ -83,28 +93,35 @@ end
 local function makeRow(order: number, row: SettingsCore.Row, value: any, selected: boolean): Frame
 	local frame = Instance.new("Frame")
 	frame.Name = "Row_" .. row.Id
-	frame.Size = UDim2.new(1, 0, 0, 34)
-	frame.BackgroundColor3 = if selected then color(UiConfig.Colors.StatusBarMetal) else color(UiConfig.Colors.Black)
-	frame.BackgroundTransparency = if selected then 0.15 else 0.55
+	frame.Size = UDim2.new(1, 0, 0, UiTheme.PanelRowHeight)
+	frame.BackgroundTransparency = 1
 	frame.BorderSizePixel = 0
 	frame.LayoutOrder = order
+
+	-- The slab is the selection, exactly as on the map list: white fill, dark
+	-- text. One rule, one function -- see UiTheme.paintRow.
+	local slab = Instance.new("Frame")
+	slab.Name = "Slab"
+	slab.Size = UDim2.new(1, 20, 1, 0)
+	slab.Position = UDim2.fromOffset(-10, 0)
+	slab.BackgroundColor3 = color(UiConfig.Colors.White)
+	slab.BackgroundTransparency = 1
+	slab.BorderSizePixel = 0
+	slab.Parent = frame
 
 	local label = Instance.new("TextLabel")
 	label.Name = "Label"
 	label.BackgroundTransparency = 1
-	label.Position = UDim2.new(0, 12, 0, 0)
-	label.Size = UDim2.new(0.62, -12, 1, 0)
+	label.Position = UDim2.new(0, 4, 0, 0)
+	label.Size = UDim2.new(0.62, -4, 1, 0)
 	label.Font = FONT
 	label.TextSize = TEXT
 	label.TextXAlignment = Enum.TextXAlignment.Left
-	label.TextColor3 = if selected then color(UiConfig.Colors.Yellow) else color(UiConfig.Colors.Gray)
-	label.Text = (if selected then "> " else "  ") .. row.Label
+	label.Text = row.Label
 	label.Parent = frame
 
 	local valueText = SettingsCore.format(row, value)
-	if row.Kind == "choice" and selected then
-		valueText = "< " .. valueText .. " >"
-	elseif row.Kind == "number" and selected then
+	if (row.Kind == "choice" or row.Kind == "number") and selected then
 		valueText = "< " .. valueText .. " >"
 	end
 
@@ -112,14 +129,16 @@ local function makeRow(order: number, row: SettingsCore.Row, value: any, selecte
 	shown.Name = "Value"
 	shown.BackgroundTransparency = 1
 	shown.Position = UDim2.new(0.62, 0, 0, 0)
-	shown.Size = UDim2.new(0.38, -12, 1, 0)
+	shown.Size = UDim2.new(0.38, -4, 1, 0)
 	shown.Font = FONT
 	shown.TextSize = TEXT
 	shown.TextXAlignment = Enum.TextXAlignment.Right
-	shown.TextColor3 = if selected then color(UiConfig.Colors.White) else color(UiConfig.Colors.DarkGray)
 	shown.Text = valueText
 	shown.Parent = frame
 
+	UiTheme.paintRow(label, slab, selected)
+	shown.TextColor3 = label.TextColor3
+	shown.TextTransparency = label.TextTransparency
 	return frame
 end
 
@@ -137,7 +156,7 @@ function SettingsPanel.new(): SettingsPanel
 	backdrop.Name = "Backdrop"
 	backdrop.Size = UDim2.fromScale(1, 1)
 	backdrop.BackgroundColor3 = color(UiConfig.Colors.Black)
-	backdrop.BackgroundTransparency = 0.35
+	backdrop.BackgroundTransparency = 0.08
 	backdrop.BorderSizePixel = 0
 	backdrop.Parent = gui
 
@@ -145,10 +164,10 @@ function SettingsPanel.new(): SettingsPanel
 	box.Name = "Box"
 	box.AnchorPoint = Vector2.new(0.5, 0.5)
 	box.Position = UDim2.fromScale(0.5, 0.5)
-	box.Size = UDim2.fromOffset(560, 0)
+	box.Size = UDim2.fromOffset(UiTheme.PanelWidth, 0)
 	box.AutomaticSize = Enum.AutomaticSize.Y
 	box.BackgroundColor3 = color(UiConfig.Colors.Black)
-	box.BackgroundTransparency = 0.05
+	box.BackgroundTransparency = 0
 	box.BorderSizePixel = 0
 	box.Parent = gui
 
@@ -169,9 +188,9 @@ function SettingsPanel.new(): SettingsPanel
 	title.BackgroundTransparency = 1
 	title.Size = UDim2.new(1, 0, 0, 44)
 	title.Font = FONT
-	title.TextSize = UiConfig.TextSizes.Large
-	title.TextXAlignment = Enum.TextXAlignment.Left
-	title.TextColor3 = color(UiConfig.Colors.Red)
+	title.TextSize = 40
+	title.TextColor3 = color(UiConfig.Colors.White)
+	title.TextXAlignment = Enum.TextXAlignment.Center
 	title.Text = "НАСТРОЙКИ"
 	title.LayoutOrder = 0
 	title.Parent = box
@@ -196,7 +215,7 @@ function SettingsPanel.new(): SettingsPanel
 	status.Font = FONT
 	status.TextSize = SMALL
 	status.TextXAlignment = Enum.TextXAlignment.Left
-	status.TextColor3 = color(UiConfig.Colors.Red)
+	status.TextColor3 = color(UiConfig.Colors.White)
 	status.Text = ""
 	status.LayoutOrder = 2
 	status.Parent = box
@@ -207,8 +226,9 @@ function SettingsPanel.new(): SettingsPanel
 	hint.Size = UDim2.new(1, 0, 0, 40)
 	hint.Font = FONT
 	hint.TextSize = SMALL
-	hint.TextXAlignment = Enum.TextXAlignment.Left
-	hint.TextColor3 = color(UiConfig.Colors.DarkGray)
+	hint.TextColor3 = color(UiConfig.Colors.White)
+	hint.TextTransparency = 0.55
+	hint.TextXAlignment = Enum.TextXAlignment.Center
 	hint.Text = "↑ ↓  ВЫБОР     ← →  ИЗМЕНИТЬ     ENTER  ДЕЙСТВИЕ     ESC  ЗАКРЫТЬ"
 	hint.LayoutOrder = 3
 	hint.Parent = box

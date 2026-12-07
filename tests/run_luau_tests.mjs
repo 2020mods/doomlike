@@ -29,6 +29,7 @@ const PURE_MODULES = [
 	["shared/config/MovementConfig.luau", "MovementConfig"],
 	["shared/config/MovementProfiles.luau", "MovementProfiles"],
 	["shared/config/CameraConfig.luau", "CameraConfig"],
+	["shared/config/UiTheme.luau", "UiTheme"],
 	["shared/movement/GoldSrcMovement.luau", "GoldSrcMovement"],
 	["shared/movement/CollisionWorld.luau", "CollisionWorld"],
 	["shared/movement/GoldSrcPlayerMove.luau", "GoldSrcPlayerMove"],
@@ -174,7 +175,20 @@ function Vector3.__div(a, b) return Vector3.new((a.X or 0) / b, (a.Y or 0) / b, 
 Vector3.zero = Vector3.new(0, 0, 0)
 
 Color3 = {}
-function Color3.fromRGB(r, g, b) return { R = r / 255, G = g / 255, B = b / 255 } end
+Color3.__index = Color3
+--[=[
+	COLOR3 COMPARES BY VALUE, LIKE THE REAL ONE.
+
+	The first version returned a bare table, so a == b was a reference test and
+	the theme's "the selection inverts to black" assertion failed against a
+	colour that WAS black -- the test was measuring the mock.
+]=]
+Color3.__eq = function(a, b)
+	return a.R == b.R and a.G == b.G and a.B == b.B
+end
+function Color3.fromRGB(r, g, b)
+	return setmetatable({ R = r / 255, G = g / 255, B = b / 255 }, Color3)
+end
 
 CFrame = {}
 CFrame.__index = CFrame
@@ -197,6 +211,24 @@ Enum = {
 	Material = setmetatable({}, { __index = function(_, k) return k end }),
 	SurfaceType = setmetatable({}, { __index = function(_, k) return k end }),
 	ModelStreamingMode = setmetatable({}, { __index = function(_, k) return k end }),
+	--[=[
+		THE FONT LIST IS REAL, NOT OPEN-ENDED.
+
+		UiTheme names its font as a string so the module stays free of the
+		engine, and the widgets look it up with Enum.Font[name]. An
+		open-ended mock would make that lookup succeed for any typo, so this
+		one lists the faces the project actually uses and returns nil for the
+		rest -- which is what the engine does.
+	]=]
+	Font = setmetatable({
+		Code = "Code",
+		Gotham = "Gotham",
+		GothamBold = "GothamBold",
+		GothamMedium = "GothamMedium",
+		SourceSans = "SourceSans",
+		SourceSansBold = "SourceSansBold",
+		SourceSansSemibold = "SourceSansSemibold",
+	}, { __index = function() return nil end }),
 }
 
 --[=[
@@ -3009,6 +3041,73 @@ end
 return "10 detector invariants: edges count, seams are decided, the end plate is entered by the feet"
 `;
 
+	const uiThemeTests = String.raw`
+-- ===========================================================================
+-- THE THEME: one look, asserted once.
+--
+-- The brief was "and keep to exactly this style everywhere", which is a claim
+-- about consistency. Colours copied into five widgets are five definitions of
+-- the same look, and the one that gets tweaked is the one nobody notices --
+-- so the theme is the single copy, and these are the properties every screen
+-- relies on.
+-- ===========================================================================
+
+-- 1. BLACK PAGE, WHITE INK.
+--
+-- The reference is a black sheet with white type and no chrome: no borders,
+-- no panels, no gradients. If the background ever stops being pure black the
+-- whole design stops being the design.
+assert(UiTheme.Palette.Background[1] == 0
+	and UiTheme.Palette.Background[2] == 0
+	and UiTheme.Palette.Background[3] == 0, "the page is pure black")
+assert(UiTheme.Palette.Ink[1] == 255
+	and UiTheme.Palette.Ink[2] == 255
+	and UiTheme.Palette.Ink[3] == 255, "and the type is pure white")
+assert(UiTheme.Palette.Slab[1] == 255 and UiTheme.Palette.SlabInk[1] == 0,
+	"the selection is the same pair, inverted -- white slab, black text")
+
+-- 2. THE FONT IS NOT THE DEBUG FONT.
+--
+-- The old screens used Enum.Font.Code at every size, which reads as a terminal.
+-- The reference is a plain geometric sans, so chrome uses one and the debug
+-- readout keeps the other.
+assert(UiTheme.Font ~= "Code", "the chrome is not set in the monospace")
+assert(type(Enum.Font[UiTheme.Font]) ~= "nil", "and the font it names actually exists")
+
+-- 3. THE SELECTED ROW IS INVERTED, ALWAYS.
+--
+-- This is the entire visual grammar: one row is white with black text and
+-- every other row is white text at lower opacity. Both screens paint through
+-- paintRow, so this is the only place the rule can be wrong.
+local slab = { BackgroundColor3 = nil, BackgroundTransparency = nil }
+local label = { TextColor3 = nil, TextTransparency = nil }
+UiTheme.paintRow(label, slab, true)
+assert(slab.BackgroundTransparency == 0, "a selected row is filled")
+assert(label.TextTransparency == 0, "and its text is fully opaque")
+assert(label.TextColor3 == Color3.fromRGB(0, 0, 0), "and inverted to black")
+
+UiTheme.paintRow(label, slab, false)
+assert(slab.BackgroundTransparency == 1, "an unselected row has no fill")
+assert(label.TextColor3 == Color3.fromRGB(255, 255, 255), "and white text")
+
+-- 4. THE METRICS ARE CONSISTENT WITH EACH OTHER.
+--
+-- A row is taller than its text and shorter than its column width, and the
+-- title is the largest thing on the page. Numbers that do not agree with each
+-- other are how a list drifts apart as rows are added.
+assert(UiTheme.RowHeight > UiTheme.RowSize, "a row is taller than its text")
+assert(UiTheme.PanelRowHeight >= UiTheme.RowSize, "a settings row fits the same text")
+assert(UiTheme.TitleSize > UiTheme.RowSize * 1.5, "the title is clearly the largest thing")
+assert(UiTheme.Columns >= 2, "the map list is in columns, as in the reference")
+assert(UiTheme.ImageSize > 0 and UiTheme.ImageMargin > 0, "the corner image slot has a size and a margin")
+assert(UiTheme.FooterSize > 0, "and the 2020mods mark has a size")
+
+-- 5. color() IS THE ONLY WAY TO TURN A PALETTE ENTRY INTO A Color3.
+assert(UiTheme.color({ 12, 34, 56 }) == Color3.fromRGB(12, 34, 56), "the palette converts directly")
+
+return "5 theme invariants: black and white, one font, the selection inverts"
+`;
+
 	const settingsTests = String.raw`
 -- ===========================================================================
 -- SETTINGS: the rules, not the screen.
@@ -3444,6 +3543,7 @@ return "mode defaults to Menu, Loading is not Playing, set/get round trips"
 		["RunCore", runCoreTests],
 		["ZoneTest", zoneTestTests],
 		["SettingsCore", settingsTests],
+		["UiTheme", uiThemeTests],
 		["ModuleManager", moduleManagerTests],
 		["GameMode", gameModeTests],
 	];
