@@ -84,12 +84,25 @@ local function zoneAt(map: any, position: Vector3): string
 	return ZoneTest.zoneAt(map.Zones, position)
 end
 
---- Is the point inside the Endpoint's box?
+--[=[
+	IS THE PLAYER STANDING ON THE ENDPOINT?
+
+	This takes the body's CENTRE and converts to its feet, because that is
+	the whole bug: the old code asked `ZoneTest.atEnd` whether the middle of
+	the body was inside a knee-high slab, and it never was. The Endpoint in
+	MAP01 is 0.9 x 1 x 0.9 with its top at 2.4; the root centre of a body
+	standing on it is at 5.127. Two and a half studs of clear air between
+	the test point and the thing being tested, so the run could not finish.
+
+	The conversion is in ZoneTest so the offline suite can cover it, and so
+	that a zone and a plate are entered by the same point.
+]=]
 ---@param map any
----@param position Vector3
+---@param rootPosition Vector3 the body's centre, not its feet
+---@param bodyHeight number the root part's Size.Y
 ---@return boolean
-local function atEnd(map: any, position: Vector3): boolean
-	return ZoneTest.atEnd(map.End, map.EndSize, position)
+local function atEnd(map: any, rootPosition: Vector3, bodyHeight: number): boolean
+	return ZoneTest.onPlate(map.End, map.EndSize, ZoneTest.feetOf(rootPosition, bodyHeight))
 end
 
 --- Start a fresh clock for `id`.
@@ -171,7 +184,9 @@ function Run.Start(_self: any, _manager: any)
 		if accumulator >= DETECT_PERIOD then
 			accumulator = 0
 
-			local onEnd = atEnd(map, root.Position)
+			-- The same feet the plate test uses. root.Size.Y is the hull, so
+			-- this needs no character-dimension table to stay in sync.
+			local onEnd = atEnd(map, root.Position, root.Size.Y)
 
 			--[=[
 				THE PLATE IS AN EDGE, NOT A LEVEL.

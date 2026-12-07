@@ -2924,7 +2924,67 @@ do
 	assert(math.abs(state.Splits[1].Seconds - 10) < 1e-9, "with its full time")
 end
 
-return "8 detector invariants: edges count, seams are decided, the end plate is a box"
+-- 9. THE PLATE IS KNEE-HIGH AND THE BODY IS FIVE STUDS TALL.
+--
+-- THE NUMBERS ARE FROM THE USER'S MAP, not invented, and this is the test
+-- that was missing: it does not ask "does a point in a box count", it asks
+-- the question the client actually asks.
+--
+--     Endpoint 0.9 x 1 x 0.9 at (0, 1.90, -22.10)   -> box Y 1.4 ... 2.4
+--     body standing on it: centre 5.127, height 5.45 -> feet 2.4
+--
+-- atEnd was given root.Position, i.e. 5.127 -- which is 2.7 studs ABOVE a
+-- box that ends at 2.4. So the old test returned false while the player was
+-- standing dead centre on the marker, and the run could never finish. The
+-- same body standing 30 studs away answered identically.
+do
+	local endPos, endSize = Vector3.new(0, 1.90, -22.10), Vector3.new(0.9, 1, 0.9)
+	local centre = Vector3.new(0, 5.127, -22.10)
+	local bodyHeight = 5.4545
+
+	local feet = ZoneTest.feetOf(centre, bodyHeight)
+	assert(math.abs(feet.Y - 2.4) < 0.01, "the feet are on the plate's top, not at its middle")
+	assert(math.abs(feet.X) < 1e-9 and math.abs(feet.Z + 22.10) < 1e-9, "and directly over it")
+
+	-- The bug, stated as an assertion that must stay true: the old test point
+	-- is outside the plate, so any future refactor back to it cannot compile
+	-- its way past this.
+	assert(ZoneTest.atEnd(endPos, endSize, centre) == false,
+		"THE OLD TEST: the body's centre is NOT inside a knee-high plate -- this is why the finish never fired")
+	assert(ZoneTest.onPlate(endPos, endSize, feet) == true,
+		"THE NEW TEST: the feet are")
+
+	-- Standing next to the plate is not standing on it, even at the right height.
+	assert(ZoneTest.onPlate(endPos, endSize, Vector3.new(0, 2.4, -20)) == false,
+		"a stud and a half along the floor is not a finish")
+	-- In the air above it is not either.
+	assert(ZoneTest.onPlate(endPos, endSize, Vector3.new(0, 9, -22.10)) == false,
+		"jumping over the plate does not finish the map")
+	-- A settled body can sit a hair above the surface; that is still touching.
+	assert(ZoneTest.onPlate(endPos, endSize, Vector3.new(0, 2.65, -22.10)) == true,
+		"a body resting a fraction above the top still counts")
+	-- A lobby has no plate and therefore no finish, whatever the feet say.
+	assert(ZoneTest.onPlate(nil, nil, feet) == false, "the lobby has no finish")
+end
+
+-- 10. A LARGE END PLATE IS STILL ENTERED BY THE FEET.
+--
+-- Maps are built by hand, so the plate can be a big slab rather than a
+-- 0.9 marker. The rule has to hold for both: the feet decide, and the whole
+-- height of the slab is reachable.
+do
+	local endPos, endSize = Vector3.new(0, 0.5, 0), Vector3.new(20, 1, 20)
+	assert(ZoneTest.onPlate(endPos, endSize, Vector3.new(0, 1, 0)) == true,
+		"standing on a wide plate finishes")
+	assert(ZoneTest.onPlate(endPos, endSize, Vector3.new(0, 0, 0)) == true,
+		"and so does standing inside one whose box swallows the feet")
+	assert(ZoneTest.onPlate(endPos, endSize, Vector3.new(-9.9, 1, 9.9)) == true,
+		"the corner still counts -- a footprint, not a radius")
+	assert(ZoneTest.onPlate(endPos, endSize, Vector3.new(10.1, 1, 0)) == false,
+		"just past the edge does not")
+end
+
+return "10 detector invariants: edges count, seams are decided, the end plate is entered by the feet"
 `;
 
 	const moduleManagerTests = String.raw`

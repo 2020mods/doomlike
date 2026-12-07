@@ -1804,6 +1804,31 @@ check(
 	}
 }
 
+// THE FINISH TEST MUST BE GIVEN FEET, NOT A BODY CENTRE.
+//
+// The bug: `atEnd` was handed `root.Position`, so it asked whether the middle
+// of the player's body was inside a 1-stud-tall marker. It never was, and the
+// run could not finish from any direction on any map.
+//
+// ZoneTest is unit-tested on the real numbers; this closes the other half --
+// that Run actually calls it with the feet. A fix in the library that the
+// caller ignores is the same bug with a nicer name.
+{
+	const run = fs.readFileSync(path.join(SRC, "client", "services", "Run.luau"), "utf8");
+	const calls = [...run.matchAll(/atEnd\(([^)]*)\)/g)].map((m) => m[1]);
+	check(calls.length > 0, "Run calls the end-plate test");
+	const definitionOnly = calls.filter((args) => args.includes("rootPosition"));
+	const usage = calls.filter((args) => !args.includes("rootPosition"));
+	check(usage.length > 0, "and calls it from the step loop");
+	for (const args of usage) {
+		check(/\broot\s*\.\s*Size\s*\.\s*Y\b/.test(args),
+			"every finish test passes the body height so the feet can be found",
+			"atEnd(map, " + args.trim() + ") -- without Size.Y the feet cannot be derived and this is the original bug");
+	}
+	check(/ZoneTest\.onPlate\(/.test(run), "and the plate test is the one that uses the feet");
+	check(!/ZoneTest\.atEnd\(map\.End/.test(run), "the centre-in-box test is no longer what decides a finish");
+}
+
 const total = checksRun;
 console.log(`\nChecked ${total} structural invariants.`);
 if (failures > 0) {
