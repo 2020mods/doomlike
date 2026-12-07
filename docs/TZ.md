@@ -851,11 +851,11 @@ ReplicatedStorage/Shared                ← src/shared   (один экземп�
   util/         MathUtil
 
 ServerScriptService/Server              ← src/server
-  Init.server.luau                       ← ЕДИНСТВЕННЫЙ серверный скрипт
+  init.server.luau                       ← ЕДИНСТВЕННЫЙ серверный скрипт
 ServerScriptService/Shared              ← src/shared
 
 StarterPlayer/StarterPlayerScripts/Client ← src/client
-  Init.client.luau                       ← ЕДИНСТВЕННЫЙ клиентский скрипт
+  init.client.luau                       ← ЕДИНСТВЕННЫЙ клиентский скрипт
   core/         Diagnostics               (жизненный цикл сессии)
   services/     Movement, Camera, Hud, MenuService, Overlays
   camera/       CameraController
@@ -874,7 +874,7 @@ StarterPlayer/StarterPlayerScripts/Shared ← src/shared
 
 ### 4.1.1 Менеджер модулей
 
-Всего в проекте **два скрипта** — `Init.server.luau` и `Init.client.luau`. Оба крошечные: манифест модулей и один вызов инициализатора. Всё остальное — модули.
+Всего в проекте **два скрипта** — `init.server.luau` и `init.client.luau`. Оба крошечные: манифест модулей и один вызов инициализатора. Всё остальное — модули.
 
 Каждый модуль объявляет себя:
 
