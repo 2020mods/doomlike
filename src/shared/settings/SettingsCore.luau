@@ -54,7 +54,7 @@ export type Values = { [string]: any }
 local ROWS: { Row } = {
 	{
 		Id = "FieldOfView",
-		Label = "УГОЛ ОБЗОРА",
+		Label = "FIELD OF VIEW",
 		Kind = "number",
 		Min = 60,
 		Max = 110,
@@ -63,7 +63,7 @@ local ROWS: { Row } = {
 	},
 	{
 		Id = "Sensitivity",
-		Label = "ЧУВСТВИТЕЛЬНОСТЬ",
+		Label = "SENSITIVITY",
 		Kind = "number",
 		Min = 0.1,
 		Max = 3.0,
@@ -72,29 +72,29 @@ local ROWS: { Row } = {
 	},
 	{
 		Id = "MovementProfile",
-		Label = "РЕЖИМ ДВИЖЕНИЯ",
+		Label = "MOVEMENT PROFILE",
 		Kind = "choice",
 		Options = { "CS_PARKOUR", "Q3", "DOOM" },
 	},
 	{
 		Id = "InvertY",
-		Label = "ИНВЕРТИРАТЬ Y",
+		Label = "INVERT Y",
 		Kind = "toggle",
 	},
 	{
 		Id = "ViewBob",
-		Label = "ПОКАЧИВАНИЕ КАМЕРЫ",
+		Label = "VIEW BOB",
 		Kind = "toggle",
 	},
 	{
 		Id = "LeaveToMenu",
-		Label = "ВЫЙТИ В МЕНЮ",
+		Label = "LEAVE TO MENU",
 		Kind = "action",
-		Help = "ENTER -- вернуться к выбору карты",
+		Help = "ENTER -- back to the map list",
 	},
 	{
 		Id = "Close",
-		Label = "ЗАКРЫТЬ",
+		Label = "CLOSE",
 		Kind = "action",
 		Help = "ESC / RIGHT SHIFT",
 	},
@@ -253,7 +253,7 @@ function SettingsCore.format(row: Row, value: any): string
 			else string.format("%d", math.floor(number_ + 0.5))
 		return text .. (row.Unit or "")
 	elseif row.Kind == "toggle" then
-		return if value == true then "ВКЛ" else "ВЫКЛ"
+		return if value == true then "ON" else "OFF"
 	elseif row.Kind == "choice" then
 		return tostring(value or "")
 	end

@@ -16,16 +16,13 @@
 
 export type SecretDef = {
 	Id: string,
-	NameRu: string,
 	Rewards: { string },
-	HintRu: string,
 }
 
 export type LevelDef = {
 	Id: string,
 	Number: number,
 	NameEn: string,
-	NameRu: string,
 	ParTimeSeconds: number,
 	MusicReference: string,
 	TextureSets: {
@@ -59,7 +56,7 @@ local LevelData_MAP02: LevelDef = {
 	Id = "MAP02",
 	Number = 2,
 	NameEn = "Underhalls",
-	NameRu = "ПОДЗЕМНЫЕ ХОДЫ",
+	NameEn = "Underhalls",
 	-- g_game.c cpars[1] = 90 seconds.
 	ParTimeSeconds = 90,
 	MusicReference = "The Healer Stalks",
@@ -105,11 +102,11 @@ local LevelData_MAP02: LevelDef = {
 	Secrets = {
 		{
 			Id = "MAP02_S1",
-			NameRu = "Западная стена у красной карты",
+			NameEn = "The west wall by the red keycard",
 			Rewards = { "SecurityArmor" },
 			-- Community walkthroughs also describe a teleport back to the start;
 			-- it is a quality-of-life shortcut, not a second secret.
-			HintRu = "У красной карты открой западную стену",
+			HintEn = "At the red keycard open the west wall",
 		},
 	},
 

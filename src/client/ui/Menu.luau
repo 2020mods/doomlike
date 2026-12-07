@@ -13,11 +13,11 @@
 
 	WHAT IS ON SCREEN
 
-	    GODLIKE                 <- the name, so you know what you are in
-	    MAP01   Холл            <- one row per map in Workspace
+	    PARKOUR TEST PLACE      <- the name, so you know what you are in
+	    MAP01   Hall            <- one row per map in Workspace
 	    MAP02   ...
 	    ...
-	    клавиши: ↑ ↓  ENTER  ESC
+	    keys: UP DOWN  ENTER  ESC
 
 	A row is one line of text. The selected row is the only bright thing in the
 	window, and the selection bar to its left says where you are. Rows are
@@ -71,19 +71,34 @@ local Core = shared:WaitForChild("core")
 local GameMode = require(Core:WaitForChild("GameMode"))
 local UiRegistry = require(Core:WaitForChild("UiRegistry"))
 
+--[=[
+	THE LOOK IS NOT DECIDED HERE.
+
+	`UiTheme` holds the palette, the font, the row metrics and the
+	selected/unselected rule, because the reference is a statement about the
+	whole game rather than about this screen: white on black, a plain sans,
+	and a selection that is a filled slab with inverted text. The settings
+	screen paints its rows with the same function.
+]=]
+local UiTheme = require(shared:WaitForChild("config"):WaitForChild("UiTheme"))
+
 local COLORS = {
-	background = Color3.fromRGB(0, 0, 0),
-	text = Color3.fromRGB(240, 240, 240),
-	textDim = Color3.fromRGB(120, 120, 120),
-	accent = Color3.fromRGB(226, 168, 74),
+	background = UiTheme.color(UiTheme.Palette.Background),
+	text = UiTheme.color(UiTheme.Palette.Ink),
+	textDim = UiTheme.color(UiTheme.Palette.InkDim),
+	accent = UiTheme.color(UiTheme.Palette.Accent),
 }
 
-local FONT = Enum.Font.Code
+local FONT = Enum.Font[UiTheme.Font]
 
--- Row geometry. One number per thing, so the list cannot drift apart as rows
--- are added: everything is measured from ROW_TOP down.
-local ROW_HEIGHT = 28
-local ROW_TOP = 96
+-- Everything is measured from the theme, so a change to the row height moves
+-- the list AND the slab that highlights it without a second edit.
+local ROW_HEIGHT = UiTheme.RowHeight
+local ROW_TOP = UiTheme.ListTop
+local COLUMNS = UiTheme.Columns
+-- One column's width. 300 at RowSize 34 fits "map06   3 seconds" with room
+-- for the slab's 24 px of padding either side.
+local CELL_WIDTH = 300
 
 --[=[
 	A MAP'S ROW TEXT.
@@ -95,10 +110,10 @@ local ROW_TOP = 96
 ---@param map any
 ---@return string
 local function rowText(map: any): string
-	if map.NameRu == map.Id then
+	if map.Name == map.Id then
 		return map.Id
 	end
-	return string.format("%s   %s", map.Id, map.NameRu)
+	return string.format("%s   %s", map.Id, map.Name)
 end
 
 export type MainMenu = {
@@ -115,7 +130,6 @@ type InternalMainMenu = MainMenu & {
 	_gui: ScreenGui,
 	_list: Frame,
 	_status: TextLabel,
-	_selection: Frame,
 	_rows: { TextButton },
 	_selected: number,
 	_mapIds: { string },
@@ -150,15 +164,13 @@ function MainMenu._build(self: InternalMainMenu)
 	--[=[
 		CLEAR THE WHOLE LIST, NOT JUST THE ROWS.
 
-		`_rows` only holds map buttons, so the "нет карт" labels were left
+		`_rows` only holds map buttons, so the "no maps" labels were left
 		behind on every rebuild -- the dump showed NoMaps and NoMapsWhy twice,
 		one pair stacked on the other. Everything inside the list frame is
 		this function's to destroy, so it destroys all of it.
 	]=]
 	for _, child in self._list:GetChildren() do
-		if child ~= self._selection then
-			child:Destroy()
-		end
+		child:Destroy()
 	end
 	table.clear(self._rows)
 	table.clear(self._mapIds)
@@ -171,46 +183,77 @@ function MainMenu._build(self: InternalMainMenu)
 	if #maps == 0 then
 		local empty = Instance.new("TextLabel")
 		empty.Name = "NoMaps"
-		empty.Size = UDim2.new(0, 520, 0, 22)
-		empty.Position = UDim2.new(0, 0, 0, ROW_TOP)
+		empty.Size = UDim2.new(0, 520, 0, 30)
+		empty.Position = UDim2.new(0.5, -260, 0, 0)
 		empty.BackgroundTransparency = 1
 		empty.Font = FONT
-		empty.TextSize = 17
-		empty.TextColor3 = COLORS.textDim
-		empty.TextXAlignment = Enum.TextXAlignment.Left
-		empty.Text = "нет карт"
+		empty.TextSize = 24
+		empty.TextColor3 = COLORS.text
+		empty.TextXAlignment = Enum.TextXAlignment.Center
+		empty.Text = "no maps"
 		empty.Parent = self._list
 
 		local why = Instance.new("TextLabel")
 		why.Name = "NoMapsWhy"
-		why.Size = UDim2.new(0, 520, 0, 20)
-		why.Position = UDim2.new(0, 0, 0, ROW_TOP + 24)
+		why.Size = UDim2.new(0, 520, 0, 24)
+		why.Position = UDim2.new(0.5, -260, 0, 36)
 		why.BackgroundTransparency = 1
 		why.Font = FONT
-		why.TextSize = 13
-		why.TextColor3 = COLORS.textDim
-		why.TextXAlignment = Enum.TextXAlignment.Left
-		why.Text = "нужна папка MAP01: Spawnpoint, Endpoint, Zone01"
+		why.TextSize = 16
+		why.TextColor3 = COLORS.text
+		why.TextTransparency = 0.5
+		why.TextXAlignment = Enum.TextXAlignment.Center
+		why.Text = "MAP01 folder expected, with Spawnpoint, Endpoint, Zone01"
 		why.Parent = self._list
 		return
 	end
 
 	for index, map in maps do
+		--[=[
+			TWO COLUMNS, FILLED DOWN EACH ONE.
+
+			The reference lists map01..map06 as two columns of three, not as
+			one column of six. The column is derived from how many maps there
+			are, so three maps are one column and twelve are two columns of
+			six -- no configuration, and no half-empty second column.
+		]=]
+		local rowsPerColumn = math.ceil(#maps / COLUMNS)
+		local column = math.floor((index - 1) / math.max(rowsPerColumn, 1))
+		local rowInColumn = (index - 1) % math.max(rowsPerColumn, 1)
+
+		local cell = Instance.new("Frame")
+		cell.Name = "Cell_" .. map.Id
+		cell.Size = UDim2.fromOffset(CELL_WIDTH, ROW_HEIGHT)
+		cell.Position = UDim2.fromOffset(column * CELL_WIDTH, rowInColumn * ROW_HEIGHT)
+		cell.BackgroundTransparency = 1
+		cell.ZIndex = 11
+		cell.Parent = self._list
+
+		-- The slab is the selection, drawn UNDER the text so the letters stay
+		-- crisp. It is what "highlighted" means everywhere in this game.
+		local slab = Instance.new("Frame")
+		slab.Name = "Slab"
+		slab.Size = UDim2.new(1, 24, 0, ROW_HEIGHT - UiTheme.RowGap)
+		slab.Position = UDim2.fromOffset(-12, UiTheme.RowGap * 0.5)
+		slab.BackgroundColor3 = COLORS.text
+		slab.BackgroundTransparency = 1
+		slab.BorderSizePixel = 0
+		slab.ZIndex = 11
+		slab.Parent = cell
+
 		local row = Instance.new("TextButton")
 		row.Name = "Map_" .. map.Id
-		row.Size = UDim2.new(0, 460, 0, ROW_HEIGHT)
-		row.Position = UDim2.new(0, 0, 0, ROW_TOP + (index - 1) * ROW_HEIGHT)
-		row.BackgroundColor3 = COLORS.background
+		row.Size = UDim2.fromScale(1, 1)
 		row.BackgroundTransparency = 1
 		row.BorderSizePixel = 0
 		row.Font = FONT
-		row.TextSize = 20
-		row.TextColor3 = COLORS.textDim
+		row.TextSize = UiTheme.RowSize
+		row.TextColor3 = COLORS.text
 		row.TextXAlignment = Enum.TextXAlignment.Left
 		row.Text = rowText(map)
 		row.AutoButtonColor = false
 		row.ZIndex = 12
-		row.Parent = self._list
+		row.Parent = cell
 
 		--[=[
 			CLICK ONCE TO SELECT, TWICE TO DEPLOY.
@@ -227,11 +270,13 @@ function MainMenu._build(self: InternalMainMenu)
 			end
 		end)
 		row.MouseEnter:Connect(function()
-			row.TextColor3 = COLORS.text
+			if self._selected ~= index then
+				row.TextTransparency = 0.15
+			end
 		end)
 		row.MouseLeave:Connect(function()
 			if self._selected ~= index then
-				row.TextColor3 = COLORS.textDim
+				row.TextTransparency = 0.55
 			end
 		end)
 
@@ -243,26 +288,32 @@ function MainMenu._build(self: InternalMainMenu)
 end
 
 --[=[
-	MOVE THE MARKER.
+	PAINT THE SELECTION.
 
-	Three things describe the selection -- the bar's position, the bright row,
-	and the dim ones -- and all three are derived from the same index, so they
-	cannot disagree about where the player is.
+	A selected row is a WHITE SLAB with BLACK TEXT; every other row is white
+	text at a lower opacity. That pair is the whole visual grammar of the
+	reference, and it is applied through `UiTheme.paintRow` so the settings
+	screen cannot drift from the menu.
+
+	There is no moving marker any more. The old design had a translucent bar
+	that slid to the selected row, which was a third thing to keep in sync and
+	the only coloured element on the screen; the reference inverts the row
+	instead, and it reads as one object rather than as a highlight behind one.
 ]=]
 function MainMenu._select(self: InternalMainMenu, index: number)
-	local row = self._rows[index]
-	if not row then
-		self._selection.Visible = false
+	if #self._rows == 0 then
+		self._selected = 1
 		return
 	end
-	self._selected = index
+	self._selected = math.clamp(index, 1, #self._rows)
 
-	for position, candidate in self._rows do
-		candidate.TextColor3 = if position == index then COLORS.text else COLORS.textDim
+	for position, button in self._rows do
+		local cell = button.Parent
+		local slab = if cell then cell:FindFirstChild("Slab") else nil
+		if slab and slab:IsA("Frame") then
+			UiTheme.paintRow(button, slab, position == self._selected)
+		end
 	end
-
-	self._selection.Position = UDim2.new(0, -14, 0, row.Position.Y.Offset)
-	self._selection.Visible = true
 end
 
 function MainMenu._deploy(self: InternalMainMenu)
@@ -271,7 +322,7 @@ function MainMenu._deploy(self: InternalMainMenu)
 		return
 	end
 	local map = MapDefs.get(mapId)
-	self:SetStatus(string.format("загрузка %s ...", mapId))
+	self:SetStatus(string.format("loading %s ...", mapId))
 	self._onDeploy(mapId, if map then map.Mode else "Campaign")
 end
 
@@ -312,82 +363,154 @@ function MainMenu.new(): MainMenu
 		a hint line all starting at the same X is the difference between a menu
 		and three things that happen to be on screen.
 	]=]
+	-- The page: everything that is not the title or the corner mark hangs off
+	-- the same centred frame, so "centred" is one number rather than four.
 	local column = Instance.new("Frame")
 	column.Name = "Column"
-	column.Size = UDim2.new(0, 560, 1, 0)
-	column.Position = UDim2.fromOffset(72, 0)
+	column.AnchorPoint = Vector2.new(0.5, 0)
+	column.Size = UDim2.new(0, 640, 1, 0)
+	column.Position = UDim2.new(0.5, 0, 0, 0)
 	column.BackgroundTransparency = 1
 	column.ZIndex = 10
 	column.Parent = gui
 
+	--[=[
+		THE TITLE IS THE ONE THING THAT IS NOT IN THE COLUMN.
+
+		In the reference the name is centred across the page and set much
+		larger than anything else; the map list starts below it, in columns of
+		its own. A left-aligned title over a left-aligned list reads as a
+		header for the list rather than as the name of the game.
+	]=]
 	local title = Instance.new("TextLabel")
 	title.Name = "Title"
-	title.Size = UDim2.new(0, 560, 0, 40)
-	title.Position = UDim2.fromOffset(0, 40)
+	title.Size = UDim2.new(1, 0, 0, 96)
+	title.Position = UDim2.fromOffset(0, UiTheme.TitleTop)
 	title.BackgroundTransparency = 1
 	title.Font = FONT
-	title.TextSize = 30
+	title.TextSize = UiTheme.TitleSize
 	title.TextColor3 = COLORS.text
-	title.TextXAlignment = Enum.TextXAlignment.Left
-	title.Text = "GODLIKE"
+	title.TextXAlignment = Enum.TextXAlignment.Center
+	title.Text = "PARKOUR TEST PLACE"
 	title.ZIndex = 12
-	title.Parent = column
+	--[=[
+		SCALE DOWN, DO NOT CLIP.
 
-	local list = Instance.new("Frame")
-	list.Name = "Maps"
-	list.Size = UDim2.new(0, 560, 1, -(ROW_TOP + 80))
-	list.Position = UDim2.fromOffset(0, ROW_TOP)
-	list.BackgroundTransparency = 1
-	list.ZIndex = 11
-	list.Parent = column
+		The old name was one word and fitted anywhere. "PARKOUR TEST PLACE" is
+		seventeen characters, and at 72 pt it is already close to the width of
+		a 1280 px window -- on a narrower one, a fixed-size label clips the end
+		of its own name. TextScaled lets the label fit the line to its box, and
+		the constraint keeps the ceiling at the theme's size so a wide screen
+		still gets the large title from the reference.
+	]=]
+	title.TextScaled = true
+	local limit = Instance.new("UITextSizeConstraint")
+	limit.Name = "TitleSizeLimit"
+	limit.MaxTextSize = UiTheme.TitleSize
+	limit.Parent = title
+	title.Parent = gui
 
 	--[=[
-		THE MARKER IS BEHIND THE TEXT.
+		THE LIST IS CENTRED AND AS WIDE AS ITS COLUMNS.
 
-		A filled bar the height of a row, at ZIndex below the rows, so the
-		selection is a highlight rather than a box drawn over the letters.
+		Cells are CELL_WIDTH wide and laid out by column, so the frame that
+		contains them has to be exactly COLUMNS * CELL_WIDTH or the second
+		column hangs outside the page. Anchored at 0.5 so it stays centred at
+		any resolution -- the reference has equal margins either side.
 	]=]
-	local selection = Instance.new("Frame")
-	selection.Name = "Selection"
-	selection.Size = UDim2.new(0, 460, 0, ROW_HEIGHT)
-	selection.Position = UDim2.fromOffset(-14, 0)
-	selection.BackgroundColor3 = COLORS.accent
-	selection.BackgroundTransparency = 0.86
-	selection.BorderSizePixel = 0
-	selection.ZIndex = 10
-	selection.Parent = list
+	local list = Instance.new("Frame")
+	list.Name = "Maps"
+	list.AnchorPoint = Vector2.new(0.5, 0)
+	list.Size = UDim2.new(0, COLUMNS * CELL_WIDTH, 0, 0)
+	list.AutomaticSize = Enum.AutomaticSize.Y
+	list.Position = UDim2.new(0.5, 0, 0, ROW_TOP)
+	list.BackgroundTransparency = 1
+	list.ZIndex = 11
+	list.Parent = gui
 
+	--[=[
+		THE CORNER BLOCK, EXACTLY AS IN THE REFERENCE.
+
+		A white square in the bottom-right, and the author mark under it. The
+		square is where a map's preview image goes -- it is deliberately empty
+		and white rather than a grey placeholder box, because an empty white
+		square is a space reserved for something, and a grey one looks like a
+		missing asset.
+	]=]
+	local image = Instance.new("Frame")
+	image.Name = "ImageSlot"
+	image.AnchorPoint = Vector2.new(1, 1)
+	image.Size = UDim2.fromOffset(UiTheme.ImageSize, UiTheme.ImageSize)
+	image.Position = UDim2.new(1, -UiTheme.ImageMargin, 1, -(UiTheme.ImageMargin + UiTheme.FooterSize + 12))
+	image.BackgroundColor3 = COLORS.text
+	image.BackgroundTransparency = 0
+	image.BorderSizePixel = 0
+	image.ZIndex = 11
+	image.Parent = gui
+
+	local footer = Instance.new("TextLabel")
+	footer.Name = "Footer"
+	footer.AnchorPoint = Vector2.new(1, 1)
+	footer.Size = UDim2.new(0, 400, 0, UiTheme.FooterSize + 8)
+	footer.Position = UDim2.new(1, -UiTheme.ImageMargin, 1, -UiTheme.ImageMargin)
+	footer.BackgroundTransparency = 1
+	footer.Font = FONT
+	footer.TextSize = UiTheme.FooterSize
+	footer.TextColor3 = COLORS.text
+	footer.TextXAlignment = Enum.TextXAlignment.Right
+	footer.Text = "2020mods"
+	footer.ZIndex = 12
+	footer.Parent = gui
+
+	--[=[
+		THE OLD MARKER IS GONE.
+
+		It was a translucent coloured bar that slid under the selected row. The
+		reference inverts the row instead, and a sliding bar is a second thing
+		to keep in position for no gain. `_select` paints the slabs now.
+	]=]
+
+	--[=[
+		STATUS AND HINT SIT UNDER THE LIST, CENTRED.
+
+		They were pinned to the bottom of a left-hand column, which only made
+		sense while the whole page was that column. With the list centred they
+		belong under it: the status line answers "what happened to my deploy"
+		and the hint answers "what do I press", and both are about the list.
+	]=]
 	local status = Instance.new("TextLabel")
 	status.Name = "Status"
-	status.Size = UDim2.new(0, 560, 0, 20)
-	status.Position = UDim2.new(0, 0, 1, -76)
+	status.AnchorPoint = Vector2.new(0.5, 0)
+	status.Size = UDim2.new(0, 640, 0, 28)
+	status.Position = UDim2.new(0.5, 0, 0, ROW_TOP + 8)
 	status.BackgroundTransparency = 1
 	status.Font = FONT
-	status.TextSize = 14
-	status.TextColor3 = COLORS.accent
-	status.TextXAlignment = Enum.TextXAlignment.Left
+	status.TextSize = UiTheme.FooterSize - 4
+	status.TextColor3 = COLORS.text
+	status.TextXAlignment = Enum.TextXAlignment.Center
 	status.Text = ""
 	status.ZIndex = 12
-	status.Parent = column
+	status.Parent = gui
 
 	local hint = Instance.new("TextLabel")
 	hint.Name = "Hint"
-	hint.Size = UDim2.new(0, 560, 0, 18)
-	hint.Position = UDim2.new(0, 0, 1, -46)
+	hint.AnchorPoint = Vector2.new(0.5, 0)
+	hint.Size = UDim2.new(0, 640, 0, 24)
+	hint.Position = UDim2.new(0.5, 0, 0, ROW_TOP + 40)
 	hint.BackgroundTransparency = 1
 	hint.Font = FONT
-	hint.TextSize = 12
-	hint.TextColor3 = COLORS.textDim
-	hint.TextXAlignment = Enum.TextXAlignment.Left
-	hint.Text = "ENTER  начать      ↑ ↓  выбрать"
+	hint.TextSize = 16
+	hint.TextColor3 = COLORS.text
+	hint.TextTransparency = 0.55
+	hint.TextXAlignment = Enum.TextXAlignment.Center
+	hint.Text = "ENTER  start      UP DOWN  select"
 	hint.ZIndex = 12
-	hint.Parent = column
+	hint.Parent = gui
 
 	local self = (setmetatable({
 		_gui = gui,
 		_list = list,
 		_status = status,
-		_selection = selection,
 		_rows = {},
 		_selected = 1,
 		_mapIds = {},
@@ -439,7 +562,7 @@ function MainMenu.new(): MainMenu
 
 		while the client's copy of Workspace held nothing but Camera and
 		Terrain, so `MapDefs.refresh()` found no folders and the menu drew
-		"нет карт" -- once, and then never again. The rows were built before
+		"no maps" -- once, and then never again. The rows were built before
 		the maps existed and nothing rebuilt them.
 
 		So the list listens to Workspace. Any folder or model arriving, or

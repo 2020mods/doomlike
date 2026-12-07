@@ -103,7 +103,7 @@ export type MovementProfile = {
 	DuckCooldownSeconds: number,
 	-- Bookkeeping.
 	RankedEligible: boolean,
-	DescriptionRu: string,
+	DescriptionEn: string,
 }
 
 -- GoldSrc constants in engine units, converted in one place.
@@ -155,7 +155,7 @@ local MovementProfiles: { [ProfileId]: MovementProfile } = {
 	]=]
 	RETRO_CAMPAIGN = {
 		Id = "RETRO_CAMPAIGN",
-		DisplayName = "Кампания",
+		DisplayName = "Campaign",
 		Family = "GoldSrcLike",
 		SimulationRate = 100,
 		-- The campaign runs the SAME CS 1.6 physics as the parkour mode. The
@@ -199,7 +199,7 @@ local MovementProfiles: { [ProfileId]: MovementProfile } = {
 		CrouchEnabled = true,
 		DuckCooldownSeconds = 0,
 		RankedEligible = true,
-		DescriptionRu = "Кампания: та же физика CS 1.6, авто-bhop, зачистка в стиле DOOM.",
+		DescriptionEn = "Campaign: the same CS 1.6 physics, auto-bhop, DOOM-style arena clearing.",
 	},
 
 	--[=[
@@ -220,7 +220,7 @@ local MovementProfiles: { [ProfileId]: MovementProfile } = {
 	]=]
 	CS_PARKOUR = {
 		Id = "CS_PARKOUR",
-		DisplayName = "Паркур (CS)",
+		DisplayName = "Parkour (CS)",
 		Family = "GoldSrcLike",
 		SimulationRate = 100,
 		MaxSpeedStudsPerSecond = studs(GOLDSRC_KNIFE_SPEED),
@@ -256,7 +256,7 @@ local MovementProfiles: { [ProfileId]: MovementProfile } = {
 		CrouchEnabled = true,
 		DuckCooldownSeconds = 0,
 		RankedEligible = true,
-		DescriptionRu = "CS 1.6: 250 u/s, прыжок 268 u/s, тайминговый bhop, присед, edge friction.",
+		DescriptionEn = "CS 1.6: 250 u/s, 268 u/s jump, timed bhop, duck, edge friction.",
 	},
 
 	--[=[
@@ -266,7 +266,7 @@ local MovementProfiles: { [ProfileId]: MovementProfile } = {
 	]=]
 	CS_PARKOUR_SURF = {
 		Id = "CS_PARKOUR_SURF",
-		DisplayName = "Паркур (surf)",
+		DisplayName = "Parkour (surf)",
 		Family = "GoldSrcLike",
 		SimulationRate = 100,
 		MaxSpeedStudsPerSecond = studs(GOLDSRC_KNIFE_SPEED),
@@ -302,7 +302,7 @@ local MovementProfiles: { [ProfileId]: MovementProfile } = {
 		CrouchEnabled = true,
 		DuckCooldownSeconds = 0,
 		RankedEligible = false,
-		DescriptionRu = "Учебный surf-профиль (sv_airaccelerate 100). Нерейтинговый до готовности валидации.",
+		DescriptionEn = "Practice surf profile (sv_airaccelerate 100). Unranked until validation is ready.",
 	},
 }
 

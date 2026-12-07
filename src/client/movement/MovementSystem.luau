@@ -270,7 +270,22 @@ function MovementSystem.new(): MovementController
 			_jumpHeld = false,
 			_onStateUpdated = nil,
 			_profile = MovementProfiles.get(DEFAULT_PROFILE) :: MovementProfiles.MovementProfile,
-			_engineState = GoldSrcMovement.newState(0, 0, 0, true),
+			--[=[
+				PLACED EVEN HERE.
+
+				This is the controller before a character exists, and it is the
+				one place a state may legitimately have no position -- except
+				that it may not: GetDiagnostics reads `state.ox` and multiplies
+				it, and a dump taken before the character appears (which is
+				exactly when a dump is most useful) died on
+				"attempt to perform arithmetic (mul) on nil" and lost every
+				section after MOVEMENT.
+
+				So the origin is (0, 0, 0) until AttachCharacter places it. A
+				state is never unplaced, which is the invariant that makes the
+				third crash impossible instead of unlikely.
+			]=]
+			_engineState = GoldSrcMovement.atPosition(0, 0, 0, false),
 			_collisionWorld = nil,
 			_disconnectStreaming = nil,
 			_settleReasonAtSpawn = nil,

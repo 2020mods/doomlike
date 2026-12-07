@@ -61,9 +61,9 @@ export type Zone = {
 
 export type MapEntry = {
 	Id: string,
-	NameRu: string,
+	Name: string,
 	Mode: Mode,
-	BlurbRu: string,
+	Blurb: string,
 	Spawn: CFrame,
 	-- Where touching finishes the map. nil for the lobby, which has no end.
 	End: Vector3?,
@@ -272,8 +272,8 @@ local function readMap(folder: Instance): (MapEntry?, string?)
 
 	return {
 		Id = id,
-		NameRu = textOf(folder, "Title") or (if isLobby then "Лобби" else id),
-		BlurbRu = textOf(folder, "Blurb") or "",
+		Name = textOf(folder, "Title") or (if isLobby then "Lobby" else id),
+		Blurb = textOf(folder, "Blurb") or "",
 		Mode = mode :: Mode,
 		Spawn = spawn,
 		End = endPoint,

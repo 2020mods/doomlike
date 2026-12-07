@@ -895,11 +895,30 @@ check(
 	const menuCode = menu.replace(/--\[=\[[\s\S]*?\]=]/g, "").split("\n")
 		.filter((line) => !line.trimStart().startsWith("--")).join("\n");
 
-	check(/background\s*=\s*Color3\.fromRGB\(0,\s*0,\s*0\)/.test(menuCode),
+	// The colour comes from UiTheme now, so the check follows it there: the
+	// point is that the page is black, not where the black is written down.
+	check(/background\s*=\s*UiTheme\.color\(UiTheme\.Palette\.Background\)/.test(menuCode)
+		&& /Background = \{ 0, 0, 0 \}/.test(fs.readFileSync(path.join(SRC, "shared", "config", "UiTheme.luau"), "utf8")),
 		"the menu background is black, not a painted skyline",
 		"a picture behind the list is something to read past on the way to the list");
 	check(!/paintBackground|Skyline|Silhouettes/.test(menuCode),
 		"the procedural artwork is gone with it");
+	// The name on the front door. It is a product decision, and a stray edit to
+	// it is invisible in every other test: the menu would still be black, still
+	// list the maps, and still say the wrong thing.
+	check(menuCode.includes('title.Text = "PARKOUR TEST PLACE"'),
+		"the menu title is PARKOUR TEST PLACE",
+		"the place is called PARKOUR TEST PLACE; anything else is a rename, not a fix");
+
+	// The same name is what the HUD and the logs are branded with, so the old
+	// one must not linger as user-visible chrome anywhere.
+	const titleUses = fs.readdirSync(uiDir)
+		.filter((f) => f.endsWith(".luau"))
+		.filter((f) => /"GODLIKE"/.test(fs.readFileSync(path.join(uiDir, f), "utf8")));
+	check(titleUses.length === 0,
+		"no screen still paints the old name",
+		titleUses.join(", ") + " -- the title is PARKOUR TEST PLACE everywhere");
+
 	check(menuCode.includes("MapDefs.refresh()"),
 		"the list is read from the place every time it is drawn",
 		"a cached list is a menu that can offer a map the server cannot find");
@@ -911,7 +930,7 @@ check(
 	// the player should not have to make before seeing a map.
 	check(!/makeRow\(list, "Mode_/.test(menuCode), "there is no mode selector",
 		"a mode is chosen before the player knows which maps exist");
-	check(!/Quit|ВЫХОД/.test(menuCode), "there is no quit row",
+	check(!/Quit/.test(menuCode), "there is no quit row",
 		"the list of maps is the menu, so the list is what it offers");
 
 	// Keyboard and mouse must both drive the same two actions, and the keys must
@@ -1674,7 +1693,7 @@ check(
 //
 //     MapService ready; 1 map(s) [MAP01]
 //
-// while the client's menu, created during the same second, drew "нет карт"
+// while the client's menu, created during the same second, drew "no maps"
 // and never redrew. Workspace replicates after the client's modules start, so
 // a list built once at startup is a list built before the maps exist.
 //
@@ -1845,9 +1864,12 @@ check(
 // and the same class again in the spawn path. Every one disabled movement for
 // the rest of the session and looked like a different bug.
 //
-// So the rule is inverted: the raw constructor is allowed in exactly one place,
-// the controller's own construction, which places the state before the first
-// step. Everything else must use `atPosition`, whose position is an argument.
+// So the rule is inverted: NOTHING calls the raw constructor. Every state is
+// built with `atPosition`, whose position is an argument. The one place that
+// used to be exempt -- the controller's own construction, before a character
+// exists -- turned out to crash the dump: GetDiagnostics read that state's nil
+// origin, and every section after MOVEMENT was lost at the exact moment a dump
+// was most needed.
 {
 	const system = fs.readFileSync(path.join(SRC, "client", "movement", "MovementSystem.luau"), "utf8");
 	const code = system.split("\n").filter((line) => !line.trimStart().startsWith("--")).join("\n");
@@ -1856,16 +1878,9 @@ check(
 	// and the definition is `function ...newState(`. Both are excluded by the
 	// qualifier, so the only match is a real qualified call.
 	const raw = [...code.matchAll(/(?<!function\s+)GoldSrcMovement\.newState\(([^)]*)\)/g)];
-	check(raw.length === 1,
-		"only the controller's constructor builds an unplaced state",
+	check(raw.length === 0,
+		"no code builds a state without a position",
 		raw.length + " raw newState call(s): a state with a nil position crashes the first step");
-	for (const call of raw) {
-		const args = call[1].split(",").map((a) => a.trim());
-		// The first three are velocity; the fourth is onGround.
-		check(args.slice(0, 3).every((a) => /^[0-9]+$/.test(a)),
-			"and its velocity is literal zeros, not coordinates",
-			"a coordinate in a velocity slot is the same bug wearing a disguise: " + args.join(" | "));
-	}
 
 	check(/GoldSrcMovement\.atPosition\(/.test(code),
 		"teleports and profile swaps use the placed constructor",
@@ -1892,6 +1907,142 @@ check(
 			"a profile swap carries the body's position into the new rules",
 			"changing the movement profile in settings used to crash the next stream refresh");
 	}
+}
+
+// A WIDGET MUST BE LOADED AFTER EVERYTHING IT `require`s.
+//
+// THE BUG THIS EXISTS FOR: RightShift did nothing at all.
+//
+// `SettingsPanel` requires `UiConfig` at the top of the file; the manifest
+// registered `SettingsPanel` thirty lines BEFORE `UiConfig`. The widget threw
+// on require, the manager recorded the failure under the widget's name,
+// SettingsService could not get its panel, and its input handler had nothing to
+// open. Nothing in Output mentioned RightShift, settings or the panel.
+//
+// Widgets are not managed modules -- they are constructed by services, so they
+// cannot declare Dependencies -- which makes the manifest order the only place
+// this relationship exists. So the order is checked.
+{
+	const manifest = fs.readFileSync(path.join(SRC, "client", "init.client.luau"), "utf8");
+	const lines = manifest.split("\n");
+
+	// Where each module is registered. The NAME is the last quoted string on
+	// the line: the folder argument has nested parentheses of its own
+	// (`WaitForChild("ui")`), which a parenthesis-free regex cannot match.
+	const registeredAt = {};
+	const nameAt = (line) => {
+		const cleaned = line.trim();
+		if (!cleaned.startsWith("add(") && !cleaned.includes("requireModule(")) return null;
+		const quoted = [...cleaned.matchAll(/"([\w_]+)"/g)].map((m) => m[1]);
+		return quoted.length > 0 ? quoted[quoted.length - 1] : null;
+	};
+	for (const [index, line] of lines.entries()) {
+		// `for _, name in { "A", "B" } do add(folder, name) end` registers every
+		// name in the list at the line of the `for`, and that is how the configs
+		// are registered. Missing this made the check vacuous for exactly the
+		// modules it was written to protect.
+		const loop = line.match(/^for _, name in \{ ([^}]*) \} do/);
+		if (loop) {
+			for (const quoted of loop[1].matchAll(/"([\w_]+)"/g)) {
+				if (registeredAt[quoted[1]] === undefined) {
+					registeredAt[quoted[1]] = index;
+				}
+			}
+			continue;
+		}
+		const name = nameAt(line);
+		if (name && registeredAt[name] === undefined) {
+			registeredAt[name] = index;
+		}
+	}
+
+	const problems = [];
+	for (const dir of ["ui", "services"]) {
+		const folder = path.join(SRC, "client", dir);
+		if (!fs.existsSync(folder)) continue;
+		for (const file of fs.readdirSync(folder)) {
+			if (!file.endsWith(".luau")) continue;
+			const source = fs.readFileSync(path.join(folder, file), "utf8");
+			const self = file.replace(".luau", "");
+			const own = registeredAt[self];
+			if (own === undefined) continue;
+			// TWO WAYS A WIDGET NAMES ITS DEPENDENCY, and both are in the tree:
+			//   require(RS:WaitForChild("Shared"):WaitForChild("config"):WaitForChild("UiConfig"))
+			//   require(ReplicatedStorage.Shared.config.UiConfig)
+			// Matching only the first made the check blind to the module it was
+			// written for -- SettingsPanel uses the dotted form.
+			const named = new Set();
+			for (const match of source.matchAll(/WaitForChild\("([A-Z][\w]*)"\)/g)) {
+				named.add(match[1]);
+			}
+			for (const match of source.matchAll(/ReplicatedStorage\.Shared\.[\w.]*?\.([A-Z][\w]*)\s*\)/g)) {
+				named.add(match[1]);
+			}
+			for (const dependency of named) {
+				const at = registeredAt[dependency];
+				if (at === undefined) continue;
+				if (at > own) {
+					problems.push(self + " (line " + own + ") requires " + dependency + " (line " + at + ")");
+				}
+			}
+		}
+	}
+
+	check(problems.length === 0,
+		"every widget is loaded after the modules it requires",
+		problems.join("; ") + " -- the dependent loads first and throws on require, which looks like a dead key");
+}
+
+// ---------------------------------------------------------------------------
+// THE REPOSITORY SPEAKS ONE LANGUAGE.
+//
+// The product is read by players who do not all read Russian, and the code is
+// read by whoever opens the repository next. A mixed-language tree is not a
+// style preference: a log line in one language and an error in another is a
+// diagnostic that has to be translated before it can be understood, and a
+// comment nobody can read is a comment nobody updates.
+//
+// This is an invariant rather than a one-off cleanup, because the cleanup is
+// exactly the thing that gets undone one string at a time. Anything outside
+// the Cyrillic range is unaffected; only the presence of Cyrillic fails it.
+// ---------------------------------------------------------------------------
+{
+	const CYRILLIC = /[\u0400-\u04FF]/;
+
+	const walk = (dir, out) => {
+		for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+			if (entry.name === ".git" || entry.name === "node_modules") continue;
+			const full = path.join(dir, entry.name);
+			if (entry.isDirectory()) walk(full, out);
+			else out.push(full);
+		}
+		return out;
+	};
+
+	const offenders = [];
+	for (const file of walk(".", [])) {
+		// Binary-ish files cannot be read as text and cannot carry a comment.
+		if (/\.(png|jpg|jpeg|gif|ico|rbxl|rbxlx|rbxm|rbxmx|zip|gz|mp3|ogg|wav)$/i.test(file)) continue;
+
+		let text;
+		try {
+			text = fs.readFileSync(file, "utf8");
+		} catch {
+			continue;
+		}
+
+		const lines = text.split("\n");
+		for (let i = 0; i < lines.length; i++) {
+			if (CYRILLIC.test(lines[i])) {
+				offenders.push(`${file}:${i + 1}`);
+			}
+		}
+	}
+
+	check(offenders.length === 0,
+		"no Cyrillic anywhere in the repository",
+		`found ${offenders.length} line(s), first: ${offenders.slice(0, 8).join(", ")} -- ` +
+			"the product and the code are English only");
 }
 
 const total = checksRun;

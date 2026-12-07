@@ -102,23 +102,38 @@ add(clientRoot:WaitForChild("movement"), "CharacterCollider")
 add(clientRoot:WaitForChild("movement"), "MovementSystem")
 add(clientRoot:WaitForChild("camera"), "CameraController")
 
--- UI. These are factories, not services: they expose `new` and the modules
--- that own a screen call it.
-add(Shared:WaitForChild("core"), "UiRegistry")
-add(clientRoot:WaitForChild("ui"), "Menu")
-add(clientRoot:WaitForChild("ui"), "DebugHudPanel")
-add(clientRoot:WaitForChild("ui"), "TimerPanel")
-add(clientRoot:WaitForChild("ui"), "Automap")
-add(clientRoot:WaitForChild("ui"), "LeaderboardPanel")
--- The settings screen. A widget like the ones above, and a factory for the
--- same reason: SettingsService decides when it exists and what a press means.
-add(clientRoot:WaitForChild("ui"), "SettingsPanel")
+--[=[
+	THE MAP LIST, BECAUSE THE MENU IS THE LIST OF IT.
 
--- The settings model. Shared, because the values are validated the same way
--- whoever reads them, and loadable without a place so the rules can be tested
--- offline -- which is where the clamping and the row order are checked.
-table.insert(modules, Bootstrap.requireModule(Shared:WaitForChild("settings"), "SettingsCore"))
+The same rule as the configs: `Menu` requires MapDefs at the top of the file.
 
+	`Menu` requires MapDefs to draw the map rows. It is the one widget that
+	shows data rather than owning a screen's behaviour, and the client needs it
+	to draw a list even though it never builds geometry -- choosing a map asks
+	the server to move the player.
+]=]
+table.insert(modules, Bootstrap.requireModule(Shared:WaitForChild("maps"), "MapDefs"))
+-- The run core: zone splits, the clock, and the finish. Pure, so it can be
+-- tested without a place, and required before anything that draws its output.
+table.insert(modules, Bootstrap.requireModule(Shared:WaitForChild("maps"), "RunCore"))
+
+--[=[
+	CONFIG AND DATA FIRST, BECAUSE THE WIDGETS `require` THEM DIRECTLY.
+
+	THE BUG THIS ORDER EXISTS FOR.
+
+	`SettingsPanel` requires `UiConfig` at the top of the file, and `UiConfig`
+	was registered thirty lines LOWER -- after the widget that needs it. The
+	widget failed to load, the manager recorded the failure, `SettingsService`
+	could not get its panel, and RightShift did nothing at all. Nothing in the
+	output mentioned RightShift, settings or the panel; the symptom was a key
+	that did not work.
+
+	Why this cannot be declared instead: `Bootstrap.requireModule` requires one
+	ModuleScript and cannot know what that script needs. Widgets are not managed
+	modules -- they are created by services, so they cannot list `Dependencies`
+	-- which makes this order the only declaration there is.
+]=]
 --[=[
 	THE DATA MODULES, WIRED IN EXPLICITLY.
 
@@ -139,11 +154,28 @@ table.insert(modules, Bootstrap.requireModule(Shared:WaitForChild("settings"), "
 for _, name in { "WeaponData", "EnemyData", "DifficultyData", "PickupData", "PlayerData", "LevelData_MAP01", "LevelData_MAP02" } do
 	add(Shared:WaitForChild("data"), name)
 end
-for _, name in { "WeaponConfig", "EnemyConfig", "UiConfig" } do
+for _, name in { "WeaponConfig", "EnemyConfig", "UiConfig", "UiTheme" } do
 	add(Shared:WaitForChild("config"), name)
 end
 add(Shared:WaitForChild("config"), "ScaleConfig")
 add(Shared:WaitForChild("util"), "MathUtil")
+
+-- The settings model. Shared, because the values are validated the same way
+-- whoever reads them, and loadable without a place so the rules can be tested
+-- offline -- which is where the clamping and the row order are checked.
+table.insert(modules, Bootstrap.requireModule(Shared:WaitForChild("settings"), "SettingsCore"))
+
+-- UI. These are factories, not services: they expose `new` and the modules
+-- that own a screen call it.
+add(Shared:WaitForChild("core"), "UiRegistry")
+add(clientRoot:WaitForChild("ui"), "Menu")
+add(clientRoot:WaitForChild("ui"), "DebugHudPanel")
+add(clientRoot:WaitForChild("ui"), "TimerPanel")
+add(clientRoot:WaitForChild("ui"), "Automap")
+add(clientRoot:WaitForChild("ui"), "LeaderboardPanel")
+-- The settings screen. A widget like the ones above, and a factory for the
+-- same reason: SettingsService decides when it exists and what a press means.
+add(clientRoot:WaitForChild("ui"), "SettingsPanel")
 
 -- Diagnostics.
 add(Shared:WaitForChild("diagnostics"), "PlaceDump")
@@ -164,18 +196,6 @@ add(Shared:WaitForChild("diagnostics"), "ActionLog")
 	The manager does not care about this order; it sorts by Dependencies. The
 	order here is for the human reading the manifest.
 ]=]
---[=[
-	THE MAP LIST, BECAUSE THE MENU IS THE LIST OF IT.
-
-	`Menu` requires MapDefs to draw the map rows. It is the one widget that
-	shows data rather than owning a screen's behaviour, and the client needs it
-	to draw a list even though it never builds geometry -- choosing a map asks
-	the server to move the player.
-]=]
-table.insert(modules, Bootstrap.requireModule(Shared:WaitForChild("maps"), "MapDefs"))
--- The run core: zone splits, the clock, and the finish. Pure, so it can be
--- tested without a place, and required before anything that draws its output.
-table.insert(modules, Bootstrap.requireModule(Shared:WaitForChild("maps"), "RunCore"))
 
 for _, module in Bootstrap.loadManifest(clientRoot:WaitForChild("services")) do
 	table.insert(modules, module)

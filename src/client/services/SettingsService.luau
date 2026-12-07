@@ -191,7 +191,7 @@ local function leaveToMenu()
 	if not (run and run.runState() and run.runState().Phase ~= "idle") then
 		-- Nothing to leave. Say so on the panel rather than doing nothing.
 		if panel then
-			panel:SetStatus("СЕЙЧАС НЕ НА КАРТЕ")
+			panel:SetStatus("NOT IN A RUN RIGHT NOW")
 		end
 		return
 	end
@@ -244,6 +244,20 @@ end
 
 function SettingsService.Start(_self: any, manager: any)
 	local factory = manager:get("SettingsPanel")
+	if not factory then
+		--[=[
+			SAY IT OUT LOUD.
+
+			This module failed silently once: the panel's ModuleScript did not
+			load (it required UiConfig before UiConfig existed), the manager
+			recorded the failure under the widget's name, and this became a
+			nil table whose only symptom was RightShift doing nothing. A
+			feature that is absent must be a line in Output, not a key that
+			quietly does not work.
+		]=]
+		warn("[godlike settings] SettingsPanel did not load; RightShift will do nothing. See the module failures above.")
+		return
+	end
 	panel = factory.new()
 	panel:SetHandlers({
 		OnAdjust = onAdjust,

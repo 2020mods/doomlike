@@ -1,634 +1,634 @@
-# godlike — техническое задание
+# Parkour Test Place -- technical specification
 
-**Версия:** 2.0 (полностью переписано)
-**Дата:** 2026-12-05
-**Проект:** `godlike` (ранее `doomlike`), репозиторий `2020mods/godlike`
-**Статус документа:** единственный действующий. Заменяет и отменяет `docs/SPEC_AUDIT.md`, `docs/PHYSICS_FIX_GUIDE.md`, `docs/FIX_EXISTING_PLACE.md` и все прежние редакции ТЗ.
-
----
-
-## 0. Что это за документ и что с ним делать
-
-Это ТЗ на **один** Roblox-плейс, в котором два режима, и оба ездят на физике Counter-Strike 1.6.
-
-Документ написан как контракт. Каждый раздел отвечает на вопрос «что должно быть правдой, чтобы это считалось сделанным», и указывает файл, который за это отвечает. Если между этим текстом и кодом есть расхождение — прав код, а документ устарел и должен быть исправлен в том же коммите.
-
-Раздел 1 — что делаем. Раздел 2 — как проверяется. Раздел 3 — физика (главное). Раздел 4 — архитектура. Раздел 5 — режимы. Раздел 6 — границы и запреты. Раздел 7 — чего в проекте **нет** и почему.
+**Version:** 2.1 (rewritten in English)
+**Date:** 2026-12-05
+**Project:** `Parkour Test Place`, repository `2020mods/doomlike`
+**Document status:** the only living one. It replaces and cancels `docs/SPEC_AUDIT.md`, `docs/PHYSICS_FIX_GUIDE.md`, `docs/FIX_EXISTING_PLACE.md` and every earlier revision of the spec.
 
 ---
 
-## 1. Продукт
+## 0. What this document is and what to do with it
 
-### 1.1 Одна фраза
+This is the spec for **one** Roblox place with two modes, both running on Counter-Strike 1.6 physics.
 
-Паркур-плейс в Roblox с **настоящей** физикой Counter-Strike 1.6 — такой, что KZ-игрок узнаёт ускорение, edge friction, тайминговый bhop и duck-jump на слух, — и вторая кампания в стиле DOOM, где стрельба своя, а движение то же самое.
+The document is written as a contract. Every section answers "what has to be true for this to count as done" and names the file responsible for it. If the text and the code disagree, the code wins and the document is out of date and must be fixed in the same commit.
 
-### 1.2 Два режима
-
-| | **Паркур** (главный) | **Кампания** (второй) |
-|---|---|---|
-| Что делаешь | проходишь трассы на время | зачищаешь арены от врагов |
-| Физика | CS 1.6 | **та же** CS 1.6 |
-| Отличие в движении | bhop только по таймингу (отпустил пробел — прыгнул) | авто-bhop (держишь пробел — прыгает сам) |
-| Соревновательность | рейтинговый, лидерборды | не рейтинговый |
-| Ассеты | свои | свои |
-
-Единственное намеренное отличие двух режимов в **движении** — флаг `AutoBhop`. Всё остальное (скорости, ускорение, трение, гравитация, присед, ступеньки, прыжок) задаётся одним набором cvar'ов. Это проверяется тестом: `CSMovement` в `tests/run_luau_tests.mjs`.
-
-### 1.3 Почему паркур главный
-
-Физика CS 1.6 — это не «настройка», это продукт. Если ускорение не 5, если `sv_stopspeed` не 75, если прыжок не 268.3 u/s, если edge friction не режет скорость на краю — паркур-игрок это почувствует за две секунды и уйдёт. Поэтому физика портирована из исходников построчно, а не «настроена на глаз», и поэтому у неё есть офлайн-тесты, которые считают её числа с точностью до третьего знака.
+Section 1 -- what we are building. Section 2 -- how it is checked. Section 3 -- physics (the main thing). Section 4 -- architecture. Section 5 -- modes. Section 6 -- limits and prohibitions. Section 7 -- what the project does **not** have and why.
 
 ---
 
-## 2. Как это проверяется
+## 1. The product
 
-### 2.1 Уровни проверки
+### 1.1 One sentence
 
-| Уровень | Чем | Что доказывает |
+A parkour place in Roblox with **real** Counter-Strike 1.6 physics -- the kind where a KZ player recognises the acceleration, the edge friction, the timed bhop and the duck-jump by feel -- plus a second DOOM-style campaign where the shooting is ours and the movement is the same.
+
+### 1.2 Two modes
+
+| | **Parkour** (main) | **Campaign** (second) |
 |---|---|---|
-| Компиляция | `tests/run_luau_tests.mjs`, шаг 1 | каждый `.luau` в `src/` парсится Luau |
-| Модульные тесты | `tests/run_luau_tests.mjs` | математика ядра, параметры профилей, данные |
-| Сквозные сценарии | `Parkour` в том же файле | `PM_PlayerMove` целиком против синтетического мира |
-| Структура | `tests/check_project_structure.mjs` | Rojo-дерево, отсутствие запрещённых зависимостей |
-| Studio | вручную | то, что нельзя проверить офлайн (см. 2.4) |
+| What you do | run courses against the clock | clear arenas of enemies |
+| Physics | CS 1.6 | **the same** CS 1.6 |
+| Movement difference | bhop only on timing (release space, then jump) | auto-bhop (hold space, it jumps itself) |
+| Competitive | ranked, leaderboards | unranked |
+| Assets | ours | ours |
 
-**Правило:** каждый шаг работы заканчивается зелёными `node tests/run_luau_tests.mjs` и `node tests/check_project_structure.mjs`, отформатированным `stylua src/` и коммитом. Отчёт о шаге отдельно говорит, что **проверено офлайн** и что **требует Studio**.
+The only deliberate difference in **movement** between the two modes is the `AutoBhop` flag. Everything else (speeds, acceleration, friction, gravity, ducking, steps, the jump) comes from one set of cvars. This is checked by a test: `CSMovement` in `tests/run_luau_tests.mjs`.
 
-### 2.2 Восемь сквозных сценариев (`Parkour`)
+### 1.3 Why parkour is the main mode
 
-Это главные тесты проекта. Они гоняют настоящий `GoldSrcPlayerMove.step` против мира из коробок, без Roblox.
+CS 1.6 physics is not a "setting", it is the product. If acceleration is not 5, if `sv_stopspeed` is not 75, if the jump is not 268.3 u/s, if edge friction does not cut speed at the edge -- a parkour player feels it within two seconds and leaves. That is why the physics is ported from the source line by line instead of "tuned by eye", and why it has offline tests that compute its numbers to the third decimal.
 
-| # | Сценарий | Утверждение |
+---
+
+## 2. How it is checked
+
+### 2.1 Levels of checking
+
+| Level | With what | What it proves |
 |---|---|---|
-| 1 | Разгон с нуля, 100 Hz | 97.31 / 169.4 / 249.3 / 250.0 u/s на 0.1 / 0.2 / 0.4 / 0.6 с |
-| 2 | Отпустить клавишу на 250 | полная остановка за 0.55 с (не мгновенно) |
-| 3 | Прыжок на месте | апекс 45 u (≈46 из-за шага 10 мс), в воздухе 0.67 с |
-| 4 | Держать прыжок | ровно **один** прыжок за 200 шагов — гейт `oldbuttons` |
-| 5 | Ступенька 18 u | залезает бегом; 24 u — стена |
-| 6 | Присед в тоннеле 36 u | проходит; встать внутри — отказ |
-| 7 | Edge friction | на краю скорость падает до ухода с платформы |
-| 8 | Все гэпы арены | каждый перелетается с собственной дальности профиля |
+| Compilation | `tests/run_luau_tests.mjs`, step 1 | every `.luau` under `src/` parses as Luau |
+| Unit tests | `tests/run_luau_tests.mjs` | core maths, profile parameters, data |
+| End-to-end scenarios | `Parkour` in the same file | all of `PM_PlayerMove` against a synthetic world |
+| Structure | `tests/check_project_structure.mjs` | the Rojo tree, absence of forbidden dependencies |
+| Studio | by hand | what cannot be checked offline (see 2.4) |
 
-### 2.3 Что проверено офлайн (состояние на 2026-12-05)
+**Rule:** every step of work ends with green `node tests/run_luau_tests.mjs` and `node tests/check_project_structure.mjs`, a formatted `stylua src/` and a commit. The report on the step says separately what is **checked offline** and what **requires Studio**.
 
-- ускорение до 250 u/s с точностью до 1 u/s на всех контрольных точках;
-- остановка за 0.55 с;
-- апекс прыжка 46.35 u при теоретических 45;
-- присед: 64.4 u доступной высоты (хватает на ящик 64 u);
-- ступенька 18 u: подъём на 28-м шаге, z=54;
-- ступенька 24 u: блок на x=34;
-- тоннель 36 u: проход до x=276, встать нельзя;
-- гэп 80 u на 250 u/s перелетается;
-- все три гэпа арены (45% / 68% / 87% дальности) перелетаются.
+### 2.2 The eight end-to-end scenarios (`Parkour`)
 
-### 2.4 Что требует Studio
+These are the main tests of the project. They run the real `GoldSrcPlayerMove.step` against a world of boxes, without Roblox.
 
-Первый Play-тест состоялся 2026-12-05 и нашёл четыре отказа (см. 2.5). После их исправления пункты ниже **ещё не перепроверены** — прогон был прерван на первом же кадре, поэтому ни один из них нельзя считать выполненным:
+| # | Scenario | Assertion |
+|---|---|---|
+| 1 | Acceleration from zero, 100 Hz | 97.31 / 169.4 / 249.3 / 250.0 u/s at 0.1 / 0.2 / 0.4 / 0.6 s |
+| 2 | Release the key at 250 | full stop in 0.55 s (not instantly) |
+| 3 | Jump in place | apex 45 u (~46 because of the 10 ms step), 0.67 s airborne |
+| 4 | Hold jump | exactly **one** jump in 200 steps -- the `oldbuttons` gate |
+| 5 | An 18 u step | climbs it while running; 24 u is a wall |
+| 6 | Duck inside a 36 u tunnel | passes; standing up inside is refused |
+| 7 | Edge friction | at the edge speed drops before the player leaves the platform |
+| 8 | Every gap in the arena | each one is cleared from its own profile distance |
 
-1. `GoldSrcController` запускается и не падает; тело становится одним партом, `Humanoid.EvaluateStateMachine = false`.
-2. `WorldCollisionAdapter` строит мир из арены и число коробок совпадает с числом партов.
-3. Игрок стоит на полу арены, а не проваливается (соглашение «origin = центр хулла»).
-4. Присед визуально меняет высоту тела и камеру (28 → 12).
-5. Ступеньки арены проходятся без прыжка.
-6. Прыжок на глаз ≈ 3.4 студа.
-7. Наклонный или повёрнутый декор корректно **пропускается** адаптером (в консоли не должно быть «проваливающихся» мест).
-8. **Маппинг осей:** W ведёт туда, куда смотрит камера. Если нет — виновата строка `gsYaw = yaw + π/2` в `GoldSrcController`.
+### 2.3 What is checked offline (state as of 2026-12-05)
 
-П.1–2 — блокирующие. Пока они не сделаны, физика проверена только математически.
+- acceleration to 250 u/s within 1 u/s at every checkpoint;
+- a stop in 0.55 s;
+- jump apex 46.35 u against a theoretical 45;
+- ducking: 64.4 u of available height (enough for a 64 u crate);
+- an 18 u step: climbs on step 28, z=54;
+- a 24 u step: blocked at x=34;
+- a 36 u tunnel: passes to x=276, cannot stand;
+- an 80 u gap at 250 u/s is cleared;
+- all three arena gaps (45% / 68% / 87% of range) are cleared.
 
-### 2.5 Что нашёл первый Play-тест (и что исправлено)
+### 2.4 What requires Studio
 
-Прогон 2026-12-05, четыре независимых отказа. Все — в Roblox-коде, который офлайн-набор не исполняет, поэтому зелёные тесты ничего о них не говорили.
+The first play test happened on 2026-12-05 and found four failures (see 2.5). After fixing them the items below are **not yet re-checked** -- the run was interrupted on the very first frame, so none of them can be counted as done:
 
-| # | Симптом в консоли | Причина | Исправление |
+1. `GoldSrcController` starts and does not crash; the body becomes one part, `Humanoid.EvaluateStateMachine = false`.
+2. `WorldCollisionAdapter` builds the world from the arena and the box count matches the part count.
+3. The player stands on the arena floor instead of falling through (the "origin = centre of the hull" convention).
+4. Ducking visibly changes body height and the camera (28 -> 12).
+5. The arena steps are climbed without jumping.
+6. The jump looks like ~3.4 studs.
+7. Tilted or rotated decoration is correctly **skipped** by the adapter (no "falling through" spots in the console).
+8. **Axis mapping:** W goes where the camera looks. If not, the culprit is the line `gsYaw = yaw + pi/2` in `GoldSrcController`.
+
+Items 1--2 are blocking. Until they are done, the physics is only checked mathematically.
+
+### 2.5 What the first play test found (and what was fixed)
+
+Run on 2026-12-05, four independent failures. All of them in Roblox code that the offline suite never executes, which is why green tests said nothing about them.
+
+| # | Symptom in the console | Cause | Fix |
 |---|---|---|---|
-| 1 | `attempt to call missing method '_readInputs'` каждый кадр | реализация удалена в `96543c8` вместе с DOOM-переписыванием, а вызов и объявление в типе остались; Luau на это только предупреждает | `_readInputs` восстановлена из `ec35fcb` без полей `AlwaysRunDefault`/`WalkToggleEnabled`, которых больше нет |
-| 2 | `PhysicsRuntime:88: attempt to call a nil value` | цепочка `(folder):SetAttribute(a, b)(folder):SetAttribute(c, d)` вызывает `nil`, который вернул первый вызов | два отдельных оператора |
-| 3 | `self-check crashed: PhysicsSteppingMethod is not a valid member of Workspace` | свойства нет в этой версии Studio, а чтение было без `pcall`; исключение унесло проверки 3–11 | чтение под `pcall`; отчёт больше не теряется целиком при ошибке одной проверки |
-| 4 | `MovementDebugHud:122: invalid argument #13 to 'format'` (nil) | HUD читал `telemetry.AirCurrentSpeed`, поле удалено как мёртвое | выводится из `HorizontalSpeed` и результата воздушного ускорения |
+| 1 | `attempt to call missing method '_readInputs'` every frame | the implementation was deleted in `96543c8` with the DOOM rewrite; the call and the type declaration stayed; Luau only warns about this | `_readInputs` restored from `ec35fcb` without the `AlwaysRunDefault`/`WalkToggleEnabled` fields, which no longer exist |
+| 2 | `PhysicsRuntime:88: attempt to call a nil value` | the chain `(folder):SetAttribute(a, b)(folder):SetAttribute(c, d)` calls the `nil` returned by the first call | two separate statements |
+| 3 | `self-check crashed: PhysicsSteppingMethod is not a valid member of Workspace` | the property does not exist in that Studio version and it was read without `pcall`; the exception took checks 3--11 with it | read under `pcall`; the report no longer disappears entirely when one check errors |
+| 4 | `MovementDebugHud:122: invalid argument #13 to 'format'` (nil) | the HUD read `telemetry.AirCurrentSpeed`, a field deleted as dead | derived from `HorizontalSpeed` and the result of air acceleration |
 
-Две новые структурные проверки (13 и 14 из 113) ловят классы 1 и 4: каждая доказана обратным введением дефекта.
+Two new structural checks (13 and 14 of 113) catch the classes of 1 and 4; each was proved by reintroducing the defect.
 
-### 2.6 Что нашёл второй Play-тест (и что исправлено)
+### 2.6 What the second play test found (and what was fixed)
 
-Прогон 2026-12-05. Симптомы: **не могу двигаться**, **присед не отменяется после отпускания Ctrl**. Self-check при этом показал `model = GoldSrcAir` — то есть игрок ни разу не был на земле за всю сессию.
+Run on 2026-12-05. Symptoms: **cannot move**, **duck is not cancelled after releasing Ctrl**. The self-check meanwhile reported `model = GoldSrcAir` -- that is, the player was never on the ground for the whole session.
 
-Причина одна у обоих: Roblox всегда оставляет тело, лежащее на другом, на долю юнита **внутри** него. Движок такого состояния не знает — его трассировки всегда отступают на `DIST_EPSILON`, поэтому покоящийся игрок висит чуть **над** полом и каждый луч начинается свободно. У нас же луч из утопленного тела начинался в солиде.
+One cause for both: Roblox always leaves a body resting on another a fraction of a unit **inside** it. The engine does not know that state -- its traces always step back by `DIST_EPSILON`, so a resting player hangs slightly **above** the floor and every ray starts free. Ours started inside a solid.
 
-| # | Что было | Исправление |
+| # | What was wrong | Fix |
 |---|---|---|
-| 1 | `sweepBox` при старте в солиде возвращал `normal = nil`, поэтому `normal[2] < 0.7` в `PM_CategorizePosition` объявлял пол «слишком крутым» и `onGround` был ложен **всегда**. Работало только `PM_AirMove`: `accelerate 10` без трения вместо `accelerate 5` с трением | нормаль выводится из самой мелкой оси проникновения — так её и получает движок из плоскости узла |
-| 2 | `flyMove` обнулял скорость на первой же start-solid трассировке, то есть покоящееся тело не могло тронуться вообще | выталкивание по нормали на глубину перекрытия до скольжения — восстанавливает инвариант движка «каждая трассировка начинается свободной» |
-| 3 | `PM_UnDuck` отказывал встать всегда, потому что поднятый хулл тоже оказывался в полу | обход вверх в поисках свободного места, как в ReGameDLL; под настоящим потолком по-прежнему отказ |
-| 4 | `categorize` копировал `endpos` даже при start-solid | как в `PM_CatagorizePosition`: копировать только при чистой трассировке. Иначе покоящееся тело каждый кадр поднималось — это и был «глаз 8.12 при теле 6.40» |
-| 5 | Персонаж спавнится в нескольких студах над ареной, а ядро его не роняло: стоя без ввода нет ни гравитации, ни шага | `settleToGround` при привязке |
+| 1 | `sweepBox` returned `normal = nil` when starting inside a solid, so `normal[2] < 0.7` in `PM_CategorizePosition` declared the floor "too steep" and `onGround` was always false. Only `PM_AirMove` worked: `accelerate 10` without friction instead of `accelerate 5` with it | the normal is derived from the shallowest axis of penetration -- which is how the engine gets it from the node plane |
+| 2 | `flyMove` zeroed velocity on the very first start-solid trace, so a resting body could not start moving at all | push out along the normal by the depth of overlap until sliding -- restores the engine invariant "every trace starts free" |
+| 3 | `PM_UnDuck` always refused to stand up, because the raised hull was also inside the floor | walk upwards looking for free space, as in ReGameDLL; still refused under a real ceiling |
+| 4 | `categorize` copied `endpos` even on start-solid | as in `PM_CatagorizePosition`: copy only on a clean trace. Otherwise a resting body rose every frame -- that was the "eye 8.12 with a body of 6.40" |
+| 5 | the character spawns several studs above the arena and the core did not drop it: standing with no input there is neither gravity nor a step | `settleToGround` on attach |
 
-Проверка камеры в self-check теперь сообщает положение тела относительно пола арены, а не винит `CameraConfig`.
+The camera check in the self-check now reports the body's position relative to the arena floor instead of blaming `CameraConfig`.
 
-### 2.7 Что нашёл третий Play-тест
+### 2.7 What the third play test found
 
-Прогон 2026-12-05. Главное: `model = GoldSrcGround` — игрок наконец **на земле**, и оба симптома прошлого раза ушли. Движение и отмена приседа работают.
+Run on 2026-12-05. The main thing: `model = GoldSrcGround` -- the player is finally **on the ground**, and both symptoms of the previous run are gone. Movement and duck cancellation work.
 
-Осталось два пункта.
+Two items remained.
 
-| # | Симптом | Причина | Исправление |
+| # | Symptom | Cause | Fix |
 |---|---|---|---|
-| 1 | Камера смотрит в пол (`Pitch −80.8°`), на экране вид сверху | `GoldSrcController` накапливал `GetMouseDelta()` **каждый** кадр, а камера свой `StepLook` в те же кадры отбрасывала. Пока курсор не захвачен, дельта — это движение указателя по окну, а не прицеливание; она копилась и вылилась одним рывком | накопитель спрашивает у look-sink `IsLookActive()` и обнуляется, когда взгляд неактивен |
-| 2 | `[FAIL] camera is ABOVE the body … hovering 0.95 above the floor` | проверка сравнивала ступни с **полом арены**, а игрок стоит на `ArenaSpawn` — плите высотой 1 студ. 0.95 — это и есть плита, то есть тело стоит правильно | проверка трассирует вниз и берёт поверхность **под ногами**, а не пол |
+| 1 | the camera looks at the floor (`Pitch -80.8 deg`), the screen shows a top-down view | `GoldSrcController` accumulated `GetMouseDelta()` **every** frame while the camera discarded its own `StepLook` in the same frames. While the cursor is not captured, the delta is pointer movement across the window, not aiming; it piled up and came out in one jerk | the accumulator asks the look sink `IsLookActive()` and resets when the look is inactive |
+| 2 | `[FAIL] camera is ABOVE the body ... hovering 0.95 above the floor` | the check compared the soles against the **arena floor**, while the player stands on `ArenaSpawn` -- a plate 1 stud high. 0.95 is exactly that plate, so the body is standing correctly | the check traces down and takes the surface **under the feet**, not the floor |
 
-`[FAIL] StarterPlayer contains a StarterCharacter model` — это **не дефект кода**: в `default.project.json` никакого `StarterCharacter` нет. Он остался в конкретном месте с прошлых версий проекта и удаляется вручную один раз. Физику это не затрагивает, но self-check прав, что модель нужно убрать: она подменяет риг, который строит код.
+`[FAIL] StarterPlayer contains a StarterCharacter model` is **not a code defect**: there is no `StarterCharacter` in `default.project.json`. It survived in one particular place from older versions of the project and is removed by hand once. It does not affect physics, but the self-check is right that the model should go: it replaces the rig the code builds.
 
-**Источники сверки:** `ValveSoftware/halflife` (`pm_shared/pm_shared.c`, оригинальный HLSDK) и `rehlds/ReGameDLL_CS`. В оригинале `PM_UnDuck` не ищет место вверх — обход добавлен в ReGameDLL; в проекте выбран вариант ReGameDLL, потому что он и есть поведение CS 1.6.
+**Sources cross-checked:** `ValveSoftware/halflife` (`pm_shared/pm_shared.c`, the original HLSDK) and `rehlds/ReGameDLL_CS`. The original `PM_UnDuck` does not look upwards for space -- that loop was added in ReGameDLL; the project takes the ReGameDLL variant, because it is the CS 1.6 behaviour.
 
 ---
 
-### 2.8 Дамп всего места (постоянный инструмент)
+### 2.8 Dumping the whole place (a permanent tool)
 
-Каждый разбор до сих пор держался на нескольких строках, которые **случайно** попали в Output. Ответы в них были — `model = GoldSrcAir`, `canStand = false`, `eye 8.12`, — но только потому, что конкретная проверка печатала конкретную строку. Отчёт «ощущается неправильно» при чистом Output не говорит ничего.
+Every investigation so far rested on a few lines that **happened** to reach Output. The answers were in them -- `model = GoldSrcAir`, `canStand = false`, `eye 8.12` -- but only because some particular check printed some particular line. A report of "feels wrong" against a clean Output says nothing.
 
-Поэтому добавлен `src/shared/diagnostics/PlaceDump.luau`: он снимает **всё состояние места** и печатает его в Output, в том числе когда ошибок нет. Смысл не в поиске поломок, а в том, чтобы два отчёта можно было сравнить: между «работало» и «не работало» обычно отличается одно число в одной секции.
+So `src/shared/diagnostics/PlaceDump.luau` was added: it captures **all state of the place** and prints it to Output, including when there are no errors. The point is not finding breakage but comparing two reports: between "worked" and "did not work" there is usually one number in one section.
 
-**Когда срабатывает**
+**When it fires**
 
-| Как | Когда |
+| How | When |
 |---|---|
-| автоматически | через 1.5 с после окончания self-check (то есть ~2 с после спавна), до того как игрок сдвинулся |
-| вручную | клавиша **F4** в любой момент |
+| automatically | 1.5 s after the self-check ends (that is ~2 s after spawn), before the player has moved |
+| manually | the **F4** key at any moment |
 
-Автоматический снимок важен тем, что фиксирует исходное состояние; ручной — тем, что его можно снять сразу, как только что-то пошло не так, не меняя положение тела.
+The automatic snapshot matters because it fixes the initial state; the manual one because it can be taken the moment something goes wrong, without moving the body.
 
-**Что внутри** — тринадцать секций:
+**What is inside** -- thirteen sections:
 
-| Секция | Содержимое |
+| Section | Contents |
 |---|---|
-| `HEADER` | дата, время с момента загрузки, контекст (клиент/сервер), Studio, игрок, место, jobId, создатель |
-| `ENVIRONMENT` | гравитация в студах и в юнитах движка, метод физического шага, StreamingEnabled, `FallenPartsDestroyHeight`, число потомков, `Lighting.Technology` |
-| `WORKSPACE` | дерево до 500 узлов: класс, имя, размер/позиция/якорь/коллизии/прозрачность/поворот каждой части, атрибуты узла, гистограмма классов |
-| `REPLICATEDSTORAGE` | то же дерево для общего контейнера |
-| `STARTERPLAYER` | то же для `StarterPlayer` — там ловится забытый `StarterCharacter` |
-| `PLAYERS` | игроки, персонаж, родитель, число частей, `HumanoidRootPart`, центр/ступни/верх тела, атрибуты рига, `Humanoid` (state, walkSpeed, jumpPower, jumpHeight, health), состав и число сталкивающихся частей |
-| `CAMERA` | тип, FOV, позиция, lookVector, выведенный из него pitch, субъект, viewport, число ScreenGui, `MouseBehavior`, `MouseIconEnabled` |
-| `SCREEN` | весь `PlayerGui`: каждый ScreenGui с `Enabled` и числом детей — «что видно на экране» |
-| `MOVEMENT` | проводка (`playerMoveInjected`, адаптер мира, singlePartBody, коллайдер, профиль, семейство, Гц шага, лимит шагов), **все movevars**, состояние движка в юнитах и студах, высота халя, смещения ступней и глаз, коллизионный мир (боксы, сконвертированные, пропущенные, трассы за шаг, время шага), телеметрия HUD |
-| `INPUT` | зажатые клавиши, `MouseBehavior`, удержание Alt-разблокировки, forward/strafe/walk/jump/duck и накопленная мышь из контроллера |
-| `SCRIPTS` | **все** `Script`/`LocalScript`/`ModuleScript` в DataModel полным именем, с `Disabled` и `RunContext` |
-| `ATTRIBUTES` | глобальный индекс: у какого узла какой атрибут |
-| `LOG` | `LogService:GetLogHistory()` — последние 120 строк, чтобы дамп был самодостаточен |
+| `HEADER` | date, time since load, context (client/server), Studio, player, place, jobId, creator |
+| `ENVIRONMENT` | gravity in studs and in engine units, the physics stepping method, StreamingEnabled, `FallenPartsDestroyHeight`, descendant count, `Lighting.Technology` |
+| `WORKSPACE` | the tree up to 500 nodes: class, name, size/position/anchor/collisions/transparency/rotation of every part, node attributes, class histogram |
+| `REPLICATEDSTORAGE` | the same tree for the shared container |
+| `STARTERPLAYER` | the same for `StarterPlayer` -- that is where a forgotten `StarterCharacter` is caught |
+| `PLAYERS` | players, character, parent, part count, `HumanoidRootPart`, centre/soles/top of the body, rig attributes, `Humanoid` (state, walkSpeed, jumpPower, jumpHeight, health), the set and count of colliding parts |
+| `CAMERA` | type, FOV, position, lookVector, the pitch derived from it, subject, viewport, ScreenGui count, `MouseBehavior`, `MouseIconEnabled` |
+| `SCREEN` | all of `PlayerGui`: every ScreenGui with `Enabled` and its child count -- "what is on screen" |
+| `MOVEMENT` | the wiring (`playerMoveInjected`, world adapter, singlePartBody, collider, profile, family, step Hz, step limit), **all movevars**, engine state in units and studs, hull height, sole and eye offsets, the collision world (boxes, converted, skipped, traces per step, step time), HUD telemetry |
+| `INPUT` | held keys, `MouseBehavior`, Alt-release hold, forward/strafe/walk/jump/duck, and the accumulated mouse from the controller |
+| `SCRIPTS` | **every** `Script`/`LocalScript`/`ModuleScript` in the DataModel by full name, with `Disabled` and `RunContext` |
+| `ATTRIBUTES` | a global index: which node has which attribute |
+| `LOG` | `LogService:GetLogHistory()` -- the last 120 lines, so the dump is self-sufficient |
 
-**Почему он не падает**
+**Why it does not crash**
 
-Это главное свойство, а не украшение: дамп читают именно тогда, когда движок в состоянии, которого никто не планировал, а в таком состоянии половина полей — `nil`. Поэтому:
+This is the main property, not decoration: the dump is read exactly when the engine is in a state nobody planned, and in such a state half the fields are `nil`. Therefore:
 
-* каждая секция собирается внутри `pcall`; упавшая секция печатает свою ошибку, и следующая всё равно выходит;
-* `run()` дополнительно защищает **печать**, а не только сбор: он вызывается из обработчика клавиши и из bootstrap, где исключение — это сломанный кадр или мёртвый скрипт;
-* `round(nil)` возвращает `"nil"`, а не бросает: `JumpPower` равен `nil` в любом месте, где включён `JumpHeight`, и `GetState` отсутствует у рига, которого ещё не касался state machine;
-* каждое свойство части читается через `tonumber`/`pcall`, потому что недостроенная часть может не иметь `Transparency`;
-* печать идёт кусками по 130 строк: Roblox обрезает слишком длинное сообщение, а обрезанный дамп хуже отсутствующего — он выглядит полным.
+* every section is built inside `pcall`; a failed section prints its error and the next one still comes out;
+* `run()` additionally protects the **printing**, not just the collection: it is called from a key handler and from bootstrap, where an exception is a broken frame or a dead script;
+* `round(nil)` returns `"nil"` instead of throwing: `JumpPower` is `nil` in any place with `JumpHeight` enabled, and `GetState` is missing on a rig the state machine has not touched yet;
+* every part property is read through `tonumber`/`pcall`, because an unfinished part may have no `Transparency`;
+* printing goes in chunks of 130 lines: Roblox truncates an over-long message, and a truncated dump is worse than a missing one -- it looks complete.
 
-Проверено на трёх окружениях: полное фальшивое дерево (все тринадцать секций, ноль ошибок), пустое дерево (все заголовки на месте, `run` возвращается без исключения) и мёртвое дерево, где **каждое** чтение свойства бросает (все тринадцать заголовков напечатаны, `run` возвращается без исключения).
+Checked against three environments: a full fake tree (all thirteen sections, zero errors), an empty tree (all headings present, `run` returns without an exception) and a dead tree where **every** property read throws (all thirteen headings printed, `run` returns without an exception).
 
 ---
 
-### 2.9 Что нашёл четвёртый Play-тест
+### 2.9 What the fourth play test found
 
-Прогон 2026-12-05. Дамп (см. 2.8) напечатал первый же свой снимок и сразу дал все ответы: в нём видно `Yaw 0`, `PlayerScripts.PlayerModule` целиком, камеру на 5.80 при теле 3.68 и `[FAIL] eye 8.12`, которого на экране не было. Три числа, которые не могут быть верны одновременно, — это и есть способ читать дамп.
+Run on 2026-12-05. The dump (see 2.8) printed its very first snapshot and gave every answer at once: `Yaw 0` visible, `PlayerScripts.PlayerModule` in full, a camera at 5.80 with a body at 3.68, and an `[FAIL] eye 8.12` that was not on screen. Three numbers that cannot all be true -- that is how to read a dump.
 
-| # | Симптом | Причина | Исправление |
+| # | Symptom | Cause | Fix |
 |---|---|---|---|
-| 1 | W тянет назад, S — вперёд | `gsYaw = yaw + pi/2` вместо `-(yaw + pi/2)`. Roblox отсчитывает yaw по часовой стрелке от −Z, GoldSrc — против часовой от +X. Две формулы совпадают при ±90° и расходятся знаком при 0° и 180°, поэтому игрок, смотрящий вдоль X, ошибки не видит, а смотрящий вдоль Z получает чистый реверс | единая функция `GoldSrcController.goldSrcYaw`, ею пользуются и шаг, и телеметрия |
-| 2 | при движении камеру резко тянет вверх | стандартный `PlayerModule` (CameraModule + ControlModule) работал одновременно с нашим контроллером и писал `Camera.CFrame` из той же дельты мыши. Пока курсор был свободен, камеры «договаривались»; в момент захвата обе интегрировали одно и то же движение и вид рвало | `PlayerScriptsLoader` и `PlayerModule` удаляются на старте, с повторной проверкой; новый пункт self-check |
-| 3 | `[FAIL] camera is ABOVE the body (eye 8.12 …)` | проверка читала `camera.CFrame` **до** первого кадра рендера, то есть позицию, оставленную стандартной камерой. Камера стояла правильно — на 5.80 = 3.68 + 2.1212 | проверка считает глаз из того же атрибута, по которому камера его ставит |
+| 1 | W pulls backwards, S forwards | `gsYaw = yaw + pi/2` instead of `-(yaw + pi/2)`. Roblox measures yaw clockwise from -Z, GoldSrc anticlockwise from +X. The two formulas agree at +/-90 deg and differ in sign at 0 and 180, so a player looking along X sees nothing wrong while one looking along Z gets a clean reversal | one function, `GoldSrcController.goldSrcYaw`, used by both the step and the telemetry |
+| 2 | on movement the camera is yanked upwards | the stock `PlayerModule` (CameraModule + ControlModule) ran at the same time as our controller and wrote `Camera.CFrame` from the same mouse delta. While the cursor was free the cameras "agreed"; the moment it was captured both integrated the same motion and the view tore | `PlayerScriptsLoader` and `PlayerModule` are deleted at start, with a re-check; a new self-check item |
+| 3 | `[FAIL] camera is ABOVE the body (eye 8.12 ...)` | the check read `camera.CFrame` **before** the first render frame, i.e. the position left by the stock camera. The camera was in the right place -- at 5.80 = 3.68 + 2.1212 | the check computes the eye from the same attribute the camera uses to place it |
 
-**Про знак strafe.** Отображение осей «движок +X → мир +X, движок +Y → мир +Z» — это **отражение** (определитель −1), а не поворот. Отражение сохраняет направление «вперёд», но зеркалит «вправо», поэтому `side` тоже пришлось отрицать: иначе D идёт влево на любом угле. Оба знака проверены на реальном ядре: при исправленной паре проекции шага на look-вектор камеры и на её right-вектор положительны на углах 0/45/90/135/180/−45/−90/−135, при старой — отрицательны на 0/45/135/180.
+**About the sign of strafe.** The axis mapping "engine +X -> world +X, engine +Y -> world +Z" is a **reflection** (determinant -1), not a rotation. A reflection keeps "forward" and mirrors "right", so `side` had to be negated as well: otherwise D goes left at every angle. Both signs were checked against the real core: with the fixed pair, the projections of the step onto the camera look vector and its right vector are positive at 0/45/90/135/180/-45/-90/-135 deg; with the old one they are negative at 0/45/135/180.
 
-**Чем это закреплено.** Тест `6e` в `tests/run_luau_tests.mjs` воспроизводит конверсию контроллера и требует, чтобы W шёл вдоль взгляда, а D — вдоль «вправо», на восьми углах, плюс проверяет диагональ W+D. Тест проверен на старом коде: он падает с `W must walk forward at yaw 0 deg (got -62.80 units along the look vector)`. В HUD добавлена строка `Dir : W->…, D->…, cam->…` — словами, а не числами, потому что `Yaw 0` выглядит одинаково при верном и перевёрнутом направлении, и именно поэтому баг пережил три прогона.
+**How it is pinned.** Test `6e` in `tests/run_luau_tests.mjs` reproduces the controller's conversion and requires W to go along the look vector and D along "right", at eight angles, plus the W+D diagonal. The test was checked against the old code: it fails with `W must walk forward at yaw 0 deg (got -62.80 units along the look vector)`. A HUD line `Dir : W->..., D->..., cam->...` was added -- in words, not numbers, because `Yaw 0` looks identical with a correct and an inverted direction, and that is why the bug survived three runs.
 
 ---
 
-### 2.10 Физика Kreedz по первоисточникам: что именно мы воспроизводим
+### 2.10 Kreedz physics from the primary sources: what exactly we reproduce
 
-Раздел написан по циклу статей KZ-Rush (Kpoluk, 2023–2024): «Физика Kreedz. Вступление», «Strafe Physics», «LongJump Physics», «Bhop Physics», «Kreedz Basics. Part 1». Это не пересказ — это контракт: числа оттуда сверены с нашим ядром, и там, где расхождение, либо исправлен код, либо оно записано как намеренное.
+This section is written from the KZ-Rush article cycle (Kpoluk, 2023--2024): "Kreedz Physics. Introduction", "Strafe Physics", "LongJump Physics", "Bhop Physics", "Kreedz Basics. Part 1". This is not a retelling -- it is a contract: the numbers from those articles are checked against our core, and wherever they disagree either the code is fixed or the difference is recorded as deliberate.
 
-#### 2.10.1 Главный тезис статей
+#### 2.10.1 The main thesis of the articles
 
-Статьи начинаются с того, что прежний учебник Kreedz (Xtreme-Jumps) содержал ошибки, и правильный путь — **читать код**: HLSDK, затем ReGameDLL и ReHLDS. То есть методология проекта (раздел 3.1) совпадает с методологией источника: не «как принято объяснять», а «что делает `pm_shared.c`». Это же объясняет, почему в нашем ядре каждая функция названа как в C.
+The articles open with the fact that the earlier Kreedz tutorial (Xtreme-Jumps) contained errors, and that the right way is to **read the code**: HLSDK, then ReGameDLL and ReHLDS. Which means the project's methodology (section 3.1) matches the source's: not "how it is usually explained" but "what `pm_shared.c` does". It also explains why every function in our core is named as in C.
 
-#### 2.10.2 FPS = такт движка, и от него зависит ВСЁ
+#### 2.10.2 FPS = the engine tick, and everything depends on it
 
-В CS 1.6 «FPS» — это не частота кадров, а **частота тактов движка**. Нормальное значение — 100, то есть `pmove->frametime = 0.01` с. Каждый такт: читаются кнопки, считается `wishdir`, применяется трение, вызывается `PM_Accelerate`/`PM_AirAccelerate`, интегрируется гравитация. На мониторе 60 Гц часть кадров просто теряется, поэтому 100 FPS даёт не «плавность», а **отзывчивость**: движок чаще принимает ввод.
+In CS 1.6 "FPS" is not the frame rate but the **engine tick rate**. The normal value is 100, i.e. `pmove->frametime = 0.01` s. Every tick: buttons are read, `wishdir` is computed, friction is applied, `PM_Accelerate`/`PM_AirAccelerate` is called, gravity is integrated. On a 60 Hz monitor some frames are simply lost, so 100 FPS does not buy "smoothness" but **responsiveness**: the engine accepts input more often.
 
-Следствие для нас: фиксированный шаг 100 Гц в `GoldSrcController` — не удобство, а условие совпадения с оригиналом. При 60 Гц все числа (прирост на кадр, потеря на трении, FOG) поедут.
+The consequence for us: the fixed 100 Hz step in `GoldSrcController` is not a convenience but a condition for matching the original. At 60 Hz every number (gain per frame, friction loss, FOG) drifts.
 
-Отдельная деталь, которую стоит помнить: `pmove->frametime` входит **множителем** во все три функции (`PM_Accelerate`, `PM_AirAccelerate`, `PM_Friction`), поэтому высота прыжка от FPS почти не зависит, а вот прирост скорости за кадр — зависит, и на 100 Гц он определенный.
+A detail worth remembering: `pmove->frametime` enters as a **multiplier** into all three functions (`PM_Accelerate`, `PM_AirAccelerate`, `PM_Friction`), so jump height barely depends on FPS, but the speed gained per frame does, and at 100 Hz it is a specific number.
 
-#### 2.10.3 PM_Accelerate: почему прирост за кадр фиксирован
+#### 2.10.3 PM_Accelerate: why the gain per frame is fixed
 
-Ядро считает так (раздел 3.5), но полезно держать в голове числа:
+The core computes this (section 3.5), but it helps to hold the numbers in mind:
 
 ```
-currentspeed = velocity · wishdir                 (проекция скорости на желаемое направление)
+currentspeed = velocity . wishdir                 (speed projected on the desired direction)
 addspeed     = wishspeed - currentspeed
 accelspeed   = accel * wishspeed * dt * friction   (5 * 250 * 0.01 = 12.5)
 gain         = min(addspeed, accelspeed)
 ```
 
-Ключ — **второй множитель**: `accelspeed` пропорционален `wishspeed`, а не оставшемуся запасу. Поэтому на земле прирост — 5% от желаемой скорости за такт, и это число не зависит от того, насколько вы уже разогнались.
+The key is the **second multiplier**: `accelspeed` is proportional to `wishspeed`, not to the remaining headroom. So on the ground the gain is 5% of the desired speed per tick, and that number does not depend on how fast you already are.
 
-#### 2.10.4 PM_AirAccelerate: кэп 30 u/s и почему стрейф один
+#### 2.10.4 PM_AirAccelerate: the 30 u/s cap and why strafe is one key
 
-Воздух отличается двумя вещами:
+Air differs in two ways:
 
-* **трения нет**;
-* `wishspeed` **обрезается до 30 u/s** (`wishspd`), но `accelspeed` считается от **полной** `wishspeed`: `10 * 250 * 0.01 = 25`.
+* **no friction**;
+* `wishspeed` is **clipped to 30 u/s** (`wishspd`), but `accelspeed` is computed from the **full** `wishspeed`: `10 * 250 * 0.01 = 25`.
 
-Отсюда вся механика. Проекция `currentspeed` не может превысить 30, иначе `addspeed <= 0` и прироста нет. Значит, чтобы ускоряться, угол `u` между скоростью и `wishdir` должен удовлетворять
+That is where the whole mechanic comes from. The projection `currentspeed` cannot exceed 30, otherwise `addspeed <= 0` and there is no gain. So to gain speed, the angle `u` between velocity and `wishdir` must satisfy
 
 ```
-V · cos(u) < 30        =>        u > arccos(30 / V)
+V * cos(u) < 30        =>        u > arccos(30 / V)
 ```
 
-и прирост максимален при `u = arccos(5 / V)`, потому что дальше `addspeed` превышает `accelspeed` и упирается в него:
+and the gain is maximal at `u = arccos(5 / V)`, because beyond that `addspeed` exceeds `accelspeed` and hits the cap:
 
-| V, u/s | начало прироста, `arccos(30/V)` | оптимум, `arccos(5/V)` | скорость теряется при |
+| V, u/s | gain starts, `arccos(30/V)` | optimum, `arccos(5/V)` | speed is lost at |
 |---|---|---|---|
-| 250 | 83.11° | 88.85° | 92.87° |
-| 275 | 83.74° | 88.96° | 92.61° |
-| 340 | 84.94° | 89.16° | 92.11° |
+| 250 | 83.11 deg | 88.85 deg | 92.87 deg |
+| 275 | 83.74 deg | 88.96 deg | 92.61 deg |
+| 340 | 84.94 deg | 89.16 deg | 92.11 deg |
 
-Максимальный прирост за такт при `u` в оптимуме — `accelspeed = 25`, откуда
+The maximum gain per tick at the optimal `u` is `accelspeed = 25`, hence
 
 ```
-Vnew = sqrt(V² * sin²(u) + 900)  →  sqrt(V² + 875) на оптимуме
+Vnew = sqrt(V^2 * sin^2(u) + 900)  ->  sqrt(V^2 + 875) at the optimum
 ```
 
-Это и есть причина, по которой стрейф — **только одна кнопка** (A или D) и **без W**: с W `wishdir` почти совпадает со взглядом, `currentspeed` сразу больше 30, и ускорения нет вообще. Наш контроллер читает W и стрейф независимо, но физику ограничивает именно кэп, а не кнопки — поэтому «правильная» игра получается сама, если игрок отпустил W.
+This is why the strafe is **one button only** (A or D) and **no W**: with W, `wishdir` almost coincides with the view, `currentspeed` is immediately above 30, and there is no acceleration at all. Our controller reads W and strafe independently, but the physics is limited by the cap, not by the buttons -- so the "correct" play comes out by itself once the player lets go of W.
 
-**Проверено на нашем ядре** сквозным вызовом `GoldSrcPlayerMove.step`: скорость 250 вдоль +X, `side = 400`, `yaw = 0` даёт `addspeed = 30`, `accelspeed = 25`, итог **251.2469 u/s** — совпадает со статьёй (251.25) до четвёртого знака.
+**Checked against our core** with a direct call to `GoldSrcPlayerMove.step`: speed 250 along +X, `side = 400`, `yaw = 0` gives `addspeed = 30`, `accelspeed = 25`, result **251.2469 u/s** -- matching the article (251.25) to the fourth digit.
 
-#### 2.10.5 Трение: 4% за такт и «криспи» остановка
+#### 2.10.5 Friction: 4% per tick and the crisp stop
 
-`PM_Friction` снимает
+`PM_Friction` removes
 
 ```
 drop      = friction * max(speed, stopspeed) * dt
 newspeed  = max(0, speed - drop)
 ```
 
-при `sv_friction 4`, 100 Гц и `speed > 75` это ровно **4% за такт**. Ниже `sv_stopspeed 75` вычитается константа, поэтому остановка резкая, а не экспоненциальная — это «криспи» стоп CS, а не мыло.
+with `sv_friction 4`, 100 Hz and `speed > 75` that is exactly **4% per tick**. Below `sv_stopspeed 75` a constant is subtracted, so the stop is abrupt rather than exponential -- the "crisp" CS stop, not molasses.
 
-Важные детали, которые легко потерять:
+Details that are easy to lose:
 
-* трение считает **полную 3D скорость**, включая вертикаль, и масштабирует **все три компоненты** — поэтому приземление на плоскость съедает немного горизонтальной скорости за один такт;
-* `edgefriction` умножает трение, когда впереди нет земли (`groundAhead`), — за это отвечает проба на 16 юнитов вперёд и 34 вниз. Это причина, по которой на краю платформы скорость падает раньше, чем игрок сходит.
+* friction uses the **full 3D speed**, including vertical, and scales **all three components** -- so landing on a plane eats a little horizontal speed in one tick;
+* `edgefriction` multiplies friction when there is no ground ahead (`groundAhead`) -- that is the probe 16 units forward and 34 down. It is why speed drops at the edge of a platform before the player steps off it.
 
-**Проверено:** 250 u/s → **240.0000** за такт.
+**Checked:** 250 u/s -> **240.0000** per tick.
 
-#### 2.10.6 LongJump: окно в 3 градуса и почему «оптимальный угол» — не про дальность
+#### 2.10.6 LongJump: a 3-degree window, and why the "optimal angle" is not about distance
 
-Скорость прироста на стрейфе узкая, как бритва:
+The window where a strafe gains speed is razor thin:
 
-| u (275 u/s) | что происходит |
+| u (275 u/s) | what happens |
 |---|---|
-| `u <= 83.74°` | скорость не меняется вообще — ни модуль, ни направление |
-| `83.74° < u < 92.61°` | скорость растёт и поворачивает к `wishdir` |
-| `u = 88.96°` | максимум прироста |
-| `u >= 92.61°` | скорость **теряется**; при `u > 92.61°` тем больше, чем больше угол |
+| `u <= 83.74 deg` | speed does not change at all -- neither magnitude nor direction |
+| `83.74 < u < 92.61 deg` | speed grows and turns towards `wishdir` |
+| `u = 88.96 deg` | maximum gain |
+| `u >= 92.61 deg` | speed is **lost**; above 92.61 the more the larger the angle |
 
-С ростом скорости окно сужается: при 340 u/s это 84.94°…92.11°.
+The window narrows as speed grows: at 340 u/s it is 84.94...92.11 deg.
 
-Скорость поворота мыши для удержания оптимума:
+The mouse turn rate needed to hold the optimum:
 
 ```
 tg(x) = sin(u) / (V/25 + cos(u))
 ```
 
-при `V = 275`, `u = 88.96°` → `x = 5.1851°` за такт. То есть **чем быстрее летишь, тем плавнее надо вести мышь**.
+at `V = 275`, `u = 88.96 deg` -> `x = 5.1851 deg` per tick. That is, **the faster you fly the more smoothly you must move the mouse**.
 
-**Опечатка в источнике.** Статья приводит для `V = 340`, `u = 89.16°` значение `x = 5.035°`. Её собственная формула этого не даёт: подстановка даёт **4.2004°**, и независимая проверка прямым векторным сложением даёт то же самое. Значение 5.035° соответствует `V ≈ 283.4 u/s`, а не 340. Ошибка безобидная (вывод и вывод из него не зависит), но зафиксирована, чтобы никто потом не «исправил» код под неверное число.
+**A typo in the source.** The article gives `x = 5.035 deg` for `V = 340`, `u = 89.16 deg`. Its own formula does not produce that: substitution gives **4.2004 deg**, and an independent check by direct vector addition gives the same. The value 5.035 deg corresponds to `V ~ 283.4 u/s`, not 340. The error is harmless (the derivation and everything that follows from it does not depend on it), but it is recorded so nobody later "fixes" the code to match a wrong number.
 
-И главное, что статьи подчёркивают: **оптимальный `u` максимизирует скорость, а не дальность**. Дальность — это интеграл проекции скорости на направление прыжка, и максимум интеграла не там, где максимум модуля. В разборе 4 стрейфа с оптимальным `u` дают 240.88 u, тогда как реальный WR на 257 блоке — 257.2 u.
+And the main point the articles stress: **the optimal `u` maximises speed, not distance**. Distance is the integral of the velocity projected onto the jump direction, and the maximum of the integral is not where the magnitude's maximum is. In the analysis, 4 strafes at the optimal `u` give 240.88 u, while the real WR on the 257 block is 257.2 u.
 
-Ещё три практических факта, которые следуют из математики и которые наш порт обязан сохранять:
+Three more practical facts that follow from the maths and that our port must preserve:
 
-1. **Переключение кнопки и поворот мыши не синхронны.** После смены стрейфа `wishdir` перескакивает на другую сторону взгляда, и если до смены `u` был 88.96°, то после — `90 + (90 - 88.96) = 91.04°`, то есть уже зона потери. Мышь должна успеть перейти на другую сторону вектора скорости за 1–2 такта.
-2. **Держать две кнопки нельзя.** Если старая кнопка не отпущена, `wishdir` — их сумма, `currentspeed` больше 30, прироста нет вообще, пока обе нажаты.
-3. **Престрейф > 275 u/s не обязательно хорошо:** при слишком большом `u` перед прыжком первые такты в воздухе проходят без прироста («серые» кадры в разборе).
+1. **The key switch and the mouse turn are not synchronous.** After switching strafe, `wishdir` jumps to the other side of the view, and if `u` was 88.96 before the switch it is `90 + (90 - 88.96) = 91.04` after -- already in the loss zone. The mouse must cross to the other side of the velocity vector within 1--2 ticks.
+2. **You cannot hold both keys.** If the old key is not released, `wishdir` is their sum, `currentspeed` is above 30, and there is no gain at all while both are held.
+3. **A prestrafe above 275 u/s is not necessarily good:** with too large a `u` before the jump the first ticks in the air pass with no gain ("grey" frames in the analysis).
 
-#### 2.10.7 Bhop: FOG, fuser2 и выбор «сколько кадров терпеть»
+#### 2.10.7 Bhop: FOG, fuser2, and choosing how many frames to tolerate
 
-**FOG (frames on the ground)** — сколько тактов игрок провёл на земле за один bhop.
+**FOG (frames on the ground)** -- how many ticks the player spent on the ground during one bhop.
 
-`PM_Jump` не срабатывает, если `IN_JUMP` был установлен на **предыдущем** такте. Это и есть защита от «просто держи пробел»: без неё bhop был бы бесплатен. Отсюда и смысл скролла — он отправляет `+jump` и `-jump` в одном такте, давая 1 FOG.
+`PM_Jump` does not fire if `IN_JUMP` was set on the **previous** tick. That is the protection against "just hold space": without it bhop would be free. And it is the point of the scroll -- it sends `+jump` and `-jump` in the same tick, giving 1 FOG.
 
-Дальше — `PM_PreventMegaBunnyJumping` (`factor = 1.2`, `slowdown = 0.8`):
+Then `PM_PreventMegaBunnyJumping` (`factor = 1.2`, `slowdown = 0.8`):
 
 ```
 maxscaledspeed = 1.2 * maxspeed = 300
-если |v| > 300:   v *= (300 / |v|) * 0.8
+if |v| > 300:   v *= (300 / |v|) * 0.8
 ```
 
-Проверено: **310 → 240**, **297.6 → 297.6** (без изменений).
+Checked: **310 -> 240**, **297.6 -> 297.6** (unchanged).
 
-Тонкость: `PM_AddCorrectGravity` вызывается **до** `PM_PreventMegaBunnyJumping`, поэтому вертикальная скорость в этот момент равна −4, а не 0, и порог по горизонтали — `sqrt(300² − 4²) = 299.973`, а не ровно 300. Статистика «престрейф должен быть < 300» поэтому немного лукавит.
+A subtlety: `PM_AddCorrectGravity` is called **before** `PM_PreventMegaBunnyJumping`, so vertical speed at that moment is -4, not 0, and the horizontal threshold is `sqrt(300^2 - 4^2) = 299.973`, not exactly 300. The claim "prestrafe must be below 300" is therefore slightly off.
 
-**fuser2.** На прыжке `fuser2 = 1315.789429` (похоже на `100 * 1000 * 19 / 4`), и каждый такт `PM_ReduceTimers` вычитает длительность кадра в миллисекундах (10 на 100 Гц). Пока `fuser2 > 0`, работает
+**fuser2.** On a jump `fuser2 = 1315.789429` (looks like `100 * 1000 * 19 / 4`), and every tick `PM_ReduceTimers` subtracts the frame duration in milliseconds (10 at 100 Hz). While `fuser2 > 0`,
 
 ```
 ratio = (100 - fuser2 * 0.001 * 19) * 0.01
 ```
 
-и умножает и импульс прыжка, и горизонтальную скорость в `PM_WalkMove`. Через 1.31 с без прыжка `fuser2` обнуляется.
+multiplies both the jump impulse and the horizontal speed in `PM_WalkMove`. After 1.31 s without a jump `fuser2` is zeroed.
 
-Именно из-за `fuser2` **1.6-bhop требует тайминга**, в отличие от Half-Life. И именно поэтому 2 FOG часто выгоднее 1 FOG при высокой скорости: при 310 u/s и зажатом таймере 1 FOG режет до `299.973 * 0.8 = 239.98`, а 2 FOG даёт `310 * 0.96 (трение) * 0.8773 (fuser2) = 261.08`.
+It is because of `fuser2` that **1.6 bhop requires timing**, unlike Half-Life. And it is why 2 FOG is often better than 1 FOG at high speed: at 310 u/s with a held timer, 1 FOG cuts to `299.973 * 0.8 = 239.98`, while 2 FOG gives `310 * 0.96 (friction) * 0.8773 (fuser2) = 261.08`.
 
-Проверено на нашем ядре: `fatigueRatio(645.789429) = 0.8773`, `297.6 * 0.8773 = 261.0845` — совпадает со статьёй (261.08).
+Checked against our core: `fatigueRatio(645.789429) = 0.8773`, `297.6 * 0.8773 = 261.0845` -- matching the article (261.08).
 
-**Вертикаль.** На прыжке `vz = sqrt(2 * 800 * 45) = 268.3282`, затем два вызова `PM_FixupGravityVelocity` снимают по 4 u/s. Дальше каждый такт −8 u/s (два вызова). Отсюда время в воздухе `2 * 268.33 / 800 = 0.671 с`, то есть **67 тактов** при 100 Гц (статья называет 66 — она считает без такта приземления; расхождение в один такт арифметическое, а не физическое).
+**Vertical.** On a jump `vz = sqrt(2 * 800 * 45) = 268.3282`, then two calls to `PM_FixupGravityVelocity` remove 4 u/s each. After that each tick removes 8 u/s (two calls). Hence the air time `2 * 268.33 / 800 = 0.671 s`, i.e. **67 ticks** at 100 Hz (the article says 66 -- it counts without the landing tick; the one-tick difference is arithmetic, not physical).
 
-Второй bhop подряд уже ниже: при `fuser2 = 635.789429` импульс `268.33 * 0.8736 = 235.92`, и в воздухе выходит ~58 тактов, высота 34.78 u.
+A second bhop in a row is already lower: with `fuser2 = 635.789429` the impulse is `268.33 * 0.8736 = 235.92`, giving ~58 ticks in the air, an apex of 34.78 u.
 
-#### 2.10.8 Сводка: числа статей против чисел ядра
+#### 2.10.8 Summary: the article numbers against the core numbers
 
-Все проверки — прямой вызов нашего ядра, не пересказ.
+Every check is a direct call into our core, not a retelling.
 
-| Что | Статья | Наше ядро | |
+| What | Article | Our core | |
 |---|---|---|---|
-| `PM_AirAccelerate`: 250 u/s, `u = 90°` | add 30, accel 25, итог 251.25 | 30 / 25 / **251.2469** | ✅ |
-| `PM_Accelerate` оп. 1: 240 + W | 250 | **250.0000** | ✅ |
-| `PM_Accelerate` оп. 2: 240 + W&A | 251.24 | **251.2425** | ✅ |
-| Трение 250 u/s за такт | 240 | **240.0000** | ✅ |
-| 310 u/s после `PM_PreventMega` | 240 | **240.0000** | ✅ |
-| 297.6 u/s после `PM_PreventMega` | без изменений | **297.6000** | ✅ |
-| `fuser2 = 645.79` → ratio | 0.8773 | **0.8773** | ✅ |
-| 297.6 × ratio | 261.08 | **261.0845** | ✅ |
-| Импульс прыжка | 268.3282 | **268.3282** | ✅ |
-| Апекс `v²/2g` | 45 | **45.0000** | ✅ |
-| `right` ⊥ `forward`, PCS левосторонняя | `AngleVectors` = отражение | определитель **−1** | ✅ |
+| `PM_AirAccelerate`: 250 u/s, `u = 90 deg` | add 30, accel 25, result 251.25 | 30 / 25 / **251.2469** | ok |
+| `PM_Accelerate` exp. 1: 240 + W | 250 | **250.0000** | ok |
+| `PM_Accelerate` exp. 2: 240 + W&A | 251.24 | **251.2425** | ok |
+| friction at 250 u/s per tick | 240 | **240.0000** | ok |
+| 310 u/s after `PM_PreventMega` | 240 | **240.0000** | ok |
+| 297.6 u/s after `PM_PreventMega` | unchanged | **297.6000** | ok |
+| `fuser2 = 645.79` -> ratio | 0.8773 | **0.8773** | ok |
+| 297.6 x ratio | 261.08 | **261.0845** | ok |
+| jump impulse | 268.3282 | **268.3282** | ok |
+| apex `v^2/2g` | 45 | **45.0000** | ok |
+| `right` perpendicular to `forward`, PCS left-handed | `AngleVectors` = reflection | determinant **-1** | ok |
 
-#### 2.10.9 Что нашлось при сверке (исправлено)
+#### 2.10.9 What the cross-check found (fixed)
 
-Сверка «числа статьи против кода» нашла **дефект, который не видел ни один тест**: `MovementProfiles.toMoveVars` считал высоту прыжка как
+The "article numbers against the code" comparison found **a defect no test had seen**: `MovementProfiles.toMoveVars` computed jump height as
 
 ```lua
 jumpHeightUnits = JumpVelocityStudsPerSecond^2 / (2 * SvGravityUnits) / STUDS_PER_UNIT
 ```
 
-Деление на `STUDS_PER_UNIT` — это умножение на 13.2, применённое к величине, в которой студу уже возведены в квадрат. Результат: `jumpHeightUnits = 3.409` вместо 45, `jumpVelocity() = 73.85` u/s вместо 268.33 — **прыжок в 3.63 раза слабее**, апекс 0.26 студа вместо 3.41.
+Dividing by `STUDS_PER_UNIT` multiplies by 13.2 a quantity that already has studs squared in it. Result: `jumpHeightUnits = 3.409` instead of 45, `jumpVelocity() = 73.85` u/s instead of 268.33 -- **a jump 3.63 times weaker**, an apex of 0.26 studs instead of 3.41.
 
-Тесты этого не видели, потому что проверка апекса (тест 3) работала на `GoldSrcMovement.defaultVars()`, где `jumpHeightUnits = 45` прописано **руками**, а не выведено из профиля. То есть тест проверял ядро против константы, а не профиль против оригинала.
+The tests did not see it because the apex check (test 3) ran on `GoldSrcMovement.defaultVars()`, where `jumpHeightUnits = 45` is written **by hand**, not derived from the profile. So the test compared the core against a constant instead of the profile against the original.
 
-Исправлено: высота выводится в юнитах (`JumpVelocityStudsPerSecond / STUDS_PER_UNIT)² / (2g)`), и добавлен тест **6f**, который берёт **профиль** и требует и `jumpHeightUnits == 45`, и импульс `268.3282`, и реальный апекс из симуляции, и то же самое для кампании. Тест проверен на старом коде: падает с `profile jump height must be 45 map units: expected 45.0000, got 3.4091`.
+Fixed: the height is derived in units (`(JumpVelocityStudsPerSecond / STUDS_PER_UNIT)^2 / (2g)`), and test **6f** was added, which takes the **profile** and requires `jumpHeightUnits == 45`, the impulse `268.3282`, the real apex from a simulation, and the same for the campaign. The test was checked against the old code: it fails with `profile jump height must be 45 map units: expected 45.0000, got 3.4091`.
 
-Урок записан в раздел 2.3: **свойство, выведенное из константы, надо проверять от источника, а не от удобной копии**.
+The lesson is recorded in section 2.3: **a property derived from a constant must be checked against the source, not against a convenient copy**.
 
-#### 2.10.10 Что из статей нам ещё предстоит
+#### 2.10.10 What is still ahead of us from the articles
 
-Статьи описывают технику, которую наш порт пока не воспроизводит полностью, и это честно записано:
+The articles describe technique our port does not yet reproduce fully, and that is recorded honestly:
 
-| Техника | Что нужно | Состояние |
+| Technique | What is needed | State |
 |---|---|---|
-| **Strafe switching** (точность 1–2 такта) | ввод на 100 Гц уже есть; нужен тайминг переключения, это навык игрока, не код | доступно |
-| **Prefstrafe / prestrafe arc** | `wishdir` при 45° уже корректен (проверено) | доступно |
-| **LongJump 240–259 u** | окно `u` воспроизводится точно; дальность — следствие | доступно |
-| **Bhop с FOG 1–2** | `fuser2`, `PM_PreventMegaBunnyJumping`, `IN_JUMP`-гейт — все есть | доступно |
-| **Doubleduck** (скролл вниз вместо приседа) | требует привязки duck к скроллу на уровне ввода; у нас duck на Ctrl | **не реализовано** |
-| **Stand-up bhop / duck-jump** | присед в воздухе завершается мгновенно (раздел 3.5) | доступно |
-| **HighJump / slide physics** | статьи ещё не прочитаны (следующие в цикле) | **не начато** |
-| **Edgebug / Jumpbug** | статьи ещё не прочитаны | **не начато** |
+| **Strafe switching** (1--2 tick precision) | 100 Hz input already there; the switch timing is a player skill, not code | available |
+| **Prefstrafe / prestrafe arc** | `wishdir` at 45 deg is already correct (checked) | available |
+| **LongJump 240--259 u** | the `u` window is reproduced exactly; distance follows | available |
+| **Bhop with FOG 1--2** | `fuser2`, `PM_PreventMegaBunnyJumping`, the `IN_JUMP` gate -- all present | available |
+| **Doubleduck** (scroll down instead of duck) | needs duck bound to the scroll at the input layer; ours is on Ctrl | **not implemented** |
+| **Stand-up bhop / duck-jump** | ducking in the air completes instantly (section 3.5) | available |
+| **HighJump / slide physics** | the articles are not read yet (next in the cycle) | **not started** |
+| **Edgebug / Jumpbug** | the articles are not read yet | **not started** |
 
-Две последние строки — прямой список того, что надо изучить и реализовать дальше. Пока они не реализованы, **дальность 257+ и slide-ускорение недостижимы**, и это ограничение движка, а не игрока.
+The last two rows are a direct list of what must be studied and implemented next. Until then, **range above 257 and slide acceleration are unreachable**, and that is an engine limit, not a player one.
 
-#### 2.11 Что дамп обязан уметь: уроки живого прогона
+#### 2.11 What the dump must be able to do: lessons from a live run
 
-Живой прогон в Studio (дамп от 08:03:29) дал не столько баги, сколько требования к самому инструменту. Он же их и нарушил.
+A live run in Studio (dump at 08:03:29) produced not so much bugs as requirements for the tool itself. It also broke them.
 
-**2.11.1 Пустой раздел — это тоже баг.** В дампе раздел `ENVIRONMENT` напечатал одну строку вместо девяти, и среди потерянных был `Workspace.Gravity` — первое, что вообще проверяют. Причина: `Lighting.Technology` доступен только `RobloxScript` и бросает исключение из обычного клиентского скрипта, а весь раздел собирался одним `pcall`. Один отказ стирал восемь чужих показаний.
+**2.11.1 An empty section is also a bug.** In that dump the `ENVIRONMENT` section printed one line instead of nine, and among the lost ones was `Workspace.Gravity` -- the first thing anyone checks. The cause: `Lighting.Technology` is available only to `RobloxScript` and throws from an ordinary client script, while the whole section was built in one `pcall`. One failure erased eight other readings.
 
-Правило: **раздел дампа деградирует по полям, а не целиком**. Каждое свойство читается отдельным `pcall`; недоступное печатается как `(restricted)`, а не исчезает. Исправлено, закрыто тестом: суита `PlaceDump` требует не меньше пяти строк и наличие `(restricted)` при запрещённом свойстве, и на старом коде падает.
+The rule: **a dump section degrades per field, not as a whole**. Every property is read in its own `pcall`; an unavailable one prints as `(restricted)` instead of disappearing. Fixed, closed by a test: the `PlaceDump` suite requires at least five lines and the presence of `(restricted)` for a forbidden property, and fails on the old code.
 
-**2.11.2 Дамп должен сравнивать, а не только перечислять.** Он печатал `origin (map units) 46.33` = 3.51 студа и отдельно `body part` на 3.68 студа — расхождение 0.17 студа (2.2 юнита), которое нельзя было увидеть, не сопоставив две строки из разных разделов глазами. Добавлена явная строка `DELTA part - engine` с пометкой `MISMATCH` при расхождении больше 0.02 студа. Если движок и видимая деталь расходятся — это и есть находка, её не надо выводить из трёх чисел.
+**2.11.2 The dump must compare, not just enumerate.** It printed `origin (map units) 46.33` = 3.51 studs and separately `body part` at 3.68 studs -- a 0.17 stud (2.2 unit) discrepancy that could not be seen without matching two lines from different sections by eye. An explicit `DELTA part - engine` line with a `MISMATCH` mark above 0.02 studs was added. If the engine and the visible part disagree, that is the finding, and it should not have to be derived from three numbers.
 
-Замер на текущем коде: `settleToGround` и `step` держат центр ровно на 3.68 студа (ноги 0.9527 над плитой 1.0 — то есть на 0.047 студа внутри неё), и смещения нет. Значение 3.51 из того прогона текущим кодом **не воспроизводится** и относится к старому билду.
+Measurement on the current code: `settleToGround` and `step` hold the centre at exactly 3.68 studs (soles 0.9527 above the 1.0 plate -- that is, 0.047 studs inside it), and there is no offset. The 3.51 value from that run **does not reproduce** on the current code and belongs to an old build.
 
-**2.11.3 Состояние, выключенное, но не сброшенное.** `SetStateEnabled(FallingDown, false)` не выводит гуманоида из состояния, в котором он уже находится. Дамп показывал `state=FallingDown` рядом с `onGround=true`. Контроллеру это не мешает (моторика выключена), но это ложный сигнал в каждом следующем отчёте. Теперь после отключения состояний гуманоид явно переводится в `Running`.
+**2.11.3 State disabled but not reset.** `SetStateEnabled(FallingDown, false)` does not take the humanoid out of a state it is already in. The dump showed `state=FallingDown` next to `onGround=true`. It does not bother the controller (the motors are off), but it is a false signal in every subsequent report. Now, after disabling states, the humanoid is explicitly moved to `Running`.
 
-**2.11.4 Старый билд в Studio — главный источник ложных диагнозов.** В том же дампе `jumpHeightUnits 3.4091` при исправленном значении 45 в `main`, и HUD без строки `Dir`. Признак билда до `2176a57`. Пока место не пересобрано из `main`, любой вывод о прыжке, направлении и клиенте недействителен. **Перед диагностикой всегда сверять `-- movevars` и наличие строки `Dir`.**
+**2.11.4 An old build in Studio is the main source of false diagnoses.** In the same dump `jumpHeightUnits 3.4091` with 45 fixed in `main`, and a HUD without the `Dir` line. That is the signature of a build before `2176a57`. Until the place is rebuilt from `main`, any conclusion about the jump, the direction or the client is invalid. **Before diagnosing, always check `-- movevars` and the presence of the `Dir` line.**
 
-**2.11.5 Что не является нашей ошибкой.** Таймауты `CoreGui`/`CorePackages` (`Rodux.makeThunkMiddleware`, `TopBar`), предупреждения об ассетах `rbxassetid://81504106` и `203785492` — внутренности Roblox и ассеты шаблонного аватара. В разбор не идут.
+**2.11.5 What is not our error.** `CoreGui`/`CorePackages` timeouts (`Rodux.makeThunkMiddleware`, `TopBar`) and asset warnings for `rbxassetid://81504106` and `203785492` are Roblox internals and the default avatar's assets. They do not enter the analysis.
 
 
-#### 2.12 «Телепорт вверх при движении»: спавн внутри плиты
+#### 2.12 "Teleports up on movement": spawning inside the plate
 
-Симптом из плейтеста: стоишь — всё нормально, нажимаешь любую клавишу движения — тело мгновенно подбрасывает вверх.
+Symptom from a play test: stand still and everything is fine, press any movement key and the body is instantly thrown upwards.
 
-Причина в `settleToGround`. Roblox ставит R6-корень на 3.68 студа, а верх `ArenaSpawn` — 1.00 студа, то есть стоячий hull (±36 юнитов = 2.7273 студа) стартует **на 2.9 юнита внутри плиты**. Старая версия видела `startSolid` на трассе вниз, отказывалась что-либо делать и возвращала точку как есть. Дальше:
+The cause is in `settleToGround`. Roblox places the R6 root at 3.68 studs while the top of `ArenaSpawn` is at 1.00 stud, so the standing hull (+/-36 units = 2.7273 studs) starts **2.9 units inside the plate**. The old version saw `startSolid` on the downward trace, refused to do anything and returned the point as it was. Then:
 
-* **стоя на месте** тело не двигалось, потому что без ввода `PM_WalkMove` не выполняется вообще, а `categorize` рапортует `onGround` от пола, который «в пределах досягаемости»;
-* **первая же команда движения** разрешала все 2.9 юнита проникновения за один шаг 10 мс — тело уезжало вверх на **0.2196 студа** при `vz = 0`. Игрок видит ровно это.
+* **standing still** the body did not move, because with no input `PM_WalkMove` does not run at all, and `categorize` reports `onGround` from a floor that is "within reach";
+* **the first movement command** resolved all 2.9 units of penetration in one 10 ms step -- the body moved up by **0.2196 studs** with `vz = 0`. That is exactly what the player sees.
 
-Воспроизведено офлайн на реальной геометрии арены: `3.5100 → 3.7296` за один шаг, `vz` ноль.
+Reproduced offline on the real arena geometry: `3.5100 -> 3.7296` in one step, `vz` zero.
 
-**Исправление.** Перед тем как settle'иться, проверяем `hullFits`. Если hull не помещается — поднимаем его вверх до первой свободной точки и оттуда снова роняем вниз, чтобы он **лёг на поверхность**, а не завис на высоте подъёма. Это ровно тот приём, что уже применяется в `PM_UnDuck` для приседа (раздел 3.5), и по той же причине: присевший игрок на полу всегда чуть-чуть внутри него. После фикса ноги встают на `1.0024` (плита 1.0000), и любой шаг движения держит `oz` неизменным.
+**Fix.** Before settling, check `hullFits`. If the hull does not fit, raise it to the first free point and drop it from there again, so it **lands on the surface** instead of hanging at the height of the lift. This is exactly the trick already used in `PM_UnDuck` for ducking (section 3.5), and for the same reason: a ducked player on the floor is always slightly inside it. After the fix the soles stand at `1.0024` (plate 1.0000), and any movement step keeps `oz` unchanged.
 
-Правило на будущее: **если позиция пришла из чужой системы (Roblox-спавн, телепорт, respawn), её нельзя принимать как валидную — её надо проверить на пересечение и разрешить.** `startSolid` — это не «оставить как есть», это «здесь надо выталкивать».
+A rule for the future: **if a position comes from another system (Roblox spawn, teleport, respawn), it cannot be accepted as valid -- it must be checked for overlap and resolved.** `startSolid` is not "leave it as is", it is "this needs pushing out".
 
-Тест 6d-2 воспроизводит арену с плитой, требует ноги на плите (`±0.02`) и требует, чтобы десять шагов ходьбы не изменили `oz`. На старом коде падает: `settling must put the soles ON the plate, not inside it: expected 1.0000, got 0.9527`.
+Test 6d-2 reproduces the arena with the plate, requires the soles on the plate (`+/-0.02`) and requires ten walking steps not to change `oz`. On the old code it fails: `settling must put the soles ON the plate, not inside it: expected 1.0000, got 0.9527`.
 
-#### 2.13 «Кидает высоко вверх при движении»: два интегратора на одном теле
+#### 2.13 "Thrown high up on movement": two integrators on one body
 
-Симптом: игрок трогает клавишу движения — его швыряет высоко в воздух, взаимодействовать ни с чем нельзя.
+Symptom: the player touches a movement key -- and is thrown high into the air, nothing can be interacted with.
 
-**Причина — не в физике движения, а во владении телом.** `SinglePartBody` создавала тело с `Anchored = false` и `CanCollide = true`. Это значит, что решатель Roblox интегрировал деталь на 240 Гц между нашими записями на 100 Гц, разрешал её контакты самостоятельно и выдавал импульс выталкивания из перекрытия. Наш контроллер писал `CFrame` и `AssemblyLinearVelocity` — и попадал в цикл: физика выталкивает вверх, контроллер телепортирует назад, физика снова выталкивает.
+**The cause is not the movement physics but the ownership of the body.** `SinglePartBody` created the body with `Anchored = false` and `CanCollide = true`. That means the Roblox solver integrated the part at 240 Hz between our 100 Hz writes, resolved its contacts itself, and produced a push-out impulse from the overlap. Our controller wrote `CFrame` and `AssemblyLinearVelocity` -- and landed in a loop: physics pushes up, the controller teleports back, physics pushes again.
 
-Строка 688 этого же ТЗ уже говорит: **«Roblox не интегрирует движение игрока»**. Код ей противоречил.
+Line 688 of this very spec already says: **"Roblox does not integrate the player's movement"**. The code contradicted it.
 
-`Humanoid.EvaluateStateMachine = false` **не выключает решатель**. Он выключает гуманоида: его силы, сенсоры пола/лестниц, автопереключение `CanCollide` и переходы состояний. Сама деталь остаётся физической, пока её не заанкорят.
+`Humanoid.EvaluateStateMachine = false` **does not disable the solver**. It disables the humanoid: its forces, floor/ladder sensors, automatic `CanCollide` switching and state transitions. The part itself stays physical until it is anchored.
 
-**Исправление.** Тело — `Anchored = true`, `CanCollide = false`, `Massless = true`. Тогда:
+**Fix.** The body is `Anchored = true`, `CanCollide = false`, `Massless = true`. Then:
 
-* позицией владеет **только** `GoldSrcController`, пишущий результат `GoldSrcPlayerMove.step`;
-* столкновения с миром определяет `WorldCollisionAdapter` + `CollisionWorld`, а не решатель;
-* запись `AssemblyLinearVelocity` убрана: у заякоренной детали она инертна и создаёт ложное впечатление, что двигает тело.
+* the position is owned **only** by `GoldSrcController`, writing the result of `GoldSrcPlayerMove.step`;
+* collisions with the world are decided by `WorldCollisionAdapter` + `CollisionWorld`, not by the solver;
+* the `AssemblyLinearVelocity` write is gone: on an anchored part it is inert and creates the false impression of moving the body.
 
-**Самопроверка перевёрнута.** Раньше она требовала `unanchored` и `CanCollide = true` — то есть **защищала баг**. Теперь она требует обратного, и `check_project_structure` пиннит исходник: `body.Anchored = true`, нигде не `false`, `body.CanCollide = false`, и самопроверка ловит `NOT anchored`. Проверено: при возврате `Anchored = false` падают два инварианта.
+**The self-check was inverted.** It used to require `unanchored` and `CanCollide = true` -- that is, it **defended the bug**. Now it requires the opposite, and `check_project_structure` pins the source: `body.Anchored = true`, never `false`, `body.CanCollide = false`, and the self-check catches `NOT anchored`. Checked: restoring `Anchored = false` fails two invariants.
 
-**Осторожно на будущее.** Если телу когда-нибудь понадобится быть физическим (рэгдолл, сиденье транспорта), то `Anchored = false` придётся вернуть **вместе с** записью скорости и с отказом от прямого владения позицией. По отдельности это снова даст два интегратора.
+**Careful in the future.** If the body ever needs to be physical (ragdoll, a vehicle seat), then `Anchored = false` has to come back **together with** the velocity write and **without** direct ownership of the position. Separately, that is two integrators again.
 
-#### 2.14 StreamingEnabled: клиентский `workspace` — это подмножество, а не карта
+#### 2.14 StreamingEnabled: the client's `workspace` is a subset, not the map
 
-**Симптом:** игрока швыряет вверх при движении, во что-либо попасть невозможно; не помогает ни один фикс физики.
+**Symptom:** the player is thrown upwards on movement, nothing can be hit; no physics fix helps.
 
-**Причина** — не в физике. В плейсе `StreamingEnabled = true`, `StreamingMinRadius = 64` при арене 180×180. Документация Roblox говорит прямо:
+**The cause is not physics.** In the place `StreamingEnabled = true`, `StreamingMinRadius = 64` with a 180x180 arena. The Roblox documentation says it plainly:
 
-* «`GetChildren()` и `GetDescendants()` на клиенте возвращают **только** загруженное подмножество»;
-* «части вдали от игрока могут **не существовать** на клиенте».
+* "`GetChildren()` and `GetDescendants()` on the client return **only** the loaded subset";
+* "parts away from the player may **not exist** on the client".
 
-`WorldCollisionAdapter.refresh()` строил мир из `workspace:GetDescendants()` **один раз** при спавне. Дамп это и напечатал: `boxes 33`, тогда как в арене **44** коллайдерных части. Снапшот оказался неполным и, что хуже, **замороженным** — обновления не было никогда.
+`WorldCollisionAdapter.refresh()` built the world from `workspace:GetDescendants()` **once** at spawn. The dump printed exactly that: `boxes 33`, while the arena had **44** collidable parts. The snapshot was not only incomplete but, worse, **frozen** -- there was never an update.
 
-Дальше цепочка: `settleToGround` работал по миру, в котором могло не быть спавн-плиты; тело осталось на 3.51 студа, то есть на **2.87 юнита внутри плиты**; каждый шаг снова разрешал это проникновение — игрока выталкивало, горизонтально двигаться он не мог.
+The chain follows: `settleToGround` worked on a world that might not contain the spawn plate; the body stayed at 3.51 studs, i.e. **2.87 units inside the plate**; every step resolved that penetration again -- the player was pushed out and could not move horizontally.
 
-**Исправление (два уровня):**
+**Fix (two levels):**
 
-1. `WorldCollisionAdapter.WireStreamingRefresh(debounce, onRefreshed)` — перестраивает мир по `workspace.DescendantAdded` с дебаунсом 0.25 с. Стриминг приходит пачками, поэтому пересборка не на каждую часть.
-2. `GoldSrcController._resettleAfterStream()` — после каждого обновления мира повторяет `settleToGround`. Гварды: не в приседе, не в переходе приседа; и главное — если `hullFits` ложно (тело **внутри** геометрии), settle выполняется **даже при `onGround == true`**. Ждать «чистого» состояния земли было ошибкой: вкопанный hull рапортует `onGround` именно потому, что пол в пределах досягаемости.
+1. `WorldCollisionAdapter.WireStreamingRefresh(debounce, onRefreshed)` -- rebuilds the world on `workspace.DescendantAdded` with a 0.25 s debounce. Streaming arrives in batches, so the rebuild is not per part.
+2. `GoldSrcController._resettleAfterStream()` -- after every world update it repeats `settleToGround`. Guards: not while ducking, not during a duck transition; and, crucially, if `hullFits` is false (the body is **inside** geometry), settle runs **even when `onGround == true`**. Waiting for a "clean" ground state was the mistake: a buried hull reports `onGround` precisely because a floor is within reach.
 
-**Диагностика.** Дамп теперь печатает `streamed-in collidable` и `StreamingEnabled`, чтобы разница между «мир неполный» и «мир полный» была видна сразу, а не выводилась из `boxes`.
+**Diagnostics.** The dump now prints `streamed-in collidable` and `StreamingEnabled`, so the difference between "the world is incomplete" and "the world is complete" is visible at once instead of derived from `boxes`.
 
-**Тест 6d-3.** Пустой мир не должен ничего двигать; а когда плита «подгружается», ноги обязаны встать на неё (`±0.02`). На старом коде падает: `settling must put the soles ON the plate, not inside it: expected 1.0000, got 0.9527`.
+**Test 6d-3.** An empty world must not move anything; and when the plate "streams in", the soles must land on it (`+/-0.02`). On the old code it fails: `settling must put the soles ON the plate, not inside it: expected 1.0000, got 0.9527`.
 
-**Правило на будущее.** Любой клиентский код, который перечисляет `workspace`, обязан считаться с тем, что список неполный и меняется. Если это влияет на физику — нужен либо серверный источник, либо подписка на стрим, либо `ModelStreamingMode = Persistent` на критичной геометрии (спавн, пол арены).
+**A rule for the future.** Any client code that enumerates `workspace` must assume the list is incomplete and changes. If that affects physics, you need either a server-side source, or a subscription to streaming, or `ModelStreamingMode = Persistent` on the critical geometry (spawn, arena floor).
 
-#### 2.15 Почему «всё ещё кидает»: гонка инициализации, а не стрим
+#### 2.15 Why it was "still thrown": an initialisation race, not streaming
 
-После того как мир научился обновляться по стриму, дамп всё равно показал `engine origin Y 3.5100` — тело на 2.87 юнита внутри плиты. Значит `settleToGround` **не выполнялся вообще**: если бы выполнялся, он бы поднял hull (проверено: `hullFits` при перекрытии даёт `false`, unstick срабатывает).
+After the world learned to update on streaming, the dump still showed `engine origin Y 3.5100` -- the body 2.87 units inside the plate. So `settleToGround` **did not run at all**: had it run, it would have raised the hull (checked: `hullFits` returns `false` on an overlap, the unstick fires).
 
-Единственное объяснение — на момент `AttachCharacter` спавн-плиты **не было на клиенте**. Арена строится сервером (`TestArenaBuilder`) и реплицируется асинхронно, а клиент строит `CollisionWorld` немедленно при спавне. Обновление по `DescendantAdded` это лечит, но **не в тот же кадр**: первый шаг успевает отработать по пустому миру.
+The only explanation is that at `AttachCharacter` the spawn plate **was not on the client**. The arena is built by the server (`TestArenaBuilder`) and replicates asynchronously, while the client builds its `CollisionWorld` immediately at spawn. The `DescendantAdded` update cures that, but **not in the same frame**: the first step runs against an empty world.
 
-Отсюда три независимых средства, и все три нужны:
+Hence three independent measures, and all three are needed:
 
-**2.15.1 `ModelStreamingMode = Persistent` на арене.** Арена стала `Model`, а не `Folder` (`ModelStreamingMode` есть только у `Model`). `Persistent` означает: сервер отправляет арену целиком **до спавна игрока** и никогда не выгружает. Гонка исчезает в принципе, а не маскируется. Комментарий в коде объясняет, почему это не «оптимизация», а гарантия.
+**2.15.1 `ModelStreamingMode = Persistent` on the arena.** The arena became a `Model` rather than a `Folder` (`ModelStreamingMode` exists only on `Model`). `Persistent` means: the server sends the whole arena **before the player spawns** and never unloads it. The race disappears in principle instead of being masked. The comment in the code explains why this is a guarantee, not an "optimisation".
 
-**2.15.2 Выталкивание каждый кадр.** `_resettleAfterStream()` вызывается не только по событию стрима, но и каждый кадр в `_onPreSimulation`. Он задаёт единственный вопрос: помещается ли hull? Если нет — поднимает. Стоит один трейс на кадр в здоровом состоянии (`hullFits` выходит на первом же боксе). Смысл: не рассуждать о том, **когда** мир станет правильным, а проверять результат.
+**2.15.2 Push-out every frame.** `_resettleAfterStream()` is called not only on a streaming event but every frame in `_onPreSimulation`. It asks one question: does the hull fit? If not, it raises it. It costs one trace per frame in a healthy state (`hullFits` exits on the first box). The point is not to reason about **when** the world becomes correct but to check the result.
 
-**2.15.3 Работает и при `onGround = true`.** Вкопанный hull рапортует `onGround` именно потому, что пол в пределах досягаемости. Ждать «чистого» состояния земли — и есть та ошибка, из-за которой баг жил неделями.
+**2.15.3 It works with `onGround = true`.** A buried hull reports `onGround` precisely because a floor is within reach. Waiting for a "clean" ground state is the mistake that kept the bug alive for weeks.
 
-**2.15.4 Самопроверка пропускала утопленное тело.** Дамп печатал:
+**2.15.4 The self-check skipped a sunken body.** The dump printed:
 
 ```
 [OK]   camera is inside the body (eye 5.63, body centre 3.51, top 6.24, soles 0.78, hovering -0.22 above the floor)
 ```
 
-Тело **на 0.22 студа внутри плиты**, и это `[OK]`, и весь отчёт — `ALL GOOD`. Проверка умела падать только на `hover > 0.5`, то есть только на «висит выше». Проверка, которая не может упасть в том режиме отказа, ради которого существует, **хуже отсутствия проверки**. Теперь падают оба направления: `hover > 0.5` (не разрешается трасса земли) и `hover < -0.05` (hull не был вытащен, тело вкопанo).
+The body is **0.22 studs inside the plate**, and that is `[OK]`, and the whole report is `ALL GOOD`. The check could only fail on `hover > 0.5`, i.e. only on "hangs above". A check that cannot fail in the failure mode it exists for is **worse than no check**. Now both directions fail: `hover > 0.5` (the ground trace is not resolving) and `hover < -0.05` (the hull was not pulled out, the body is buried).
 
-Плюс новая проверка «арена Persistent» в самопроверке: либо гарантия геометрии есть, либо её нет — это должно читаться в каждом отчёте одной строкой.
+Plus a new "the arena is Persistent" check in the self-check: either the geometry guarantee exists or it does not, and that should read in every report in one line.
 
-**Тесты.** 6d-3 (пустой мир не двигает hull; после подгрузки плиты ноги встают на неё) и 6d-4 (утопленное тело классифицируется как утопленное, а не как `[OK]`, и умеет вылезти). Оба падают на старом коде.
+**Tests.** 6d-3 (an empty world does not move the hull; after the plate streams in the soles land on it) and 6d-4 (a sunken body is classified as sunken rather than `[OK]`, and can climb out). Both fail on the old code.
 
-**Урок.** Диагностика, которая рапортует `ALL GOOD` при сломанном состоянии, дороже бага: она снимает подозрение с того места, где он есть.
+**Lesson.** Diagnostics that report `ALL GOOD` on a broken state cost more than the bug: they remove suspicion from the place where it is.
 
-#### 2.16 Terrain: одна деталь, отравившая весь коллайдер
+#### 2.16 Terrain: one part that poisoned the whole collider
 
-**Симптом:** тело стоит внутри спавн-плиты, каждый шаг разрешает проникновение, игрока выбрасывает вверх, взаимодействовать нельзя. Пять прогонов подряд.
+**Symptom:** the body stands inside the spawn plate, every step resolves the penetration, the player is thrown upwards, nothing can be interacted with. Five runs in a row.
 
-**Причина найдена по числу из дампа:** `streamed-in collidable 47`, а частей в арене 46. Сорок седьмая — **`Terrain`**: `2044 × 252 × 2044` студа, `anchored=Y`, `CanCollide=Y`. Он наследуется от `BasePart`, поэтому `WorldCollisionAdapter` принимал его как обычную деталь и превращал в **один** axis-aligned бокс:
+**The cause was found from one number in the dump:** `streamed-in collidable 47` while the arena had 46 parts. The forty-seventh was **`Terrain`**: `2044 x 252 x 2044` studs, `anchored=Y`, `CanCollide=Y`. It inherits from `BasePart`, so `WorldCollisionAdapter` accepted it as an ordinary part and turned it into **one** axis-aligned box:
 
 ```
-Terrain в юнитах: x ±1663, y ±1663, z −1663..+1663
+Terrain in units: x +/-1663, y +/-1663, z -1663..+1663
 ```
 
-То есть этот бокс содержит **всю игровую зону по вертикали, всегда**. Отсюда:
+That is, this box contains **the entire play area vertically, always**. Hence:
 
-* любая трасса изнутри него даёт `startSolid = true`;
-* `hullFits` возвращает `false` **в любой точке арены**;
-* unstick-цикл в `settleToGround` поднимает hull на 1, 2, 4 … 64 юнита — и **нигде** не находит свободного места;
-* функция молча возвращает точку как есть → `3.5100`, ровно как в дампе.
+* any trace from inside it gives `startSolid = true`;
+* `hullFits` returns `false` **at any point in the arena**;
+* the unstick loop in `settleToGround` raises the hull by 1, 2, 4 ... 64 units and finds free space **nowhere**;
+* the function silently returns the point as it was -> `3.5100`, exactly as in the dump.
 
-Физика всё это время была правильной. **Отрава была в мире, который ей дали.**
+The physics was correct all along. **The poison was in the world it was given.**
 
-**Исправление.**
+**Fix.**
 
-1. `WorldCollisionAdapter` пропускает `Terrain` **по классу** и запоминает `_skippedTerrain`. Проверка `IsA("BasePart")` сама по себе недостаточна — Terrain от неё наследуется.
-2. `settleToGroundDiagnose` возвращает `(позиция, причина)`: `ok`, `no-geometry`, `degenerate`. Молчаливый отказ и был тем, что стоило пяти прогонов: «ничего не сделал» и «сделал успешно» печатались одинаково.
-3. Самопроверка требует «Terrain is excluded from the collision world».
-4. Дамп печатает `Terrain skipped`, `settle at spawn`, `settle last frame` и сводный **`verdict`**: `ok` / `DEGENERATE` / `INCOMPLETE` / `EMPTY` / `TERRAIN PRESENT`.
+1. `WorldCollisionAdapter` skips `Terrain` **by class** and remembers `_skippedTerrain`. An `IsA("BasePart")` test alone is not enough -- Terrain inherits it.
+2. `settleToGroundDiagnose` returns `(position, reason)`: `ok`, `no-geometry`, `degenerate`. The silent refusal is what cost five runs: "did nothing" and "did it successfully" printed the same.
+3. The self-check requires "Terrain is excluded from the collision world".
+4. The dump prints `Terrain skipped`, `settle at spawn`, `settle last frame` and a combined **`verdict`**: `ok` / `DEGENERATE` / `INCOMPLETE` / `EMPTY` / `TERRAIN PRESENT`.
 
-**Чего делать НЕЛЬЗЯ.** Первая идея была «отбрасывать боксы больше N юнитов». Она неверна в обе стороны: законный пол в тестах — 16000 юнитов шириной, законный каменный потолок — 164 юнита толщиной; отбросив их, ломаешь настоящие карты. Ядовитость бокса — свойство **hull внутри него на любой высоте**, а не размера. Поэтому эвристики по размеру в `CollisionWorld` нет, а исключение сделано там, где известны инстансы, — в адаптере, **по классу**.
+**What must NOT be done.** The first idea was "drop boxes larger than N units". It is wrong in both directions: a legitimate floor in the tests is 16000 units wide, a legitimate stone ceiling is 164 units thick; dropping them breaks real maps. A box is poisonous because of **a hull inside it at any height**, not because of its size. So there is no size heuristic in `CollisionWorld`; the exclusion happens where the instances are known -- in the adapter, **by class**.
 
-**Тест 6d-5** воспроизводит отравленный мир (`degenerate`, позиция не меняется), здоровый мир (`ok`, ноги на плите) и пустой (`no-geometry`). Плюс инвариант в `check_project_structure`, который падает, если исключение Terrain убрать.
+**Test 6d-5** reproduces a poisoned world (`degenerate`, the position does not change), a healthy world (`ok`, soles on the plate) and an empty one (`no-geometry`). Plus an invariant in `check_project_structure` that fails if the Terrain exclusion is removed.
 
-**Урок.** Диагностика обязана печатать **вердикт**, а не только числа. `boxes 43` и `streamed-in 47` по отдельности выглядят нормально; вместе — это приговор.
+**Lesson.** Diagnostics must print a **verdict**, not just numbers. `boxes 43` and `streamed-in 47` each look fine; together they are a sentence.
 
-#### 2.17 Побочный эффект: четыре детали арены не имеют коллизии
+#### 2.17 A side effect: four parts of the arena have no collision
 
-После фикса Terrain физика подтверждена дампом (`hovering 0.00`, `DELTA +0.0000`, `settle ok`). Тот же дамп показал: `boxes 42`, `converted 42`, `skipped 4`, `streamed-in 46`.
+After the Terrain fix the physics was confirmed by a dump (`hovering 0.00`, `DELTA +0.0000`, `settle ok`). The same dump showed: `boxes 42`, `converted 42`, `skipped 4`, `streamed-in 46`.
 
-**42 + 4 = 46 — мир полон.** Но четыре отброшенные детали — это не декор:
+**42 + 4 = 46 -- the world is complete.** But four skipped parts are not decoration:
 
-| деталь | поворот | зачем собрана |
+| part | rotation | why it was built |
 |---|---|---|
-| `AngledWallA` | yaw +45° | «wall-sliding and corner checks» |
-| `AngledWallB` | yaw −45° | то же, с другой стороны |
-| `LedgeRamp` | roll 18.5° | подъём на уступ |
-| `SurfRamp` | pitch 45° | **surf** |
+| `AngledWallA` | yaw +45 deg | "wall-sliding and corner checks" |
+| `AngledWallB` | yaw -45 deg | the same, on the other side |
+| `LedgeRamp` | roll 18.5 deg | a way up to the ledge |
+| `SurfRamp` | pitch 45 deg | **surf** |
 
-`CollisionWorld` хранит только axis-aligned боксы, поэтому `partToBox` вызывает `isAxisAligned`, получает `nil` и **выбрасывает деталь**. Проверено численно на матрицах поворота:
+`CollisionWorld` keeps only axis-aligned boxes, so `partToBox` calls `isAxisAligned`, gets `nil` and **drops the part**. Checked numerically on the rotation matrices:
 
 ```
-AngledWallA/B  rightX=0.7071 rightZ=0.7071  -> не AABB
-LedgeRamp      up.Y=0.9298                  -> не AABB
-SurfRamp       up.Y=0.7071                  -> не AABB
-Floor          up.Y=1.0000 rightX=1.0000    -> принимается
+AngledWallA/B  rightX=0.7071 rightZ=0.7071  -> not AABB
+LedgeRamp      up.Y=0.9298                  -> not AABB
+SurfRamp       up.Y=0.7071                  -> not AABB
+Floor          up.Y=1.0000 rightX=1.0000    -> accepted
 ```
 
-**Следствие:** сквозь обе наклонные стены можно пройти, уступ не имеет рампы, surf-склон не существует. Профиль `CS_PARKOUR_SURF` при этом уже есть в `MovementProfiles`, то есть механика заявлена, но её не на чем проверить.
+**Consequence:** both slanted walls can be walked through, the ledge has no ramp, the surf slope does not exist. And `CS_PARKOUR_SURF` already exists in `MovementProfiles`, so the mechanic is declared with nothing to test it on.
 
-Это **не регресс** — так было с самого начала, пункт 7 в 2.4 до сих пор формулировал пропуск как желаемое поведение. Но после того как основная физика заработала, пропуск стал ограничением: часть собранной арены не существует.
+This is **not a regression** -- it was like that from the start, and item 7 in 2.4 still phrased the skip as desired behaviour. But once the main physics worked, the skip became a limitation: part of the built arena does not exist.
 
-**Как закрывать (нужно решение, не сделано):**
+**How to close it (a decision is needed, not done):**
 
-1. **Осевые аппроксимации** для наклонного декора — дёшево, но врёт геометрически, и surf на этом не сделать.
-2. **Convex-свип на плоскостях** — правильный путь: `sweepBox` уже возвращает нормаль, а `flyMove` умеет клипать скорость по произвольной плоскости, так что механика surf заработает сама. Это переписывание ядра трассировки и отдельный цикл тестов.
-3. **Пока не сделано — честный дамп.** Вердикт больше не говорит `INCOMPLETE` (это была **ложная тревога**: 42 коробки + 4 пропуска = 46, всё учтено), а называет детали по именам: `not solid: AngledWallA, AngledWallB, LedgeRamp, SurfRamp`.
+1. **Axis-aligned approximations** for the slanted decoration -- cheap, but geometrically a lie, and surf cannot be built on it.
+2. **A convex sweep on planes** -- the right way: `sweepBox` already returns a normal, and `flyMove` can clip velocity against an arbitrary plane, so the surf mechanic would start working by itself. That is a rewrite of the trace core and a separate test cycle.
+3. **Until that is done -- an honest dump.** The verdict no longer says `INCOMPLETE` (that was a **false alarm**: 42 boxes + 4 skips = 46, everything accounted for) and instead names the parts: `not solid: AngledWallA, AngledWallB, LedgeRamp, SurfRamp`.
 
-#### 2.18 Журнал действий: дамп теперь отвечает «почему», а не только «где»
+#### 2.18 The action log: the dump now answers "why", not just "where"
 
-Все прошлые секции дампа — **снимок**. Он не отличает игрока, который стоял, от того, который пробежал, прыгнул и приземлился секунду назад. Поэтому каждый отчёт о плейтесте приходилось реконструировать догадками, и это стоило пяти прогонов.
+Every previous dump section is a **snapshot**. It cannot tell a player who stood still from one who ran, jumped and landed a second ago. So every play-test report had to be reconstructed by guesswork, and that cost five runs.
 
-Новый модуль `src/shared/diagnostics/ActionLog.luau` пишет **что игрок делал**, в порядке:
+The new module `src/shared/diagnostics/ActionLog.luau` records **what the player did**, in order:
 
-| событие | что записывается |
+| event | what is recorded |
 |---|---|
-| `key` | только **смена** клавиши: `W down`, `SPACE down + CTRL down`. Удержание не пишется — это один факт, а не сто |
-| `jump` | тик, **импульс, который применил движок** (`state.vz` после `PM_Jump`, с учётом `PM_PreventMegaBunnyJumping`), скорость на разбеге, bhop ли это |
-| `land` | **высота падения**, выведенная из точки отрыва, и время в воздухе в тиках |
-| `look` | смещение мыши в пикселях и пересчёт в градусы, **раз на кадр**, а не на шаг |
-| `pos` | сэмпл позиции каждые 10 тиков (10 Гц) |
+| `key` | only a **change** of a key: `W down`, `SPACE down + CTRL down`. Holding is not written -- that is one fact, not a hundred |
+| `jump` | the tick, **the impulse the engine applied** (`state.vz` after `PM_Jump`, including `PM_PreventMegaBunnyJumping`), the speed at the run-up, whether it was a bhop |
+| `land` | the **fall height** derived from the point of take-off, and the air time in ticks |
+| `look` | mouse displacement in pixels and its conversion to degrees, **once per frame**, not per step |
+| `pos` | a position sample every 10 ticks (10 Hz) |
 
-**Время — в тиках симуляции, не в кадрах.** Кадр содержит 0–8 шагов, поэтому метка времени в кадрах несравнима между сессией на 17 FPS и на 60. Тик — часы самого движка, 100 в секунду.
+**Time is in simulation ticks, not frames.** A frame holds 0--8 steps, so a timestamp in frames is not comparable between a session at 17 FPS and one at 60. The tick is the engine's own clock, 100 per second.
 
-**Кольцевой буфер на 512 записей.** Плейтест идёт часами; неограниченный журнал — утечка памяти. Ценность имеют последние секунды перед отчётом, а не первые.
+**A 512-entry ring buffer.** A play test runs for hours; an unbounded log is a memory leak. The value is in the last seconds before the report, not the first.
 
-Дамп печатает секцию `ACTIONS` **последними 60 записями** — то есть примерно две секунды игры с учётом смен ввода.
+The dump prints the `ACTIONS` section as the **last 60 entries** -- roughly two seconds of play including input changes.
 
-**Два бага, пойманных при написании, оба стоили бы плейтеста:**
+**Two bugs caught while writing it, either of which would have cost a play test:**
 
-1. **Забыт `ActionLog.__index = ActionLog`.** `setmetatable({}, ActionLog)` делает таблицу метатаблицей, но Lua ищет отсутствующие ключи только через `__index`. Без строки **каждый** вызов метода падал бы в рантайме на первом же кадре, а компилятор молчал бы: аннотация типа утверждала, что метод есть. Поймано тестом, закреплено структурным инвариантом.
-2. **`_airStartY = pos[3]`** — это Z, а высота в `pos[2]`. Каждое приземление печатало `fell 0.00 studs`: правдоподобное число, измеряющее не ту ось. Поймано тем же набором тестов.
+1. **A missing `ActionLog.__index = ActionLog`.** `setmetatable({}, ActionLog)` makes the table the metatable, but Lua only looks up missing keys through `__index`. Without that line **every** method call would have failed at runtime on the first frame, and the compiler would have stayed silent: the type annotation claimed the method exists. Caught by a test, pinned by a structural invariant.
+2. **`_airStartY = pos[3]`** -- that is Z, while height is `pos[2]`. Every landing printed `fell 0.00 studs`: a plausible number measuring the wrong axis. Caught by the same suite.
 
-Оба случая — одна и та же категория: **код, который выглядит правильным и молчит, когда ошибается**.
+Both cases are the same category: **code that looks right and goes quiet when it is wrong**.
 
-#### 2.18.1 Почему журнал печатает раз в 10 секунд, а не каждое действие
+#### 2.18.1 Why the log prints once every 10 seconds rather than per action
 
-Официальный гайд Roblox по оптимизации формулирует прямо:
+The official Roblox optimisation guide states it plainly:
 
 > printing text in console is slow... avoid using `print()` and `warn()` for the published versions of your game, reserve them only for Studio... lower end devices will have trouble with `print()` spam.
 
-Плюс подтверждённый командой Roblox баг: повторный `print()` течёт по памяти, GC не спешит освобождать — исправлено только в апреле 2026, то есть на старых сборках хуже.
+Plus a bug confirmed by the Roblox team: repeated `print()` leaks memory, the GC is in no hurry -- fixed only in April 2026, so older builds are worse.
 
-Практики логирования (OpenTelemetry, rate limiting) добавляют три правила, которые здесь и применены:
+Logging practice (OpenTelemetry, rate limiting) adds three rules, which are applied here:
 
-1. **Severity-based sampling.** Ошибки не отбрасываются никогда. Журнал действий — это `info`, его можно сэмплировать агрегацией.
-2. **Aggregation, а не silent suppression.** «Молча терять нельзя» — поэтому сводка печатается, просто редко.
-3. **Окно под скорость реакции человека.** 10–30 с — норма; взято 10.
+1. **Severity-based sampling.** Errors are never dropped. The action log is `info`, and it can be sampled by aggregation.
+2. **Aggregation, not silent suppression.** "Silently losing data is not allowed" -- so a summary is printed, just rarely.
+3. **A window matched to human reaction time.** 10--30 s is normal; 10 was chosen.
 
-**Как устроено.** Контроллер пишет в кольцо молча. Раз в кадр он спрашивает `TakeSummary()`, и та возвращает `nil`, пока не прошло 1000 тиков — то есть в обычном случае это вычитание и сравнение. Строка печатается **только если в окне что-то произошло**:
+**How it works.** The controller writes into the ring silently. Once per frame it asks `TakeSummary()`, which returns `nil` until 1000 ticks have passed -- so in the normal case it is a subtraction and a comparison. The line is printed **only if something happened in the window**:
 
 ```
 [godlike act] 10s  |  moved 187 studs  |  max 18.9 studs/s  |  3 jumps (1 bhop)  |  2 lands  |  0.6s air  |  mouse 408 px
 ```
 
-Простой в 30 секунд — **ноль строк**. Это проверено тестом: он падает, если убрать условие `didSomething`.
+Thirty seconds of idling is **zero lines**. That is checked by a test: it fails if the `didSomething` condition is removed.
 
-**Ничего не теряется.** Сводка — дайджест; детали остаются в кольце на 512 записей и попадают в дамп секцией `ACTIONS`.
+**Nothing is lost.** The summary is a digest; the details stay in the 512-entry ring and reach the dump as the `ACTIONS` section.
 
-**Тег фиксированный и короткий** (`[godlike act]`), чтобы фильтр Output находил или прятал всё одним кликом.
+**The tag is fixed and short** (`[godlike act]`) so the Output filter can find or hide everything in one click.
 
-**Модуль не печатает сам.** `ActionLog` не содержит ни одного `print` — это проверяется структурным инвариантом. Печатает модуль `Diagnostics` через колбэк. Причина простая: модуль, который печатает, невозможно тестировать на тишину.
+**The module does not print itself.** `ActionLog` contains not a single `print` -- checked by a structural invariant. Printing is done by the `Diagnostics` module through a callback. The reason is simple: a module that prints cannot be tested for silence.
 
-#### 2.18.2 Первый прогон в Studio: числа, которые не могли быть правдой
+#### 2.18.2 The first run in Studio: numbers that could not be true
 
-Журнал вышел в Studio и сразу оправдал себя — но не так, как задумано. Первые строки:
+The log reached Studio and justified itself immediately -- just not the way it was meant to. The first lines:
 
 ```
 [godlike act] 10s | moved 47 studs | max 1.5 studs/s | 2 lands | 5.8s air | mouse 1670 px | still 74%
@@ -637,109 +637,107 @@ Floor          up.Y=1.0000 rightX=1.0000    -> принимается
 [godlike act] 10s | moved 109 studs | max 1.7 studs/s | 10 lands | 855.1s air | mouse 2780 px
 ```
 
-**`84.3s air` внутри 10-секундного окна.** Это невозможно, и именно поэтому число полезно: его видно сразу, без похода в дамп. Причин оказалось четыре, и все — про измерение, не про физику.
+**`84.3s air` inside a 10-second window.** That is impossible, and that is exactly why the number is useful: it is visible at once, without a dump. There were four causes, all about measurement, none about physics.
 
-1. **Воздух считался на приземлении** как `tick - _airStartTick`. Падение с уступа не начинается с прыжка, поэтому старт оставался на тике 0 — и каждое приземление записывало в счёт **весь тик сессии**. Отсюда рост от окна к окну: 84 → 465 → 855. Правильно — считать каждый шаг, где `onGround == false`, **до** гейта сэмплирования. Тогда число ограничено окном по построению: 10-секундное окно физически не может показать больше 10 секунд воздуха.
+1. **Air was counted at landing** as `tick - _airStartTick`. Walking off a ledge does not start with a jump, so the start stayed at tick 0 -- and every landing added **the whole session tick** to the total. Hence the growth from window to window: 84 -> 465 -> 855. The right way is to count every step where `onGround == false`, **before** the sampling gate. Then the number is bounded by the window by construction: a 10-second window physically cannot show more than 10 seconds of air.
 
-2. **`moved` включал телепорт на респавн.** Отсюда пары, невозможные арифметически: `moved 140 studs` при `max 1.5 studs/s` — это ~40 студов ходьбы и ~100 студов переноса. Между двумя сэмплами (10 тиков) ноги не могут пройти больше ~15 студов даже на скорости 2000 u/s, поэтому всё сверх 60 — телепорт. Теперь он **сообщается** (`1 respawn`), а не вычитается молча: неверное число меньшее зло, чем потерянный факт.
+2. **`moved` included the respawn teleport.** Hence pairs that cannot both be true: `moved 140 studs` with `max 1.5 studs/s` -- that is ~40 studs of walking and ~100 of a transfer. Between two samples (10 ticks) the feet cannot cover more than ~15 studs even at 2000 u/s, so anything above 60 is a teleport. Now it is **reported** (`1 respawn`) rather than silently subtracted: a wrong number is a lesser evil than a lost fact.
 
-3. **`still 100%` рядом с `moved 47 studs`.** «Стоит» считалось по мгновенной скорости (`speed < 0.5`), а сэмплируется она раз в интервал: медленный дрейф читался как неподвижность. Правильно — по **факту перемещения** между сэмплами.
+3. **`still 100%` next to `moved 47 studs`.** "Standing" was measured by instantaneous speed (`speed < 0.5`), and that is sampled once per interval: a slow drift read as immobility. The right way is by the **fact of movement** between samples.
 
-4. **`LAND fell 0.00 studs`** там, где уступ: высота отрыва неизвестна, если не было прыжка. Теперь печатается `LAND walked off`, а не правдоподобный ноль.
+4. **`LAND fell 0.00 studs`** on a ledge: the height of take-off is unknown when there was no jump. Now it prints `LAND walked off` instead of a plausible zero.
 
-**Урок, который дороже самих фиксов.** Каждая из этих ошибок выдавала число, которое *выглядело* нормально: `fell 0.00`, `still 74%`, `moved 47`. Их не видно в коде — только в сравнении с физикой. Поэтому проверка теперь формулируется как **инвариант, а не как ожидаемое значение**: «воздух в окне не больше окна», «респавн не дистанция», «покой не противоречит перемещению». Инвариант ловит баг, о котором не догадался.
+**A lesson worth more than the fixes.** Every one of these errors produced a number that *looked* normal: `fell 0.00`, `still 74%`, `moved 47`. They are invisible in the code -- only in comparison with physics. So the check is now phrased as **an invariant, not an expected value**: "air in a window is not more than the window", "a respawn is not distance", "rest does not contradict movement". An invariant catches a bug nobody guessed at.
 
 ---
 
-## 3. Физика: порт Counter-Strike 1.6
+## 3. Physics: the Counter-Strike 1.6 port
 
-## 3. Физика: порт Counter-Strike 1.6
+### 3.1 Source of truth
 
-### 3.1 Источник истины
+`regamedll/pm_shared/pm_shared.cpp` from **ReGameDLL_CS** (github.com/rehlds/ReGameDLL_CS). The port follows the "classic" branch (`PM_FlyMove`, not `PM_FlyMove_New`).
 
-`regamedll/pm_shared/pm_shared.cpp` из **ReGameDLL_CS** (github.com/rehlds/ReGameDLL_CS). Порт идёт по «классической» ветке (`PM_FlyMove`, не `PM_FlyMove_New`).
+The rule: **every core function is named as in C** and its comment says where it comes from. If behaviour differs, that is written down explicitly (see 3.8).
 
-Правило: **каждая функция ядра называется так же, как в C**, и в комментарии указано, откуда она. Если поведение отличается — это записано явно (см. 3.8).
+### 3.2 Scale
 
-### 3.2 Масштаб
+**13.2 map units per stud.** That is halfway between "16 u = one Roblox character height" and the KZ 12. It lives in `src/shared/config/ScaleConfig.luau`, is duplicated as a number in `MovementProfiles` and `MovementConfig`, and the tests keep the three copies from drifting apart.
 
-**13.2 map units на студ.** Это середина между «16 u = 1 рост персонажа Roblox» и KZ-шными 12. Живёт в `src/shared/config/ScaleConfig.luau`, дублируется числом в `MovementProfiles` и `MovementConfig`, и тесты следят, чтобы три копии не разъехались.
+Consequences to know by heart:
 
-Следствия, которые надо помнить наизусть:
-
-| Величина | В юнитах | В студах |
+| Quantity | In units | In studs |
 |---|---|---|
-| Скорость бега (нож) | 250 u/s | 18.94 |
-| Прыжок | 268.33 u/s | 20.33 |
-| Гравитация | 800 u/s² | 60.61 |
-| Апекс прыжка | 45 u | 3.41 |
-| Время в воздухе | 0.671 с | — |
-| Дальность прыжка | 168 u | 12.71 |
-| Ступенька | 18 u | 1.364 |
-| Хулл стоя | 32×32×72 u | 2.42×2.42×5.45 |
-| Хулл в приседе | 32×32×36 u | 2.42×2.42×2.73 |
-| Глаз стоя / в приседе | 28 / 12 u от центра | 2.12 / 0.91 |
+| Run speed (knife) | 250 u/s | 18.94 |
+| Jump | 268.33 u/s | 20.33 |
+| Gravity | 800 u/s^2 | 60.61 |
+| Jump apex | 45 u | 3.41 |
+| Air time | 0.671 s | -- |
+| Jump distance | 168 u | 12.71 |
+| Step | 18 u | 1.364 |
+| Hull standing | 32x32x72 u | 2.42x2.42x5.45 |
+| Hull ducked | 32x32x36 u | 2.42x2.42x2.73 |
+| Eye standing / ducked | 28 / 12 u from the centre | 2.12 / 0.91 |
 
-### 3.3 Набор cvar'ов (паркур)
+### 3.3 The set of cvars (parkour)
 
-| cvar | значение | откуда |
+| cvar | value | from |
 |---|---|---|
 | `sv_accelerate` | 5 | CS 1.6 |
 | `sv_airaccelerate` | 10 | CS 1.6 |
 | `sv_friction` | 4 | CS 1.6 |
 | `sv_stopspeed` | 75 | CS 1.6 |
 | `sv_edgefriction` | 2 | KZ |
-| `sv_maxspeed` | 320 | CS 1.6 (серверный потолок) |
-| `maxspeed` оружия | 250 | нож |
+| `sv_maxspeed` | 320 | CS 1.6 (the server ceiling) |
+| weapon `maxspeed` | 250 | knife |
 | `sv_maxvelocity` | 2000 | GoldSrc |
 | `sv_gravity` | 800 | GoldSrc |
 | `sv_stepsize` | 18 | GoldSrc |
 | `sv_bounce` | 1 | GoldSrc |
-| `pmove->friction` | 1.0 | множитель, не `sv_friction` |
-| время приседа | 0.4 с | `TIME_TO_DUCK` |
-| множитель скорости в приседе | 0.333 | `PLAYER_DUCKING_MULTIPLIER` |
+| `pmove->friction` | 1.0 | a multiplier, not `sv_friction` |
+| duck time | 0.4 s | `TIME_TO_DUCK` |
+| duck speed multiplier | 0.333 | `PLAYER_DUCKING_MULTIPLIER` |
 
-Кампания использует **те же значения**. Отличие — только `AutoBhop = true`.
+The campaign uses **the same values**. The only difference is `AutoBhop = true`.
 
-### 3.4 Порядок шага (`PM_PlayerMove`)
+### 3.4 The order of the step (`PM_PlayerMove`)
 
-Порядок — несущая конструкция. Каждый пункт назван, потому что перестановка двух соседних даёт другую игру.
+The order is load-bearing. Every item is named because swapping two neighbours gives a different game.
 
 ```
-1.  PM_ReduceTimers          стамина, таймер приседа
-2.  PM_CategorizePosition    стоим ли на земле (трасса -2 юнита)
-3.  PM_Duck                  начало/конец приседа, множитель ±400
-4.  PM_CheckParameters       кламп ±400 → maxspeed
-5.  PM_AddCorrectGravity     ПОЛОВИНА гравитации, если не на земле
-6.  PM_Jump                  если кнопка и не oldbuttons:
-                               PM_PreventMegaBunnyJumping  (ДО импульса!)
+1.  PM_ReduceTimers          stamina, duck timer
+2.  PM_CategorizePosition    are we on the ground (trace -2 units)
+3.  PM_Duck                  start/end of ducking, a +/-400 multiplier
+4.  PM_CheckParameters       clamp +/-400 -> maxspeed
+5.  PM_AddCorrectGravity     HALF the gravity if not on the ground
+6.  PM_Jump                  if the button and not oldbuttons:
+                               PM_PreventMegaBunnyJumping  (BEFORE the impulse!)
                                velocity[2] = 268.328
                                fuser2 = 1315.789
-                               PM_FixupGravityVelocity     (вторая половина)
+                               PM_FixupGravityVelocity     (the second half)
 7.  PM_WalkMove / PM_AirMove
       WalkMove:  PM_Friction (+ edge probe)
                  PM_Accelerate
-                 прямая трасса → если дошёл, всё
-                 иначе PM_FlyMove (down), подъём +18, PM_FlyMove (up),
-                       спуск -18, сравнить расстояния
+                 a straight trace -> if it reaches, done
+                 otherwise PM_FlyMove (down), lift +18, PM_FlyMove (up),
+                       drop -18, compare the distances
       AirMove:   PM_AirAccelerate, PM_FlyMove
-8.  PM_CategorizePosition    приземление; записать snapped позицию
-9.  PM_FixupGravityVelocity  вторая половина гравитации
-10. PM_CheckVelocity         кламп по осям через maxvelocity
-11. если на земле: velocity[2] = 0
-12. view offset              28 / 12 / сплайн
+8.  PM_CategorizePosition    landing; record the snapped position
+9.  PM_FixupGravityVelocity  the second half of gravity
+10. PM_CheckVelocity         clamp per axis through maxvelocity
+11. if on the ground: velocity[2] = 0
+12. view offset              28 / 12 / spline
 ```
 
-`src/shared/movement/GoldSrcPlayerMove.luau`, функция `step`.
+`src/shared/movement/GoldSrcPlayerMove.luau`, the function `step`.
 
-### 3.5 Арифметика движения
+### 3.5 The arithmetic of movement
 
 **PM_Accelerate** (`GoldSrcMovement.accelerate`):
 
 ```
 currentspeed = dot(velocity, wishdir)
 addspeed    = wishspeed - currentspeed
-если addspeed <= 0 → выйти
+if addspeed <= 0 -> return
 accelspeed  = accel * dt * wishspeed * frictionMultiplier
 accelspeed  = min(accelspeed, addspeed)
 velocity   += accelspeed * wishdir
@@ -748,100 +746,100 @@ velocity   += accelspeed * wishdir
 **PM_AirAccelerate** (`GoldSrcMovement.airAccelerate`):
 
 ```
-wishspd = normalise(wishvel);     если wishspd > 30 → wishspd = 30
+wishspd = normalise(wishvel);     if wishspd > 30 -> wishspd = 30
 addspeed = wishspd - dot(velocity, wishdir)
-если addspeed <= 0 → выйти
-accelspeed = airaccelerate * wishspeed * dt   ← полный wishspeed, не 30
+if addspeed <= 0 -> return
+accelspeed = airaccelerate * wishspeed * dt   <- the FULL wishspeed, not 30
 accelspeed = min(accelspeed, addspeed)
 velocity  += accelspeed * wishdir
 ```
 
-Важно: 30 — **абсолютная** величина в юнитах, не доля от 320. Это то, что делает air-strafe возможным.
+Important: 30 is an **absolute** value in units, not a fraction of 320. It is what makes air-strafe possible.
 
 **PM_Friction** (`GoldSrcMovement.friction`):
 
 ```
-speed = |velocity|; если speed < 0.1 → выйти
-friction = sv_friction * (edge probe не нашёл земли ? sv_edgefriction : 1)
+speed = |velocity|; if speed < 0.1 -> return
+friction = sv_friction * (the edge probe found no ground ? sv_edgefriction : 1)
 control  = max(speed, sv_stopspeed)
 drop     = friction * control * dt
 newspeed = max(0, speed - drop) / speed
 velocity *= newspeed
 ```
 
-При скорости ниже 75 падение постоянное — это «тяжёлый старт» 1.6.
+Below a speed of 75 the drop is constant -- that is the "heavy start" of 1.6.
 
 **PM_Jump**:
 
 ```
-если fuser2 > 0:
+if fuser2 > 0:
     flRatio = (100 - fuser2 * 0.001 * 19) * 0.01
     velocity[2] *= flRatio
 fuser2 = 1315.789429
 velocity[2] = sqrt(2 * 800 * 45) = 268.3282
 ```
 
-**PM_PreventMegaBunnyJumping** — вызывается **до** записи импульса и видит только горизонтальную скорость:
+**PM_PreventMegaBunnyJumping** -- called **before** the impulse is written and sees only horizontal speed:
 
 ```
-speed = |velocity|; если speed < maxspeed * 0.8 → выйти
+speed = |velocity|; if speed < maxspeed * 0.8 -> return
 fraction = 1.2 * maxspeed / speed
 velocity *= min(fraction, 1)
 ```
 
-### 3.6 Классы
+### 3.6 Classes
 
-`GoldSrcPlayerMove` передаёт аргументы явно (`world` первым). Это решение не косметическое: модуль не должен знать про `require` и `Instance`, иначе офлайн-тесты не смогут его исполнить, а тесты здесь и есть продукт.
+`GoldSrcPlayerMove` takes its arguments explicitly (`world` first). That is not cosmetic: the module must not know about `require` or `Instance`, otherwise the offline tests cannot execute it, and the tests here are the product.
 
-`CollisionWorld` получает мир через `init` только для того, чтобы `GoldSrcPlayerMove` мог его вызвать; в продакшене `GoldSrcController` передаёт настоящие таблицы один раз при загрузке.
+`CollisionWorld` receives the world through `init` only so that `GoldSrcPlayerMove` can call it; in production `GoldSrcController` passes the real tables once at load.
 
-### 3.7 Коллизия (PM_FlyMove / hull sweep)
+### 3.7 Collision (PM_FlyMove / hull sweep)
 
 `src/shared/movement/CollisionWorld.luau`.
 
-**Соглашение, без которого всё разваливается:** `state.oz` — это **центр** хулла, как `pmove->origin` в движке. Стоящий хулл ±36, присевший ±18; присед **опускает** центр на 18, чтобы ноги остались на месте, а голова опустилась.
+**The convention everything falls apart without:** `state.oz` is the **centre** of the hull, like `pmove->origin` in the engine. A standing hull is +/-36, a ducked one +/-18; ducking **lowers** the centre by 18 so the feet stay put and the head comes down.
 
-`sweepBox` — честный свип выпуклого AABB:
+`sweepBox` is an honest convex AABB sweep:
 
-| Случай | Результат |
+| Case | Result |
 |---|---|
-| Касание (tEnter == tExit на старте) | не столкновение |
-| Пересечение в начале | `startSolid`, fraction 0, движение разрешено |
-| Пересечение в начале **и** в конце | `allSolid` |
-| Параллельная ось без перекрытия | промах |
-| Иначе | fraction = tEnter, нормаль = грань входа |
+| Touching (tEnter == tExit at the start) | not a collision |
+| Overlapping at the start | `startSolid`, fraction 0, movement allowed |
+| Overlapping at the start **and** at the end | `allSolid` |
+| A parallel axis without overlap | a miss |
+| Otherwise | fraction = tEnter, normal = the entry face |
 
-`endPos` сдвинут на `DIST_EPSILON` (0.03125) **наружу** по нормали, как `SV_Move`. Без этого игрок, упёршийся в стену, стоит ровно на плоскости, следующий трасс стартует «в солиде», и повторная попытка ступеньки из контактной точки не может сдвинуться.
+`endPos` is moved by `DIST_EPSILON` (0.03125) **outwards** along the normal, as `SV_Move` does. Without it a player pressed against a wall stands exactly on the plane, the next trace starts "in a solid", and a retry of the step from the contact point cannot move.
 
-`PM_FlyMove` — 4 бампа, до 5 плоскостей, флаги-код возврата `0/1/2/3/4` (свободно / пол / стена / пол+стена / зажат).
+`PM_FlyMove` -- 4 bumps, up to 5 planes, return flags `0/1/2/3/4` (free / floor / wall / floor+wall / wedged).
 
-### 3.8 Отступления от оригинала (все намеренные)
+### 3.8 Departures from the original (all deliberate)
 
-1. **`endPos` с EPSILON наружу.** В движке это делает `SV_Move`; здесь — внутри `trace`, потому что вокруг нет движка. Влияние: ±0.03125 u, то есть 0.0024 студа.
-2. **Нет воды, лифтов, `PM_CheckWaterJump`.** В паркур-плейсе их нет; функции не портированы, а не заглушены.
-3. **Нет `basevelocity`** (конвейеров, движущихся платформ). Если появятся — это отдельный шаг.
-4. **Мир — только оси-выровненные коробки.** Наклонный парт адаптер пропускает, а не упрощает: лучше невидимая коллизия, чем коллизия, которая врёт.
+1. **`endPos` with EPSILON outwards.** In the engine `SV_Move` does this; here it is inside `trace`, because there is no engine around. Effect: +/-0.03125 u, i.e. 0.0024 studs.
+2. **No water, lifts, `PM_CheckWaterJump`.** A parkour place does not have them; the functions are not ported rather than stubbed.
+3. **No `basevelocity`** (conveyors, moving platforms). If they appear, that is a separate step.
+4. **The world is axis-aligned boxes only.** A slanted part is skipped by the adapter rather than simplified: better no collision than a collision that lies.
 
-### 3.9 Что нельзя «улучшать»
+### 3.9 What must not be "improved"
 
-- Клампить диагональ до её длины. В CS диагональ **не** клампится — это часть air-strafe.
-- Делать прыжок «повыше, чтобы игралось приятнее». 45 u — это 45 u.
-- Добавлять coyote time или jump buffer. В CS их нет; прыжок только пока кнопка нажата и только с земли.
-- Автоматически отпускать `oldbuttons`. Именно гейт делает bhop навыком.
+- Clamping the diagonal to its length. In CS the diagonal is **not** clamped -- that is part of air-strafe.
+- Making the jump "higher so it feels better". 45 u is 45 u.
+- Adding coyote time or a jump buffer. CS has neither; a jump only while the button is held and only from the ground.
+- Releasing `oldbuttons` automatically. That gate is what makes bhop a skill.
 
 ---
 
-## 4. Архитектура
+## 4. Architecture
 
-### 4.1 Дерево
+### 4.1 The tree
 
-Проект разложен **по роли**, а не плоской кучей в трёх контейнерах. Принцип взят у ASDCore (`src/<подсистема>/<роль>/`), но применён внутри Rojo-дерева: здесь каждая папка — это папка в Studio, поэтому роль отделена на уровне клиента, а не на уровне сервиса.
+The project is laid out **by role**, not as a flat pile in three containers. The principle is borrowed from ASDCore (`src/<subsystem>/<role>/`) but applied inside the Rojo tree: here every folder is a folder in Studio, so the role is separated at the client level rather than the service level.
 
 ```
-ReplicatedStorage/Shared                ← src/shared   (один экземпляр на обе стороны)
+ReplicatedStorage/Shared                <- src/shared   (one instance for both sides)
   core/         ModuleManager, Initializer, Bootstrap, DebugMenu, GameMode, UiRegistry
   config/       ScaleConfig, MovementProfiles, MovementConfig, CameraConfig,
-                UiConfig, WeaponConfig, EnemyConfig
+                UiConfig, WeaponConfig, EnemyConfig, UiTheme
   data/         WeaponData, EnemyData, DifficultyData, PickupData, PlayerData,
                 LevelData_MAP01, LevelData_MAP02
   maps/         MapDefs, RunCore
@@ -850,33 +848,33 @@ ReplicatedStorage/Shared                ← src/shared   (один экземп�
   diagnostics/  ActionLog, PlaceDump
   util/         MathUtil
 
-ServerScriptService/Server              ← src/server
-  init.server.luau                       ← ЕДИНСТВЕННЫЙ серверный скрипт
-ServerScriptService/Shared              ← src/shared
+ServerScriptService/Server              <- src/server
+  init.server.luau                       <- the ONLY server script
+ServerScriptService/Shared              <- src/shared
 
-StarterPlayer/StarterPlayerScripts/Client ← src/client
-  init.client.luau                       ← ЕДИНСТВЕННЫЙ клиентский скрипт
-  core/         Diagnostics               (жизненный цикл сессии)
+StarterPlayer/StarterPlayerScripts/Client <- src/client
+  init.client.luau                       <- the ONLY client script
+  core/         Diagnostics               (session lifecycle)
   services/     Movement, Camera, Hud, MenuService, Overlays, Run
   camera/       CameraController
   movement/     MovementSystem, CollisionAdapter, CharacterBody, CharacterCollider
-  ui/           Menu, DebugHudPanel, TimerPanel, LeaderboardPanel, Automap
-StarterPlayer/StarterPlayerScripts/Shared ← src/shared
+  ui/           Menu, SettingsPanel, DebugHudPanel, TimerPanel, LeaderboardPanel, Automap
+StarterPlayer/StarterPlayerScripts/Shared <- src/shared
 ```
 
-Папка отвечает на вопрос «что это за штука» **до** того, как файл открыт: `ui/` только рисует, `services/` владеет куском сессии, `core/` держит жизненный цикл, `movement/` и `camera/` — механику. Раньше на это отвечал только список импортов внутри файла.
+A folder answers "what kind of thing is this" **before** a file is opened: `ui/` only draws, `services/` owns a piece of the session, `core/` holds the lifecycle, `movement/` and `camera/` are mechanics. Previously only the import list inside a file answered that.
 
-`src/shared` мапится **трижды** — в `ReplicatedStorage`, `ServerScriptService` и `StarterPlayerScripts`. Одно определение, три места, где оно доступно.
+`src/shared` is mapped **three times** -- into `ReplicatedStorage`, `ServerScriptService` and `StarterPlayerScripts`. One definition, three places it is available.
 
-**Почему клиент в `StarterPlayerScripts`.** Раньше он жил в `StarterCharacterScripts` с обоснованием «контроллеру нужен `Humanoid` до первого тика». Это перестало быть правдой, когда контроллеры получили `AttachCharacter`; остался побочный эффект — бутстрап перезапускался на каждый респавн и пересоздавал четыре GUI (`PlayerGui` рос `5 → 9 → 13`). Теперь — один запуск на игрока.
+**Why the client is in `StarterPlayerScripts`.** It used to live in `StarterCharacterScripts` with the justification "the controller needs a `Humanoid` before the first tick". That stopped being true once controllers got `AttachCharacter`; a side effect remained -- the bootstrap restarted on every respawn and recreated four GUIs (`PlayerGui` grew `5 -> 9 -> 13`). Now it is one start per player.
 
-**Чего в проекте НЕТ.** Модулей, которые никто не запускает. Проверка `every module is reachable from an initializer or a require` проходит по всему `src` и падает на файле, которого нет ни в манифесте, ни в чужом `require`. Так нашлись десять таблиц в `data/` и `config/` (оружие, враги, UI-строки): они грузились в сервис и не использовались. Теперь они в манифесте и видны в `graph()`.
+**What the project does NOT have.** Modules nobody runs. The check `every module is reachable from an initializer or a require` runs over all of `src` and fails on a file that is in neither a manifest nor anyone's `require`. That is how ten tables in `data/` and `config/` were found (weapons, enemies, UI strings): they were loaded into a service and never used. Now they are in the manifest and visible in `graph()`.
 
-### 4.1.1 Менеджер модулей
+### 4.1.1 The module manager
 
-Всего в проекте **два скрипта** — `init.server.luau` и `init.client.luau`. Оба крошечные: манифест модулей и один вызов инициализатора. Всё остальное — модули.
+The project has **two scripts** -- `init.server.luau` and `init.client.luau`. Both are tiny: a module manifest and one initializer call. Everything else is a module.
 
-Каждый модуль объявляет себя:
+Every module declares itself:
 
 ```lua
 local Camera = {
@@ -884,357 +882,339 @@ local Camera = {
     Dependencies = { "Movement", "GameMode" },
 }
 
-function Camera.Init(self, manager) ... end   -- связать ссылки
-function Camera.Start(self, manager) ... end  -- трогать мир
+function Camera.Init(self, manager) ... end   -- wire references
+function Camera.Start(self, manager) ... end  -- touch the world
 function Camera.Debug(self, manager) return { ... } end
 
 return Camera
 ```
 
-Модуль **никогда** не требует соседа. Он просит менеджер: `manager:get("Movement")`. Граф зависимостей — в исходнике, по одной строке на модуль, а не в 56 `require(script.Parent.X)`, разбросанных по папкам.
+A module **never** requires a neighbour. It asks the manager: `manager:get("Movement")`. The dependency graph lives in the source, one line per module, instead of in 56 `require(script.Parent.X)` scattered across folders.
 
-Что гарантирует менеджер:
+What the manager guarantees:
 
-| Гарантия | Почему это важно |
+| Guarantee | Why it matters |
 |---|---|
-| `Init` в порядке зависимостей | камера настраивает look sink движения **до** первого шага симуляции |
-| все `Init` до любого `Start` | `Init` — только связи; мир может быть ещё пуст |
-| цикл сообщается циклом (`A -> B -> C -> A`) | переполнение стека не называет участников |
-| отсутствующая зависимость называет того, кто её ждал | а не `attempt to index nil` через 20 кадров |
-| один упавший `Init` не останавливает остальные | отчёт называет **все** сломанные модули, а не первый |
+| `Init` in dependency order | the camera wires the movement look sink **before** the first simulation step |
+| all `Init` before any `Start` | `Init` is only wiring; the world may still be empty |
+| a cycle is reported as a cycle (`A -> B -> C -> A`) | a stack overflow does not name the participants |
+| a missing dependency names who waited for it | instead of `attempt to index nil` 20 frames later |
+| one failed `Init` does not stop the others | the report names **all** broken modules, not the first |
 
-**Ловушка сигнатуры, которая стоила полдня.** Менеджер вызывает функции как методы: `module.Init(module, manager)`. Значит нужно **два** параметра. Объявленный как `function Camera.Init(manager)` модуль получает в `manager` **сам себя** — и это не падает, а тихо инициализируется в никуда. Поэтому `register` проверяет арность через `debug.info` и отказывает модулю **по имени** ещё на регистрации.
+**The signature trap that cost half a day.** The manager calls functions as methods: `module.Init(module, manager)`. So it needs **two** parameters. A module declared as `function Camera.Init(manager)` receives **itself** in `manager` -- and that does not crash, it quietly initialises into nothing. So `register` checks arity through `debug.info` and refuses the module **by name** at registration.
 
-**Идемпотентность.** `Initializer.client(...)` можно звать повторно — вернётся уже запущенный менеджер. Менеджер живёт в `ReplicatedStorage`-модуле, переживает респавн персонажа.
+**Idempotence.** `Initializer.client(...)` can be called again -- it returns the already running manager. The manager lives in a `ReplicatedStorage` module and survives a character respawn.
 
-### 4.1.2 Дебаг
+### 4.1.2 Debug
 
-У каждого модуля может быть `Debug()`, возвращающий плоскую таблицу. Менеджер собирает все отчёты, `DebugMenu` их печатает. В Command Bar и в игре доступен один вход:
+Every module may have a `Debug()` returning a flat table. The manager collects all reports, `DebugMenu` prints them. One entry point, in the Command Bar and in game:
 
 ```lua
-_G.GodlikeClient.graph()   -- все модули и их зависимости + порядок init
-_G.GodlikeClient.debug()   -- состояния всех модулей, у кого есть Debug()
-_G.GodlikeClient.state()   -- фаза, число модулей, список падений
+_G.GodlikeClient.graph()   -- all modules, their dependencies and the init order
+_G.GodlikeClient.debug()   -- the state of every module that has Debug()
+_G.GodlikeClient.state()   -- phase, module count, list of failures
 ```
 
-На сервере то же самое через `_G.GodlikeServer`. Ранее состояние приходилось добывать `print`-ами, разбросанными по файлам; теперь оно объявлено рядом с состоянием, которое описывает.
+On the server the same through `_G.GodlikeServer`. Previously the state had to be extracted with `print`s scattered across files; now it is declared next to the state it describes.
 
-### 4.1.3 Режим игры и мышь
+### 4.1.3 Game mode and the mouse
 
-`shared/core/GameMode` — единственный источник истины о том, идёт ли игра. Режим хранится атрибутом игрока `GodlikeMode` (`"Menu" | "Loading" | "Playing"`), а не переменной модуля: атрибут реактивен и не зависит от порядка загрузки скриптов.
+`shared/core/GameMode` is the single source of truth for whether the game is on. The mode is stored in the player attribute `GodlikeMode` (`"Menu" | "Loading" | "Playing"`) rather than a module variable: an attribute is reactive and does not depend on script load order.
 
-| Режим | Мышь | HUD | Движение |
+| Mode | Mouse | HUD | Movement |
 |---|---|---|---|
-| `Menu` | свободна, курсор виден | скрыт | стоит |
-| `Loading` | свободна | скрыт | стоит |
-| `Playing` | захвачена в центр | виден | активно |
+| `Menu` | free, cursor visible | hidden | stopped |
+| `Loading` | free | hidden | stopped |
+| `Playing` | captured to the centre | visible | active |
 
-Отсутствующий атрибут читается как `Menu`, а не `Playing`: на первом кадре сессии карты ещё нет, и захват мыши сделал бы меню некликабельным — это и был баг «мышь заблокирована в меню». `FirstPersonCameraController` проверяет режим **в обоих** местах, где ставит `LockCenter` (в основном апдейте и в покадровом пере-захвате): второй вызов пережил первую, частичную попытку починки и возвращал курсор в центр поверх меню.
+A missing attribute reads as `Menu`, not `Playing`: on the first frame of the session there is no map yet, and capturing the mouse would make the menu unclickable -- that was the "mouse locked in the menu" bug. `FirstPersonCameraController` checks the mode **in both** places where it sets `LockCenter` (the main update and the per-frame re-capture): the second call outlived the first, partial attempt at a fix and kept returning the cursor to the centre over the menu.
 
-### 4.1.4 Формат карты: что человек делает в Studio
+### 4.1.4 The map format: what a person does in Studio
 
-Карта — это **папка в Workspace**, названная строго как её id. Код не строит
-геометрию и не хранит координат: он читает папку и телепортирует игрока.
+A map is a **folder in Workspace** named exactly like its id. The code does not build geometry and does not store coordinates: it reads a folder and teleports the player.
 
 ```
 Workspace/
-  MAP00/                    ← лобби: до входа в игру и после финиша
-    Spawnpoint   (Part)     ← Part, не Model. Сюда ставится игрок
-  MAP01/                    ← карта
-    Spawnpoint   (Part)     ← старт
-    Endpoint     (Part)     ← касание = карта пройдена
-    Zone01       (Part)     ← невидимый, CanCollide/CanTouch = false
-    Zone02       (Part)     ← следующий отрезок, таймер делится здесь
+  MAP00/                    <- the lobby: before joining and after finishing
+    Spawnpoint   (Part)     <- a Part, not a Model. The player is placed here
+  MAP01/                    <- a map
+    Spawnpoint   (Part)     <- the start
+    Endpoint     (Part)     <- touching it = the map is finished
+    Zone01       (Part)     <- invisible, CanCollide/CanTouch = false
+    Zone02       (Part)     <- the next leg, the timer splits here
     ... Zone99
   MAP02/
   ...
   MAP99/
 ```
 
-Правила, и каждое из них уже отражено в проверках:
+The rules, each already reflected in the checks:
 
-| Что | Требование | Что будет, если нарушить |
+| What | Requirement | What happens if broken |
 |---|---|---|
-| Имя папки | `MAP00`..`MAP99`, ровно две цифры | папка не попадёт в список; `MAP100` сортировался бы перед `MAP11` |
-| `Spawnpoint` | **Part**, имя точное | карта пропускается, в лог — причина с именем парта |
-| `Endpoint` | **Part**, имя точное; у `MAP00` не нужен | карта пропускается: её нельзя пройти |
-| `Zone01..Zone99` | необязательно, Part | без зон таймер показывает только общее время |
+| Folder name | `MAP00`..`MAP99`, exactly two digits | the folder does not reach the list; `MAP100` would sort before `MAP11` |
+| `Spawnpoint` | a **Part**, exact name | the map is skipped, the log names the part and the reason |
+| `Endpoint` | a **Part**, exact name; not needed for `MAP00` | the map is skipped: it cannot be finished |
+| `Zone01..Zone99` | optional, Part | without zones the timer shows only the total time |
 
-`Spawnpoint` и `Endpoint` лежат **прямо в папке карты**, не внутри Model.
-Это не придирка: две модели с именем `Spawnpoint` в одном дереве — это два
-ответа на вопрос «где старт», и детектору остаётся угадывать.
+`Spawnpoint` and `Endpoint` sit **directly in the map folder**, not inside a Model. That is not pedantry: two models named `Spawnpoint` in one tree are two answers to "where is the start", and the detector is left guessing.
 
-`ZoneNN` — невидимый парт, который растягивают на участок уровня. Он
-**не должен** иметь коллизию и касание: игрок проходит сквозь него, а
-детектор проверяет, внутри ли его корневая точка. Порядок зон — это
-`Zone01`, `Zone02`, ... и он же порядок сплитов.
+`ZoneNN` is an invisible part stretched over a section of the level. It **must not** have collision or touch: the player passes through it, and the detector checks whether the root point is inside. The order of zones is `Zone01`, `Zone02`, ... and it is also the order of the splits.
 
-### 4.1.5 Забег: таймер, сплиты, финиш
+### 4.1.5 The run: timer, splits, finish
 
-Таймер **не** стартует по нажатию Enter в меню. Он стартует, когда сервер
-подтвердил перенос тела (`MenuService` → `Run.enterMap`): иначе в личный
-рекорд попадал бы пинг.
+The timer does **not** start on Enter in the menu. It starts when the server confirms the body transfer (`MenuService` -> `Run.enterMap`): otherwise ping would end up in a personal record.
 
-- вход в `Zone01` включает часы; смена зоны закрывает ровно один сплит;
-- повторный вход в ту же зону **ничего** не делает — иначе стояние на
-  границе накручивало бы время;
-- касание `Endpoint` закрывает последний сплит и **останавливает** часы:
-  законченный забег не растёт, пока игрок стоит на финише;
-- `R` просит сервер вернуть тело на `Spawnpoint` и запускает новый забег;
-- время уходит на сервер один раз, в `RunRecord`, где проверяется, что
-  карта существует и игрок действительно в ней.
+- entering `Zone01` starts the clock; a zone change closes exactly one split;
+- re-entering the same zone does **nothing** -- otherwise standing on a border would inflate the time;
+- touching `Endpoint` closes the last split and **stops** the clock: a finished run does not keep growing while the player stands on the finish;
+- `R` asks the server to return the body to `Spawnpoint` and starts a new run;
+- the time goes to the server once, into `RunRecord`, which checks that the map exists and the player is really in it.
 
-Вся арифметика — в `RunCore`, чистом модуле без Roblox API. Именно поэтому
-её можно проверить офлайн: 10 инвариантов в `tests/run_luau_tests.mjs`
-(сплит закрывается один раз, финиш останавливает часы, формат не врёт).
+All the arithmetic is in `RunCore`, a pure module without the Roblox API. That is exactly why it can be checked offline: 10 invariants in `tests/run_luau_tests.mjs` (a split closes once, the finish stops the clock, the formatting does not lie).
 
-### 4.2 Слои и правило зависимостей
+### 4.2 Layers and the dependency rule
 
 ```
-data/config (чистые) → movement (чистые) → client/server (трогают Roblox)
+data/config (pure) -> movement (pure) -> client/server (touch Roblox)
 ```
 
-- `src/shared/movement/*` и `src/shared/data/*` — **без** `game`, `Instance`, `require(script.Parent)`. Это проверяется тестами, которые их загружают.
-- Если модулю нужен другой модуль ядра — через `init(...)`, а не через `require`. Пример: `GoldSrcPlayerMove.init(CollisionWorld, GoldSrcMovement)` в `GoldSrcController` и в каждом тесте.
+- `src/shared/movement/*` and `src/shared/data/*` are **without** `game`, `Instance`, `require(script.Parent)`. That is checked by the tests that load them.
+- If a module needs another core module, it goes through `init(...)`, not `require`. Example: `GoldSrcPlayerMove.init(CollisionWorld, GoldSrcMovement)` in `GoldSrcController` and in every test.
 
-### 4.3 Поток данных одного шага
+### 4.3 The data flow of one step
 
 ```
-UserInputService (мышь, клавиши)
-   ↓ 1 раз за кадр
-_accumulator += dt; пока accumulator >= 1/100:
-   ↓
-cmd = { forward = ±400, side = ±400, yaw, jump, duck }
-   ↓
+UserInputService (mouse, keys)
+   | once per frame
+_accumulator += dt; while accumulator >= 1/100:
+   |
+cmd = { forward = +/-400, side = +/-400, yaw, jump, duck }
+   |
 GoldSrcPlayerMove.step(world, state, cmd, vars, 0.01)
-   ↓ { state, events, viewOffsetUnits, ... }
+   | { state, events, viewOffsetUnits, ... }
 rootPart.CFrame / AssemblyLinearVelocity
-   ↓
-камера читает GodlikeEyeOffsetStuds
+   |
+the camera reads GodlikeEyeOffsetStuds
 ```
 
-`_accumulator`, `MaxStepsPerFrame = 8`, `MaxAccumulatedSeconds = 0.25` — `MovementConfig`.
+`_accumulator`, `MaxStepsPerFrame = 8`, `MaxAccumulatedSeconds = 0.25` -- `MovementConfig`.
 
-### 4.4 Мир
+### 4.4 The world
 
-`WorldCollisionAdapter.new(workspace, filter)` собирает `BasePart`'ы, у которых `Anchored` и `CanCollide`, и у которых `CFrame` не имеет наклона/крена, в массив коробок в юнитах.
+`WorldCollisionAdapter.new(workspace, filter)` collects `BasePart`s that are `Anchored` and `CanCollide` and whose `CFrame` has no tilt or roll, into an array of boxes in units.
 
-- `isAxisAligned`: `UpVector.Y ≈ 1` и `|RightVector.X|` либо `|RightVector.Z|` ≈ 1.
-- Игрок и служебная папка исключаются фильтром.
-- `refresh()` перестраивает мир (вызывать при изменении геометрии).
+- `isAxisAligned`: `UpVector.Y ~ 1` and `|RightVector.X|` or `|RightVector.Z|` ~ 1.
+- The player and the service folder are excluded by the filter.
+- `refresh()` rebuilds the world (call it when the geometry changes).
 
-### 4.5 Клиент
+### 4.5 The client
 
-`GoldSrcController` — единственный, кто:
-- читает `GetMouseDelta()`;
-- пишет `rootPart.CFrame` и `AssemblyLinearVelocity`;
-- переводит Roblox-yaw в engine-yaw (`gs = roblox + π/2`).
+`GoldSrcController` is the only thing that:
+- reads `GetMouseDelta()`;
+- writes `rootPart.CFrame`;
+- converts Roblox yaw to engine yaw (`gs = roblox + pi/2`).
 
-`Humanoid.EvaluateStateMachine = false`, `PlatformStand = true`, `WalkSpeed = 0`. Тело — один парт размером с хулл (`SinglePartBody`), потому что 6-партовый R6 цепляется за любую ступеньку. Позиция и все три компоненты скорости пишутся из результата `GoldSrcPlayerMove.step`; Roblox не интегрирует движение игрока. `CanCollide = true` остаётся намеренно — так игрок сталкивается с другими игроками, а мир резолвит ядро через `WorldCollisionAdapter`.
+`Humanoid.EvaluateStateMachine = false`, `PlatformStand = true`, `WalkSpeed = 0`. The body is one part the size of the hull (`SinglePartBody`), because the 6-part R6 snags on any step. The position and all three velocity components are written from the result of `GoldSrcPlayerMove.step`; Roblox does not integrate the player's movement. `CanCollide = false` on a body that is `Anchored` (section 2.13) -- the world is resolved by the core through `WorldCollisionAdapter`, not by the solver.
 
-### 4.6 Сервер
+### 4.6 The server
 
-- `PhysicsRuntime` ставит `Workspace.Gravity = 60.61` и фиксированный шаг физики. Клиент защищает гравитацию каждый кадр.
-- `TestArenaBuilder` собирает арену; размеры ступеней и гэпов **выводятся из активного профиля**, а не задаются руками.
-- `PlaytimeTracker` — атрибут `PlaytimeSeconds`.
+- `PhysicsRuntime` sets `Workspace.Gravity = 60.61` and a fixed physics step. The client guards the gravity every frame.
+- `TestArenaBuilder` builds the arena; the step and gap sizes are **derived from the active profile**, not written by hand.
+- `PlaytimeTracker` -- the `PlaytimeSeconds` attribute.
 
-### 4.7 Что сервер обязан владеть (пока не реализовано)
+### 4.7 What the server must own (not yet implemented)
 
-Это записано как требования, а не как факт: сейчас из перечисленного есть только `PlaytimeTracker`.
+This is written as requirements, not as fact: of the list below only `PlaytimeTracker` exists.
 
-- HP, патроны, урон — считает сервер, клиент только показывает.
-- Результаты забегов (время, чекпоинты) — сервер.
-- Рейтинговые лидерборды — `OrderedDataStore`, версионированные сохранения с миграциями.
-- Смена параметров физики или noclip во время забега ⇒ результат помечается `UNRANKED`.
-- Все remote-вызовы — с рейт-лимитом.
-
----
-
-## 5. Режимы
-
-### 5.1 Паркур
-
-**Цель:** пройти трассу от старта до финиша за минимальное время.
-
-Обязательное:
-- таймер стартует на первом шаге забега, останавливается на финише;
-- чекпоинты делят трассу на сегменты, время сегментов показывается;
-- присед и duck-jump доступны;
-- авто-bhop **выключен**: чтобы прыгнуть второй раз, надо отпустить пробел. Это проверяется тестом №4;
-- edge friction работает: нельзя разогнаться, съезжая с края.
-
-Арена (`TestArenaBuilder`) на текущий момент содержит: длинную площадку для разгона, серию из трёх гэпов, лестницу (18 u), низкий тоннель (36 u), препятствие 24 u (непреодолимое), стойки для обхода, пандус.
-
-### 5.2 Кампания
-
-**Цель:** зачистить арену.
-
-Обязательное:
-- движение — та же физика CS 1.6 (тест `CSMovement`);
-- авто-bhop включён — единственное отличие;
-- оружие, враги, пикапы — из `src/shared/data`, оригинальные;
-- DOOM-стиль означает **темп и структуру** (арены с волнами), а не ассеты.
-
-### 5.3 Переключение режимов
-
-Профиль — данные. Контроллер не содержит `if profileId == ...`; он получает `MovementProfile` и передаёт его cvar'ы в ядро. Переключение = смена профиля + перестройка арены.
+- HP, ammo, damage -- counted by the server, the client only displays.
+- Run results (time, checkpoints) -- the server.
+- Ranked leaderboards -- `OrderedDataStore`, versioned saves with migrations.
+- Changing physics parameters or noclip during a run => the result is marked `UNRANKED`.
+- All remote calls rate-limited.
 
 ---
 
-## 6. Границы и запреты
+## 5. The modes
 
-### 6.1 Ассеты
+### 5.1 Parkour
 
-**Только своё.** Никаких моделей, текстур, звуков, шрифтов и логотипов Valve, id или кого-либо ещё. Никаких воссозданных карт CS/DOOM по памяти. Никаких названий «Counter-Strike», «DOOM», «Quake» в продукте.
+**Goal:** run a course from start to finish in the shortest time.
 
-Физика — это **поведение**, а не ассет. Порядок операций и числа — факты, они не охраняются авторским правом; код портируется по функцию, а не копируется текстом.
+Required:
+- the timer starts on the first step of a run and stops at the finish;
+- checkpoints split the course into segments, segment times are shown;
+- ducking and duck-jump are available;
+- auto-bhop is **off**: to jump a second time you must release space. That is checked by test 4;
+- edge friction works: you cannot build speed by sliding off an edge.
 
-### 6.2 Платформа
+The arena (`TestArenaBuilder`) currently contains: a long runway, a series of three gaps, a staircase (18 u), a low tunnel (36 u), a 24 u obstacle (impassable), slalom posts, a ramp.
 
-- Только официальные API Roblox.
-- `Workspace.Gravity` — 60.61 (проект владеет гравитацией).
-- Клиент не доверяет серверу в физике и не доверяет клиенту в результатах.
+### 5.2 Campaign
 
-### 6.3 Производительность
+**Goal:** clear the arena.
 
-- Мир игрока — массив коробок, линейный обход. Арена ≈ сотни коробок; этого достаточно. При тысячах потребуется broadphase — зафиксировать как будущую задачу, не делать сейчас.
-- `MaxStepsPerFrame = 8` ограничивает догоняющие шаги.
+Required:
+- movement is the same CS 1.6 physics (the `CSMovement` test);
+- auto-bhop is on -- the only difference;
+- weapons, enemies, pickups are from `src/shared/data`, original;
+- DOOM-style means **pace and structure** (arenas with waves), not assets.
+
+### 5.3 Switching modes
+
+The profile is data. The controller contains no `if profileId == ...`; it receives a `MovementProfile` and passes its cvars to the core. Switching = changing the profile + rebuilding the arena.
 
 ---
 
-## 7. Чего в проекте нет и почему
+## 6. Limits and prohibitions
 
-Эти пункты удалены намеренно. Если кто-то захочет их вернуть — это изменение продукта, а не баг-фикс.
+### 6.1 Assets
 
-| Удалено | Почему |
+**Ours only.** No models, textures, sounds, fonts or logos from Valve, id or anyone else. No CS/DOOM maps recreated from memory. No "Counter-Strike", "DOOM" or "Quake" in the product name.
+
+Physics is **behaviour**, not an asset. The order of operations and the numbers are facts and are not protected by copyright; the code is ported per function rather than copied as text.
+
+### 6.2 The platform
+
+- Official Roblox APIs only.
+- `Workspace.Gravity` -- 60.61 (the project owns gravity).
+- The client does not trust the server on physics and does not trust the client on results.
+
+### 6.3 Performance
+
+- A player's world is an array of boxes with a linear scan. The arena is ~hundreds of boxes, which is enough. At thousands a broadphase will be needed -- record it as a future task, do not do it now.
+- `MaxStepsPerFrame = 8` bounds the catch-up steps.
+
+---
+
+## 7. What the project does not have and why
+
+These were removed deliberately. If someone wants them back, that is a product change, not a bug fix.
+
+| Removed | Why |
 |---|---|
-| `MovementMath.luau` | был интегратором DOOM-модели. Из него жили две функции для камеры — перенесены в `MathUtil` |
-| DOOM-ускорение (583 u/s, `accelerate 50`, `stopspeed 0`) | отвергнуто: оба режима на CS 1.6 |
-| Coyote time, jump buffer | в CS их нет |
-| `sv_maxvelocity 2000` как потолок DOOM | это константа GoldSrc; теперь она честно у GoldSrc |
-| Raycast-степ (`_tryStepUp`, `_tryStepDown`, `_resolveWallSlides`) | заменён `PM_WalkMove` + `PM_FlyMove` |
-| `MovementConfig` с десятками DOOM-полей | осталось 7 живых полей |
-| `R6Geometry` тесты | тестировали raycast-логику, которой больше нет |
-| Тело 32×32×56 для кампании | у обоих режимов хулл 32×32×72 |
-| `FixedStepHz`, `MaxStepHeight` в `MovementConfig` | удалены вместе с DOOM-полями; шаг теперь `GoldSrcPlayerMove`, частота — `SimulationRate` профиля |
+| `MovementMath.luau` | it was the DOOM-model integrator. Two functions for the camera lived in it -- moved to `MathUtil` |
+| DOOM acceleration (583 u/s, `accelerate 50`, `stopspeed 0`) | rejected: both modes run CS 1.6 |
+| Coyote time, jump buffer | CS has neither |
+| `sv_maxvelocity 2000` as a DOOM ceiling | it is a GoldSrc constant; now it honestly belongs to GoldSrc |
+| the raycast step (`_tryStepUp`, `_tryStepDown`, `_resolveWallSlides`) | replaced by `PM_WalkMove` + `PM_FlyMove` |
+| `MovementConfig` with dozens of DOOM fields | 7 live fields remain |
+| the `R6Geometry` tests | they tested raycast logic that no longer exists |
+| a 32x32x56 body for the campaign | both modes use a 32x32x72 hull |
+| `FixedStepHz`, `MaxStepHeight` in `MovementConfig` | removed with the DOOM fields; the step is now `GoldSrcPlayerMove`, the rate is the profile's `SimulationRate` |
 
 ---
 
-## 8. Открытые задачи
+## 8. Open tasks
 
-Порядок — приоритет.
+In order of priority.
 
-1. **Повторить Studio-проверку** по 2.4 после исправлений 2.5. Первый прогон доказал, что запуск ломается: четыре отказа до первого шага симуляции. Теперь важно проверить не «запускается ли», а перечисленное в 2.4 по порядку.
-2. **Таймер забега + чекпоинты** (паркур). Сейчас их нет.
-3. **Серверная часть**: HP/патроны/урон, результаты забегов, лидерборды на `OrderedDataStore`.
-4. **Кампания**: враги, оружие, волны.
-5. **Настоящие трассы** вместо тестовой арены.
-6. **Broadphase** для мира, если парты перевалят за тысячу.
-7. **Doubleduck**: присед по скроллу вниз (сейчас duck только на Ctrl). Нужна отдельная привязка ввода, физика уже готова.
-8. **HighJump и Slide physics**: прочитать следующие статьи цикла и реализовать. Без них slide-ускорение недостижимо.
-9. **Edgebug / Jumpbug**: прочитать и реализовать; без них дальность 257+ не воспроизводится.
-10. **PM_Duck**: статья цикла про присед — сверить наш `duckStep` с первоисточником так же, как сверены остальные функции (2.10.8).
-
----
-
-## Приложение A. Контрольные числа
-
-Держать в голове (и в тестах):
-
-```
-разгон      0.1 с →  97.31 u/s
-            0.2 с → 169.40 u/s
-            0.4 с → 249.30 u/s
-            0.6 с → 250.00 u/s
-остановка   250 → 0 за 0.55 с
-прыжок      v = 268.3282 u/s, апекс 45 u, воздух 0.671 с
-присед      0.4 с, скорость ×0.333, центр −18 u
-edge         на краю скорость падает до схода с платформы
-ступенька   18 u залезается, 24 u — нет
-тоннель     36 u проходится только в приседе
-перелёт     80 u на 250 u/s перелетается
-масштаб     13.2 u/stud, 250 u/s = 18.94 студа/с
-```
-
-Числа из статей KZ-Rush, сверенные с ядром (подробно — 2.10.8):
-
-```
-такт        100 Гц, frametime 0.01 с; от него зависит ВСЁ
-трение      250 → 240 u/s за такт (4%)
-земля       accelspeed = 5% от wishspeed за такт
-воздух      wishspd кэп 30 u/s, accelspeed = 25 u/s при 250
-стрейф-окно при 275 u/s: 83.74° < u < 92.61°, оптимум 88.96°
-            при 340 u/s: 84.94° < u < 92.11°, оптимум 89.16°
-мышь        поворот 5.185° за такт при 275 u/s, 4.200° при 340
-bhop 1 FOG  скорость > 300 режется до 240
-bhop 2 FOG  310 → 261.08 (трение + fuser2)
-fuser2      1315.789429 на прыжке, −10 за такт, обнуляется за 1.31 с
-второй прыжок  импульс ×0.8792 → 235.91 u/s, апекс 34.78 u
-```
-
-## Приложение B. Файлы, которые надо прочитать, чтобы понять физику
-
-В порядке погружения:
-
-1. `src/shared/movement/CollisionWorld.luau` — свип, клип, `PM_FlyMove`.
-2. `src/shared/movement/GoldSrcMovement.luau` — арифметика движения в юнитах.
-3. `src/shared/movement/GoldSrcPlayerMove.luau` — порядок шага.
-4. `tests/run_luau_tests.mjs`, набор `Parkour` — как это проверяется.
-5. `src/shared/config/MovementProfiles.luau` — cvar'ы.
-6. `src/client/movement/GoldSrcController.luau` — мост в Roblox.
-7. `src/shared/diagnostics/PlaceDump.luau` — снимок всего места одной клавишей; читать, когда непонятно, **что** вообще происходит, а ошибок нет.
-
-И первоисточники по физике, в порядке чтения (`✅` — прочитано и сверено с кодом, `⬜` — ещё нет):
-
-1. ✅ `kz-rush.ru/ru/page/kreedz-physics` — «Физика Kreedz. Вступление»: FPS как такт движка, методология «читать код, а не учебники».
-2. ✅ `kz-rush.ru/en/page/strafe-physics` — `PM_Accelerate`, `PM_AirAccelerate`, кэп 30 u/s, откуда берётся стрейф-ускорение. **Самая важная статья цикла.**
-3. ✅ `kz-rush.ru/en/page/longjump-physics` — окно углов, почему оптимальный `u` не даёт максимальную дальность.
-4. ✅ `kz-rush.ru/en/page/bhop-physics` — FOG, `PM_PreventMegaBunnyJumping`, `fuser2`.
-5. ✅ `kz-rush.ru/en/page/kreedz-basics-part1` — техника для игрока: strafe, bhop по скроллу, doubleduck, престрейф в прыжке на камень.
-6. ⬜ `kz-rush.ru/en/page/kreedz-tutorial` — старый учебник (Xtreme-Jumps); статьи прямо говорят, что он содержит ошибки, поэтому читать его надо **после** цикла и с поправкой.
-7. ⬜ Статьи цикла про **HighJump**, **Slide physics**, **Edgebug/Jumpbug** и **PM_Duck** — не прочитаны, реализации нет.
-
+1. **Repeat the Studio check** from 2.4 after the fixes in 2.5. The first run proved that startup breaks: four failures before the first simulation step. Now the point is not "does it start" but the items in 2.4, in order.
+2. **The run timer + checkpoints** (parkour). They exist (4.1.5) and are checked offline; they are **not yet checked in Studio**.
+3. **The server side**: HP/ammo/damage, run results, leaderboards on `OrderedDataStore`.
+4. **The campaign**: enemies, weapons, waves.
+5. **Real courses** instead of the test arena.
+6. **A broadphase** for the world if parts go past a thousand.
+7. **Doubleduck**: duck on scroll down (duck is only on Ctrl now). It needs a separate input binding; the physics is ready.
+8. **HighJump and slide physics**: read the next articles in the cycle and implement. Without them slide acceleration is unreachable.
+9. **Edgebug / Jumpbug**: read and implement; without them a range above 257 is not reproduced.
+10. **PM_Duck**: the article in the cycle about ducking -- check our `duckStep` against the primary source the way the other functions were checked (2.10.8).
 
 ---
 
-## 4. Карты как данные
+## Appendix A. The numbers to hold in mind
 
-Этот раздел был про автобилдер: семь модулей, которые превращали таблицу
-комнат в парты, проверяли разрывы и печатали отчёт. **Он удалён**, вместе с
-`MapKit`, `MapPlan`, `MapParts`, `MapReport` и тремя написанными картами.
+Keep these in mind (and in the tests):
 
-Причина одна: карту делаете вы, в Studio, руками. Код, который строил
-геометрию, не мог ответить на вопрос «какая комната эта стена» лучше, чем
-Explorer, а стоил полного параллельного формата, который надо было держать
-синхронным с настоящим.
+```
+acceleration 0.1 s ->  97.31 u/s
+             0.2 s -> 169.40 u/s
+             0.4 s -> 249.30 u/s
+             0.6 s -> 250.00 u/s
+stop         250 -> 0 in 0.55 s
+jump         v = 268.3282 u/s, apex 45 u, air 0.671 s
+duck         0.4 s, speed x0.333, centre -18 u
+edge         at the edge speed drops before the player leaves
+step         18 u is climbed, 24 u is not
+tunnel       36 u is passable only ducked
+flight       an 80 u gap at 250 u/s is cleared
+scale        13.2 u/stud, 250 u/s = 18.94 studs/s
+```
 
-**Сейчас карта — это папка в Workspace.** Что в ней должно лежать и почему
-именно так — раздел 4.1.4. Что происходит после входа на неё, и как считается
-время — 4.1.5. Кода, который создаёт парты, нет ни одной строки; это
-проверяется тестом («a module in maps/ creates no instances»).
+Numbers from the KZ-Rush articles, checked against the core (details in 2.10.8):
 
-Что пришло на смену автобилдеру, по одному предложению на модуль:
+```
+tick        100 Hz, frametime 0.01 s; everything depends on it
+friction    250 -> 240 u/s per tick (4%)
+ground      accelspeed = 5% of wishspeed per tick
+air         wishspd caps at 30 u/s, accelspeed = 25 u/s at 250
+strafe window at 275 u/s: 83.74 < u < 92.61, optimum 88.96
+              at 340 u/s: 84.94 < u < 92.11, optimum 89.16
+mouse       5.185 deg per tick at 275 u/s, 4.200 at 340
+bhop 1 FOG  speed above 300 is cut to 240
+bhop 2 FOG  310 -> 261.08 (friction + fuser2)
+fuser2      1315.789429 on a jump, -10 per tick, zeroed in 1.31 s
+second jump impulse x0.8792 -> 235.91 u/s, apex 34.78 u
+```
 
-| Модуль | Роль |
+## Appendix B. The files to read to understand the physics
+
+In order of immersion:
+
+1. `src/shared/movement/CollisionWorld.luau` -- sweep, clip, `PM_FlyMove`.
+2. `src/shared/movement/GoldSrcMovement.luau` -- the movement arithmetic in units.
+3. `src/shared/movement/GoldSrcPlayerMove.luau` -- the order of the step.
+4. `tests/run_luau_tests.mjs`, the `Parkour` suite -- how it is checked.
+5. `src/shared/config/MovementProfiles.luau` -- the cvars.
+6. `src/client/movement/GoldSrcController.luau` -- the bridge into Roblox.
+7. `src/shared/diagnostics/PlaceDump.luau` -- a snapshot of the whole place on one key; read it when it is unclear **what** is happening and there are no errors.
+
+And the primary sources on physics, in reading order (`done` -- read and checked against the code, `todo` -- not yet):
+
+1. done `kz-rush.ru/ru/page/kreedz-physics` -- "Kreedz Physics. Introduction": FPS as the engine tick, the "read the code, not the tutorials" methodology.
+2. done `kz-rush.ru/en/page/strafe-physics` -- `PM_Accelerate`, `PM_AirAccelerate`, the 30 u/s cap, where strafe acceleration comes from. **The most important article of the cycle.**
+3. done `kz-rush.ru/en/page/longjump-physics` -- the angle window, why the optimal `u` does not give the maximum distance.
+4. done `kz-rush.ru/en/page/bhop-physics` -- FOG, `PM_PreventMegaBunnyJumping`, `fuser2`.
+5. done `kz-rush.ru/en/page/kreedz-basics-part1` -- technique for the player: strafe, bhop on scroll, doubleduck, prestrafe into a jump onto a rock.
+6. todo `kz-rush.ru/en/page/kreedz-tutorial` -- the old tutorial (Xtreme-Jumps); the articles say plainly that it contains errors, so read it **after** the cycle and with corrections in mind.
+7. todo the articles in the cycle about **HighJump**, **slide physics**, **Edgebug/Jumpbug** and **PM_Duck** -- not read, not implemented.
+
+
+---
+
+## 4. Maps as data
+
+This section used to be about the autobuilder: seven modules that turned a table of rooms into parts, checked the gaps and printed a report. **It is gone**, along with `MapKit`, `MapPlan`, `MapParts`, `MapReport` and three written maps.
+
+There is one reason: you build the map yourself, in Studio, by hand. Code that built geometry could not answer "which room is this wall" better than the Explorer, and it cost a complete parallel format that had to be kept in sync with the real one.
+
+**A map is now a folder in Workspace.** What has to be in it, and why exactly so, is section 4.1.4. What happens after entering it, and how time is counted, is 4.1.5. There is not one line of code that creates parts; that is checked by a test ("a module in maps/ creates no instances").
+
+What replaced the autobuilder, one sentence per module:
+
+| Module | Role |
 |---|---|
-| `maps/MapDefs` | читает Workspace и отдаёт список карт: id, спавн, финиш, зоны |
-| `maps/RunCore` | чистая машина забега: сплиты по зонам, финиш, форматирование |
-| `services/MapService` | телепорт: выбранная карта — всем, `R` — одному |
-| `services/RunRecord` | принимает финиш, проверяет, что он правдоподобен, хранит лучшее время |
-| `client/services/Run` | детектор зон, часы на экране, клавиша `R` |
-| `client/ui/TimerPanel` | рисует то, что насчитал `RunCore` |
+| `maps/MapDefs` | reads Workspace and returns the list of maps: id, spawn, finish, zones |
+| `maps/RunCore` | a pure run machine: splits by zone, finish, formatting |
+| `services/MapService` | teleport: the chosen map to everyone, `R` to one player |
+| `services/RunRecord` | accepts a finish, checks it is plausible, stores the best time |
+| `client/services/Run` | the zone detector, the on-screen clock, the `R` key |
+| `client/ui/TimerPanel` | draws what `RunCore` counted |
 
-Таймер и сплиты — новая часть, и она проверяется офлайн: 10 инвариантов в
-`tests/run_luau_tests.mjs`, включая «повторный вход в ту же зону не двигает
-часы» и «законченный забег не продолжается». Это те два бага, которые иначе
-нашлись бы только чтением чисел в Studio.
+The timer and the splits are the new part, and they are checked offline: 10 invariants in `tests/run_luau_tests.mjs`, including "re-entering the same zone does not move the clock" and "a finished run does not continue". Those are the two bugs that would otherwise have been found only by reading numbers in Studio.
 
-### 4.6 Главное меню
+### 4.6 The main menu
 
-Лейаут — Counter-Strike: Source: полноэкранный фон, лого слева сверху, вертикальный список команд под ним. Это не копия: арт свой, фон рисуется процедурно (силуэты на сетке карт, детерминированный псевдослучайный ряд — небо не переставляется между сессиями), палитра своя и совпадает с картами.
+The layout is the reference picture: a black page, the name centred at the top, the maps in two columns filled down each column, and `2020mods` with its image placeholder in the bottom-right corner. Nothing is outlined, nothing is boxed; the selection is a white slab with black text on it and everything else is white text at reduced opacity.
 
-Первая версия меню была карточной: режимы слева, скроллящийся список карт справа, панель действий снизу. Это лейаут сайта, а не входной двери игры; он выброшен целиком.
+**One theme, not five.** Colours, the font, the title and row sizes, the column count and the footer sizes live in `src/shared/config/UiTheme.luau`, and both the menu and the settings panel paint through it. `paintRow` is the whole visual grammar: one white row with black text, the rest white at lower opacity. The brief was to keep exactly this style everywhere, and a style copied into five widgets is five definitions of it.
 
-Управление с клавиатуры остаётся (`↑ ↓`, `Enter`), но теперь это удобство, а не единственный путь: мышь в меню свободна.
+**The name is longer than the old one.** "PARKOUR TEST PLACE" at 72 pt is close to the width of a 1280 px window, so the label scales to fit and a `UITextSizeConstraint` keeps the ceiling at the theme size: a wide screen gets the large title from the reference, a narrow one gets the whole name.
 
-**Порядок, который важен — и который теперь выражен зависимостью.** Раньше колбэк деплоя закрывал меню и поднимал HUD, но HUD объявлялся **после** меню, так что замыкание захватывало ещё `nil` — слот локала, а не будущее значение. HUD нельзя было поднять деплоем: он был виден в меню и пропадал в игре, ровно наоборот. Теперь это не вопрос места в файле: `Hud` — модуль, а `Menu` его не знает; оба читают `GameMode`, и видимость HUD определяет один модуль, который им владеет.
+The first version of the menu was a card layout: modes on the left, a scrolling map list on the right, an action panel below. That is a website layout, not the front door of a game; it was thrown out entirely.
+
+Keyboard control remains (up/down, `Enter`), but it is a convenience rather than the only path: the mouse in the menu is free.
+
+**The order that matters -- and that is now expressed as a dependency.** The deploy callback used to close the menu and raise the HUD, but the HUD was declared **after** the menu, so the closure captured `nil` -- a local slot, not a future value. The HUD could not be raised by deploy: it was visible in the menu and vanished in game, exactly backwards. Now it is not a question of file position: `Hud` is a module, and `Menu` does not know it; both read `GameMode`, and the HUD's visibility is decided by the one module that owns it.
+
+**And the same class of fault, for the settings panel.** `SettingsPanel` was registered before `UiConfig` in `init.client.luau`, so its factory call failed and the panel was never built -- RightShift opened nothing. A missing factory now warns instead of returning silently, and a structural check reads the registration order out of `init.client.luau` and fails when any widget is loaded before a module it requires. Verified by mutation: moving `UiConfig` to the end fails it with the widget and both line numbers.

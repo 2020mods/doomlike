@@ -19,11 +19,9 @@
 
 export type SecretDef = {
 	Id: string,
-	NameRu: string,
 	-- What the player finds inside; used by tests and the intermission counter.
 	Rewards: { string },
 	-- Short player-facing hint kept here so the level build stays data-driven.
-	HintRu: string,
 }
 
 export type SpawnEntry = {
@@ -44,7 +42,6 @@ export type LevelDef = {
 	Id: string,
 	Number: number,
 	NameEn: string,
-	NameRu: string,
 	-- Par time in seconds, straight from cpars[] in g_game.c.
 	ParTimeSeconds: number,
 	MusicReference: string,
@@ -67,7 +64,7 @@ local LevelData_MAP01: LevelDef = {
 	Id = "MAP01",
 	Number = 1,
 	NameEn = "Entryway",
-	NameRu = "ПАРАДНЫЙ ВХОД",
+	NameEn = "Entryway",
 	-- g_game.c cpars[0] = 30 seconds.
 	ParTimeSeconds = 30,
 	MusicReference = "Running from Evil",
@@ -85,33 +82,33 @@ local LevelData_MAP01: LevelDef = {
 	Secrets = {
 		{
 			Id = "MAP01_S1",
-			NameRu = "Комната с синим полом",
+			NameEn = "The blue floor room",
 			Rewards = { "Stimpack", "Stimpack", "SecurityArmor" },
-			HintRu = "Нажми кнопку ближе к входу",
+			HintEn = "Press the button nearer the entrance",
 		},
 		{
 			Id = "MAP01_S2",
-			NameRu = "Лифт в пещере",
+			NameEn = "The lift in the cave",
 			Rewards = { "SecurityArmor" },
-			HintRu = "Поднимись на лифте и открой стену перед собой",
+			HintEn = "Ride the lift up and open the wall in front of you",
 		},
 		{
 			Id = "MAP01_S3",
-			NameRu = "Переключатель за секретом 2",
+			NameEn = "The switch behind secret 2",
 			Rewards = { "Stimpack" },
-			HintRu = "В секрете 2 нажми переключатель, он откроет проход к окну",
+			HintEn = "In secret 2 press the switch, it opens the way to the window",
 		},
 		{
 			Id = "MAP01_S4",
-			NameRu = "Ракетомёт за блоком",
+			NameEn = "The rocket launcher behind the block",
 			Rewards = { "RocketLauncher", "Clip", "Clip" },
-			HintRu = "Поднимись на лифте, прыгни на квадратный блок",
+			HintEn = "Ride the lift up, jump onto the square block",
 		},
 		{
 			Id = "MAP01_S5",
-			NameRu = "Стена у входа в секрет 3",
+			NameEn = "The wall by the entrance to secret 3",
 			Rewards = { "Stimpack", "SecurityArmor" },
-			HintRu = "Открой стену рядом со входом в секрет 3",
+			HintEn = "Open the wall next to the entrance to secret 3",
 		},
 	},
 
