@@ -903,6 +903,22 @@ check(
 		"a picture behind the list is something to read past on the way to the list");
 	check(!/paintBackground|Skyline|Silhouettes/.test(menuCode),
 		"the procedural artwork is gone with it");
+	// The name on the front door. It is a product decision, and a stray edit to
+	// it is invisible in every other test: the menu would still be black, still
+	// list the maps, and still say the wrong thing.
+	check(menuCode.includes('title.Text = "PARKOUR TEST PLACE"'),
+		"the menu title is PARKOUR TEST PLACE",
+		"the place is called PARKOUR TEST PLACE; anything else is a rename, not a fix");
+
+	// The same name is what the HUD and the logs are branded with, so the old
+	// one must not linger as user-visible chrome anywhere.
+	const titleUses = fs.readdirSync(uiDir)
+		.filter((f) => f.endsWith(".luau"))
+		.filter((f) => /"GODLIKE"/.test(fs.readFileSync(path.join(uiDir, f), "utf8")));
+	check(titleUses.length === 0,
+		"no screen still paints the old name",
+		titleUses.join(", ") + " -- the title is PARKOUR TEST PLACE everywhere");
+
 	check(menuCode.includes("MapDefs.refresh()"),
 		"the list is read from the place every time it is drawn",
 		"a cached list is a menu that can offer a map the server cannot find");
@@ -914,7 +930,7 @@ check(
 	// the player should not have to make before seeing a map.
 	check(!/makeRow\(list, "Mode_/.test(menuCode), "there is no mode selector",
 		"a mode is chosen before the player knows which maps exist");
-	check(!/Quit|ВЫХОД/.test(menuCode), "there is no quit row",
+	check(!/Quit/.test(menuCode), "there is no quit row",
 		"the list of maps is the menu, so the list is what it offers");
 
 	// Keyboard and mouse must both drive the same two actions, and the keys must
@@ -1677,7 +1693,7 @@ check(
 //
 //     MapService ready; 1 map(s) [MAP01]
 //
-// while the client's menu, created during the same second, drew "нет карт"
+// while the client's menu, created during the same second, drew "no maps"
 // and never redrew. Workspace replicates after the client's modules start, so
 // a list built once at startup is a list built before the maps exist.
 //
@@ -1975,6 +1991,58 @@ check(
 	check(problems.length === 0,
 		"every widget is loaded after the modules it requires",
 		problems.join("; ") + " -- the dependent loads first and throws on require, which looks like a dead key");
+}
+
+// ---------------------------------------------------------------------------
+// THE REPOSITORY SPEAKS ONE LANGUAGE.
+//
+// The product is read by players who do not all read Russian, and the code is
+// read by whoever opens the repository next. A mixed-language tree is not a
+// style preference: a log line in one language and an error in another is a
+// diagnostic that has to be translated before it can be understood, and a
+// comment nobody can read is a comment nobody updates.
+//
+// This is an invariant rather than a one-off cleanup, because the cleanup is
+// exactly the thing that gets undone one string at a time. Anything outside
+// the Cyrillic range is unaffected; only the presence of Cyrillic fails it.
+// ---------------------------------------------------------------------------
+{
+	const CYRILLIC = /[\u0400-\u04FF]/;
+
+	const walk = (dir, out) => {
+		for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+			if (entry.name === ".git" || entry.name === "node_modules") continue;
+			const full = path.join(dir, entry.name);
+			if (entry.isDirectory()) walk(full, out);
+			else out.push(full);
+		}
+		return out;
+	};
+
+	const offenders = [];
+	for (const file of walk(".", [])) {
+		// Binary-ish files cannot be read as text and cannot carry a comment.
+		if (/\.(png|jpg|jpeg|gif|ico|rbxl|rbxlx|rbxm|rbxmx|zip|gz|mp3|ogg|wav)$/i.test(file)) continue;
+
+		let text;
+		try {
+			text = fs.readFileSync(file, "utf8");
+		} catch {
+			continue;
+		}
+
+		const lines = text.split("\n");
+		for (let i = 0; i < lines.length; i++) {
+			if (CYRILLIC.test(lines[i])) {
+				offenders.push(`${file}:${i + 1}`);
+			}
+		}
+	}
+
+	check(offenders.length === 0,
+		"no Cyrillic anywhere in the repository",
+		`found ${offenders.length} line(s), first: ${offenders.slice(0, 8).join(", ")} -- ` +
+			"the product and the code are English only");
 }
 
 const total = checksRun;

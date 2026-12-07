@@ -1,87 +1,87 @@
-# godlike
+# Parkour Test Place
 
-Roblox-плейс с двумя режимами на общей физике **Counter-Strike 1.6**: паркур (главный) и кампания в стиле DOOM.
+A Roblox place with two modes on one shared **Counter-Strike 1.6** physics core: parkour (the main one) and a DOOM-style campaign.
 
-Полное техническое задание — **[docs/TZ.md](docs/TZ.md)**. Оно единственное действующее; остальные документы в `docs/` устарели и удалены.
+The full technical specification is **[docs/TZ.md](docs/TZ.md)**. It is the only living document; the older ones in `docs/` are obsolete and removed.
 
 ---
 
-## Что внутри
+## What is inside
 
-| | **Паркур** | **Кампания** |
+| | **Parkour** | **Campaign** |
 |---|---|---|
-| Цель | пройти трассу на время | зачистить арену |
-| Физика | CS 1.6 | та же |
-| Bhop | по таймингу | авто |
-| Рейтинг | да | нет |
+| Goal | finish the course against the clock | clear the arena |
+| Physics | CS 1.6 | the same |
+| Bhop | timed | automatic |
+| Ranking | yes | no |
 
-Оба режима — это **один** порт `pm_shared.cpp` из ReGameDLL_CS, построчно. Единственная разница в движении — флаг `AutoBhop`.
+Both modes are **one** port of `pm_shared.cpp` from ReGameDLL_CS, line for line. The only difference in movement is the `AutoBhop` flag.
 
-## Физика в цифрах
+## Physics in numbers
 
 ```
-масштаб      13.2 map units на студ
-бег          250 u/s   = 18.94 студа/с
-прыжок       268.33 u/s, апекс 45 u = 3.41 студа, 0.671 с в воздухе
-разгон       0.1 с → 97.31 u/s, 0.6 с → 250 u/s
-остановка    250 → 0 за 0.55 с
-гравитация   800 u/s² = 60.61 студа/с²
-ступенька    18 u = 1.364 студа
-хулл         32×32×72 u стоя, 32×32×36 u в приседе
+scale        13.2 map units per stud
+run          250 u/s   = 18.94 studs/s
+jump         268.33 u/s, apex 45 u = 3.41 studs, 0.671 s airborne
+acceleration 0.1 s -> 97.31 u/s, 0.6 s -> 250 u/s
+stop         250 -> 0 in 0.55 s
+gravity      800 u/s^2 = 60.61 studs/s^2
+step         18 u = 1.364 studs
+hull         32x32x72 u standing, 32x32x36 u ducked
 ```
 
-cvar'ы: `sv_accelerate 5`, `sv_airaccelerate 10`, `sv_friction 4`, `sv_stopspeed 75`, `sv_edgefriction 2`, `sv_maxspeed 320`, `sv_maxvelocity 2000`, `sv_stepsize 18`, `sv_bounce 1`, присед 0.4 с ×0.333.
+cvars: `sv_accelerate 5`, `sv_airaccelerate 10`, `sv_friction 4`, `sv_stopspeed 75`, `sv_edgefriction 2`, `sv_maxspeed 320`, `sv_maxvelocity 2000`, `sv_stepsize 18`, `sv_bounce 1`, duck 0.4 s x 0.333.
 
-## Три уровня физики
+## Three layers of physics
 
-1. **`CollisionWorld.luau`** — свип выпуклого AABB, `PM_ClipVelocity`, `PM_FlyMove` (4 бампа, 5 плоскостей, флаги 0/1/2/3/4).
-2. **`GoldSrcMovement.luau`** — арифметика в юнитах: `PM_Accelerate`, `PM_AirAccelerate`, `PM_Friction` (+ edge probe), `PM_Jump`, `PM_PreventMegaBunnyJumping`, стамина, присед, view offset.
-3. **`GoldSrcPlayerMove.luau`** — весь порядок `PM_PlayerMove`: таймеры → categorize → присед → половинная гравитация → прыжок → трение/ускорение → `PM_WalkMove` (ступеньки) / `PM_AirMove` → приземление → кламп → eye offset.
+1. **`CollisionWorld.luau`** -- convex AABB sweep, `PM_ClipVelocity`, `PM_FlyMove` (4 bumps, 5 planes, flags 0/1/2/3/4).
+2. **`GoldSrcMovement.luau`** -- the arithmetic in units: `PM_Accelerate`, `PM_AirAccelerate`, `PM_Friction` (+ edge probe), `PM_Jump`, `PM_PreventMegaBunnyJumping`, stamina, duck, view offset.
+3. **`GoldSrcPlayerMove.luau`** -- the whole `PM_PlayerMove` order: timers -> categorize -> duck -> half gravity -> jump -> friction/acceleration -> `PM_WalkMove` (steps) / `PM_AirMove` -> landing -> clamp -> eye offset.
 
-Модули чистые: без `Instance`, без `game`, без `require`. Зависимости передаются через `init`, поэтому восьмишаговые сквозные сценарии гоняются офлайн в Node.
+The modules are pure: no `Instance`, no `game`, no `require`. Dependencies arrive through `init`, which is why the eight end-to-end scenarios run offline in Node.
 
-## Проверка
+## Checking
 
 ```bash
-node tests/run_luau_tests.mjs        # компиляция + все наборы, включая Parkour
+node tests/run_luau_tests.mjs        # compile + every suite, including Parkour
 node tests/check_project_structure.mjs
 stylua src/
 ```
 
-Восемь сквозных сценариев (`Parkour`) — это ядро доверия к физике: разгон по контрольным точкам, остановка, апекс прыжка, гейт `oldbuttons`, ступенька 18 u против 24 u, тоннель 36 u, edge friction, перелёт всех гэпов арены.
+The eight end-to-end scenarios (`Parkour`) are the core of the physics: acceleration against checkpoints, stopping, jump apex, the `oldbuttons` gate, an 18 u step against a 24 u one, a 36 u tunnel, edge friction, and clearing every gap in the arena.
 
-**В Studio ещё не проверялось.** Блокирующие пункты — раздел 2.4 в ТЗ.
+**Not yet checked in Studio.** The blocking items are section 2.4 of the spec.
 
-## Структура
+## Structure
 
 ```
 src/shared/
-  config/     ScaleConfig, MovementProfiles (cvar'ы), MovementConfig, Camera, Ui, Weapon, Enemy
-  data/       оружие, враги, сложности, пикапы, игрок, уровни
+  config/     ScaleConfig, MovementProfiles (cvars), MovementConfig, Camera, Ui, Weapon, Enemy
+  data/       weapons, enemies, difficulties, pickups, player, levels
   movement/   CollisionWorld, GoldSrcMovement, GoldSrcPlayerMove
   util/       MathUtil
 src/server/
-  config/     PhysicsRuntime (гравитация, шаг физики)
+  config/     PhysicsRuntime (gravity, physics step)
   gameplay/   PlaytimeTracker
-  world/      TestArenaBuilder (размеры выводятся из активного профиля)
+  world/      TestArenaBuilder (dimensions come from the active profile)
 src/client/
   camera/     FirstPersonCameraController
   movement/   GoldSrcController, WorldCollisionAdapter, SinglePartBody, R6BodyCollider
   ui/         MovementDebugHud, Automap, CustomLeaderboard
 ```
 
-Rojo: `src/shared` → `ReplicatedStorage.GodlikeShared`, `src/server` → `ServerScriptService.GodlikeServer`, `src/client` → `StarterPlayer.StarterCharacterScripts.GodlikeClient`.
+Rojo: `src/shared` -> `ReplicatedStorage.GodlikeShared`, `src/server` -> `ServerScriptService.GodlikeServer`, `src/client` -> `StarterPlayer.StarterCharacterScripts.GodlikeClient`.
 
-## Управление
+## Controls
 
-- `W A S D` — движение
-- Мышь — обзор
-- `Space` — прыжок (в паркуре отпустить, чтобы прыгнуть снова)
-- `Ctrl` — присед
-- `Tab` — таблица игроков
-- `` ` `` — автомапа
-- `F3` — отладочный HUD
+- `W A S D` -- move
+- Mouse -- look
+- `Space` -- jump (release it in parkour to jump again)
+- `Ctrl` -- duck
+- `Tab` -- player list
+- `` ` `` -- automap
+- `F3` -- debug HUD
 
-## Ассеты
+## Assets
 
-Только свои. Никаких моделей, текстур, звуков и названий Valve или id. «DOOM-стиль» в кампании — это темп и структура арен, а не чужие материалы.
+Ours only. No models, textures, sounds or names from Valve or id. "DOOM-style" in the campaign means the pace and the arena structure, not anyone else's content.

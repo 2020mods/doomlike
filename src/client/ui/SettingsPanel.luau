@@ -191,7 +191,7 @@ function SettingsPanel.new(): SettingsPanel
 	title.TextSize = 40
 	title.TextColor3 = color(UiConfig.Colors.White)
 	title.TextXAlignment = Enum.TextXAlignment.Center
-	title.Text = "НАСТРОЙКИ"
+	title.Text = "SETTINGS"
 	title.LayoutOrder = 0
 	title.Parent = box
 
@@ -229,7 +229,7 @@ function SettingsPanel.new(): SettingsPanel
 	hint.TextColor3 = color(UiConfig.Colors.White)
 	hint.TextTransparency = 0.55
 	hint.TextXAlignment = Enum.TextXAlignment.Center
-	hint.Text = "↑ ↓  ВЫБОР     ← →  ИЗМЕНИТЬ     ENTER  ДЕЙСТВИЕ     ESC  ЗАКРЫТЬ"
+	hint.Text = "UP DOWN  SELECT     LEFT RIGHT  CHANGE     ENTER  ACTIVATE     ESC  CLOSE"
 	hint.LayoutOrder = 3
 	hint.Parent = box
 

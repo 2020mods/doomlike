@@ -13,11 +13,11 @@
 
 	WHAT IS ON SCREEN
 
-	    GODLIKE                 <- the name, so you know what you are in
-	    MAP01   Холл            <- one row per map in Workspace
+	    PARKOUR TEST PLACE      <- the name, so you know what you are in
+	    MAP01   Hall            <- one row per map in Workspace
 	    MAP02   ...
 	    ...
-	    клавиши: ↑ ↓  ENTER  ESC
+	    keys: UP DOWN  ENTER  ESC
 
 	A row is one line of text. The selected row is the only bright thing in the
 	window, and the selection bar to its left says where you are. Rows are
@@ -96,7 +96,7 @@ local FONT = Enum.Font[UiTheme.Font]
 local ROW_HEIGHT = UiTheme.RowHeight
 local ROW_TOP = UiTheme.ListTop
 local COLUMNS = UiTheme.Columns
--- One column's width. 300 at RowSize 34 fits "map06   3 секунды" with room
+-- One column's width. 300 at RowSize 34 fits "map06   3 seconds" with room
 -- for the slab's 24 px of padding either side.
 local CELL_WIDTH = 300
 
@@ -110,10 +110,10 @@ local CELL_WIDTH = 300
 ---@param map any
 ---@return string
 local function rowText(map: any): string
-	if map.NameRu == map.Id then
+	if map.Name == map.Id then
 		return map.Id
 	end
-	return string.format("%s   %s", map.Id, map.NameRu)
+	return string.format("%s   %s", map.Id, map.Name)
 end
 
 export type MainMenu = {
@@ -164,7 +164,7 @@ function MainMenu._build(self: InternalMainMenu)
 	--[=[
 		CLEAR THE WHOLE LIST, NOT JUST THE ROWS.
 
-		`_rows` only holds map buttons, so the "нет карт" labels were left
+		`_rows` only holds map buttons, so the "no maps" labels were left
 		behind on every rebuild -- the dump showed NoMaps and NoMapsWhy twice,
 		one pair stacked on the other. Everything inside the list frame is
 		this function's to destroy, so it destroys all of it.
@@ -190,7 +190,7 @@ function MainMenu._build(self: InternalMainMenu)
 		empty.TextSize = 24
 		empty.TextColor3 = COLORS.text
 		empty.TextXAlignment = Enum.TextXAlignment.Center
-		empty.Text = "нет карт"
+		empty.Text = "no maps"
 		empty.Parent = self._list
 
 		local why = Instance.new("TextLabel")
@@ -203,7 +203,7 @@ function MainMenu._build(self: InternalMainMenu)
 		why.TextColor3 = COLORS.text
 		why.TextTransparency = 0.5
 		why.TextXAlignment = Enum.TextXAlignment.Center
-		why.Text = "нужна папка MAP01: Spawnpoint, Endpoint, Zone01"
+		why.Text = "MAP01 folder expected, with Spawnpoint, Endpoint, Zone01"
 		why.Parent = self._list
 		return
 	end
@@ -322,7 +322,7 @@ function MainMenu._deploy(self: InternalMainMenu)
 		return
 	end
 	local map = MapDefs.get(mapId)
-	self:SetStatus(string.format("загрузка %s ...", mapId))
+	self:SetStatus(string.format("loading %s ...", mapId))
 	self._onDeploy(mapId, if map then map.Mode else "Campaign")
 end
 
@@ -377,7 +377,7 @@ function MainMenu.new(): MainMenu
 	--[=[
 		THE TITLE IS THE ONE THING THAT IS NOT IN THE COLUMN.
 
-		In the reference "GODLIKE" is centred across the page and set much
+		In the reference the name is centred across the page and set much
 		larger than anything else; the map list starts below it, in columns of
 		its own. A left-aligned title over a left-aligned list reads as a
 		header for the list rather than as the name of the game.
@@ -391,8 +391,23 @@ function MainMenu.new(): MainMenu
 	title.TextSize = UiTheme.TitleSize
 	title.TextColor3 = COLORS.text
 	title.TextXAlignment = Enum.TextXAlignment.Center
-	title.Text = "GODLIKE"
+	title.Text = "PARKOUR TEST PLACE"
 	title.ZIndex = 12
+	--[=[
+		SCALE DOWN, DO NOT CLIP.
+
+		The old name was one word and fitted anywhere. "PARKOUR TEST PLACE" is
+		seventeen characters, and at 72 pt it is already close to the width of
+		a 1280 px window -- on a narrower one, a fixed-size label clips the end
+		of its own name. TextScaled lets the label fit the line to its box, and
+		the constraint keeps the ceiling at the theme's size so a wide screen
+		still gets the large title from the reference.
+	]=]
+	title.TextScaled = true
+	local limit = Instance.new("UITextSizeConstraint")
+	limit.Name = "TitleSizeLimit"
+	limit.MaxTextSize = UiTheme.TitleSize
+	limit.Parent = title
 	title.Parent = gui
 
 	--[=[
@@ -488,7 +503,7 @@ function MainMenu.new(): MainMenu
 	hint.TextColor3 = COLORS.text
 	hint.TextTransparency = 0.55
 	hint.TextXAlignment = Enum.TextXAlignment.Center
-	hint.Text = "ENTER  начать      ↑ ↓  выбрать"
+	hint.Text = "ENTER  start      UP DOWN  select"
 	hint.ZIndex = 12
 	hint.Parent = gui
 
@@ -547,7 +562,7 @@ function MainMenu.new(): MainMenu
 
 		while the client's copy of Workspace held nothing but Camera and
 		Terrain, so `MapDefs.refresh()` found no folders and the menu drew
-		"нет карт" -- once, and then never again. The rows were built before
+		"no maps" -- once, and then never again. The rows were built before
 		the maps existed and nothing rebuilt them.
 
 		So the list listens to Workspace. Any folder or model arriving, or

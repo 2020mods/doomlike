@@ -197,7 +197,7 @@ local function handleRequest(player: Player, mapId: any): (boolean, string, CFra
 	print(string.format(
 		"[godlike map] %s (%s) for %d player(s): %d, %d, %d",
 		mapId,
-		map.NameRu,
+		map.Name,
 		playerCount(),
 		math.floor(map.Spawn.X),
 		math.floor(map.Spawn.Y),
@@ -404,7 +404,7 @@ function MapService.Start(_self: any, _manager: any)
 		print(string.format(
 			"[godlike map]   %s  %-16s  spawn (%.0f, %.0f, %.0f)  zones %d%s",
 			map.Id,
-			map.NameRu,
+			map.Name,
 			spawn.X,
 			spawn.Y,
 			spawn.Z,

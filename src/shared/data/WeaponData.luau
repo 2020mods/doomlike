@@ -42,7 +42,7 @@
 	frame. Some community tables quote 51 tics / 41 rounds per minute by skipping
 	that frame; 57 tics / 36.8 rpm is what actually limits sustained fire.
 
-	MVP scope decision (spec 5.1, "Решение по объёму")
+	MVP scope decision (spec 5.1, "Scope decision")
 	-------------------------------------------------
 	`ImplementedInMvp = false` marks weapons that are only data for now.
 	The MVP ships slots 1–3 (fist, chainsaw, pistol, shotgun, super shotgun).
@@ -160,7 +160,6 @@ local Weapons: { [string]: WeaponDef } = {
 		Id = "Fist",
 		Slot = 1,
 		NameEn = "Fist",
-		NameRu = "КУЛАК",
 		AmmoType = "None",
 		AmmoPerShot = 0,
 		TicsPerAttackCycle = 17,
@@ -182,7 +181,6 @@ local Weapons: { [string]: WeaponDef } = {
 		Id = "Chainsaw",
 		Slot = 1,
 		NameEn = "Chainsaw",
-		NameRu = "БЕНЗОПИЛА",
 		AmmoType = "None",
 		AmmoPerShot = 0,
 		TicsPerAttackCycle = 8,
@@ -204,7 +202,6 @@ local Weapons: { [string]: WeaponDef } = {
 		Id = "Pistol",
 		Slot = 2,
 		NameEn = "Pistol",
-		NameRu = "ПИСТОЛЕТ",
 		AmmoType = "Bullets",
 		AmmoPerShot = 1,
 		TicsPerAttackCycle = 14,
@@ -228,7 +225,6 @@ local Weapons: { [string]: WeaponDef } = {
 		Id = "Shotgun",
 		Slot = 3,
 		NameEn = "Shotgun",
-		NameRu = "ДРОБОВИК",
 		AmmoType = "Shells",
 		AmmoPerShot = 1,
 		TicsPerAttackCycle = 37,
@@ -252,7 +248,6 @@ local Weapons: { [string]: WeaponDef } = {
 		Id = "SuperShotgun",
 		Slot = 3,
 		NameEn = "Super Shotgun",
-		NameRu = "СУПЕРДРОБОВИК",
 		AmmoType = "Shells",
 		AmmoPerShot = 2,
 		TicsPerAttackCycle = 57,
@@ -276,7 +271,6 @@ local Weapons: { [string]: WeaponDef } = {
 		Id = "Chaingun",
 		Slot = 4,
 		NameEn = "Chaingun",
-		NameRu = "ПУЛЕМЁТ",
 		AmmoType = "Bullets",
 		AmmoPerShot = 1,
 		TicsPerAttackCycle = 8,
@@ -300,7 +294,6 @@ local Weapons: { [string]: WeaponDef } = {
 		Id = "RocketLauncher",
 		Slot = 5,
 		NameEn = "Rocket Launcher",
-		NameRu = "РАКЕТОМЁТ",
 		AmmoType = "Rockets",
 		AmmoPerShot = 1,
 		TicsPerAttackCycle = 20,
@@ -322,7 +315,6 @@ local Weapons: { [string]: WeaponDef } = {
 		Id = "PlasmaRifle",
 		Slot = 6,
 		NameEn = "Plasma Rifle",
-		NameRu = "ПЛАЗМА",
 		AmmoType = "Cells",
 		AmmoPerShot = 1,
 		TicsPerAttackCycle = 3,

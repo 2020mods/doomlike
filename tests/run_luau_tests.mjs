@@ -891,8 +891,8 @@ for _, pickup in PICKUP_DATA.Pickups do
 end
 
 -- Locked-door wording is unique per colour and ends with a period.
-assert(string.find(UiConfig.Messages.NeedBlueKey, "СИНИЙ", 1, true) ~= nil, "blue key message mentions the blue key")
-assert(string.find(UiConfig.Messages.NeedRedKey, "КРАСНЫЙ", 1, true) ~= nil, "red key message mentions the red key")
+assert(string.find(UiConfig.Messages.NeedBlueKey, "BLUE KEY", 1, true) ~= nil, "blue key message mentions the blue key")
+assert(string.find(UiConfig.Messages.NeedRedKey, "RED KEY", 1, true) ~= nil, "red key message mentions the red key")
 
 -- English reference strings are kept for verification against d_englsh.h.
 assert(UiConfig.EnglishReference.GotChainsaw == "A chainsaw!  Find some meat!", "chainsaw reference string")
@@ -2552,14 +2552,14 @@ end
 -- 8. THE LOBBY EXISTS, IS MAP00, NEEDS NO ENDPOINT, AND IS NOT A DESTINATION.
 do
 	local world = makeWorld(2)
-	local lobby = makeMap("MAP00", { spawn = Vector3.new(0, 5, 0), title = "Убежище" })
+	local lobby = makeMap("MAP00", { spawn = Vector3.new(0, 5, 0), title = "Haven" })
 	lobby.Parent = world
 	MapDefs.refresh(world)
 
 	local found = MapDefs.lobby()
 	assert(found, "MAP00 in Workspace is the lobby")
 	assert(found.IsLobby == true, "and it says so")
-	assert(found.NameRu == "Убежище", "the lobby's Title is shown, got " .. tostring(found.NameRu))
+	assert(found.Name == "Haven", "the lobby's Title is shown, got " .. tostring(found.Name))
 	assert(found.End == nil, "the lobby has no finish, and that is not an error")
 
 	for _, map in MapDefs.forMode("Campaign") do
@@ -2620,11 +2620,11 @@ end
 -- 12. Title and mode come from the folder when they are there.
 do
 	local world = Instance.new("Workspace")
-	local map = makeMap("MAP02", { title = "Склад", mode = "Parkour" })
+	local map = makeMap("MAP02", { title = "Warehouse", mode = "Parkour" })
 	map.Parent = world
 	MapDefs.refresh(world)
 	local listed = MapDefs.get("MAP02")
-	assert(listed.NameRu == "Склад", "the Title value is the menu title, got " .. tostring(listed.NameRu))
+	assert(listed.Name == "Warehouse", "the Title value is the menu title, got " .. tostring(listed.Name))
 	assert(listed.Mode == "Parkour", "the Mode attribute moves it to parkour, got " .. tostring(listed.Mode))
 end
 
@@ -2632,7 +2632,7 @@ end
 do
 	local world = makeWorld(1)
 	MapDefs.refresh(world)
-	assert(MapDefs.get("MAP01").NameRu == "MAP01",
+	assert(MapDefs.get("MAP01").Name == "MAP01",
 		"without a Title the id is shown, not a placeholder nobody wrote")
 end
 
@@ -2658,8 +2658,8 @@ end
 -- 16. THE LIST BUILT BEFORE THE MAPS ARRIVED MUST FILL ITSELF IN.
 --
 -- This is the play-test bug, in one assertion: the client boots while Workspace
--- is still replicating, so refresh() finds nothing and the menu draws "нет
--- карт". If a later refresh also finds nothing, the menu is stuck forever --
+-- is still replicating, so refresh() finds nothing and the menu draws "no
+-- maps". If a later refresh also finds nothing, the menu is stuck forever --
 -- which is exactly what happened. The test is that the SAME registry, re-read
 -- after the folders arrive, produces the rows.
 do
@@ -3175,8 +3175,8 @@ do
 	-- but a label that changes width as the player steps reads as a glitch.
 	assert(SettingsCore.format(row("Sensitivity"), 2.0) == "2.0x", "a 0.1 step keeps one decimal at a round value")
 	assert(SettingsCore.format(row("Sensitivity"), 2.5) == "2.5x", "and at a half")
-	assert(SettingsCore.format(row("InvertY"), true) == "ВКЛ", "a toggle says on")
-	assert(SettingsCore.format(row("InvertY"), false) == "ВЫКЛ", "or off")
+	assert(SettingsCore.format(row("InvertY"), true) == "ON", "a toggle says on")
+	assert(SettingsCore.format(row("InvertY"), false) == "OFF", "or off")
 	assert(SettingsCore.format(row("MovementProfile"), "Q3") == "Q3", "a choice shows its own name")
 	assert(SettingsCore.format(row("LeaveToMenu"), nil) == "", "an action has no value")
 end

@@ -32,7 +32,7 @@ local remote: RemoteFunction? = nil
 local function requestMap(mapId: string): (boolean, string?, CFrame?)
 	local existing = ReplicatedStorage:FindFirstChild("GodlikeLoadMap")
 	if not (existing and existing:IsA("RemoteFunction")) then
-		return false, "сервер не принимает карты"
+		return false, "the server is not accepting maps"
 	end
 	remote = existing
 
@@ -49,7 +49,7 @@ local function requestMap(mapId: string): (boolean, string?, CFrame?)
 	end)
 
 	if not callOk then
-		return false, "сбой связи с сервером: " .. tostring(serverOk)
+		return false, "lost the server: " .. tostring(serverOk)
 	end
 	if serverOk == false then
 		return false, tostring(message)
@@ -65,7 +65,7 @@ function Menu.Init(_self: any, manager: any)
 
 	menu = factory.new()
 	menu:SetOnDeploy(function(mapId: string, _mode: string)
-		menu:SetStatus(string.format("загрузка %s ...", mapId))
+		menu:SetStatus(string.format("loading %s ...", mapId))
 
 		task.spawn(function()
 			local ok, reason, spawn = requestMap(mapId)
@@ -96,7 +96,7 @@ function Menu.Init(_self: any, manager: any)
 				menu:Hide()
 				menu:SetStatus("")
 			else
-				menu:SetStatus(reason or "не удалось загрузить карту")
+				menu:SetStatus(reason or "could not load the map")
 				warn(string.format("[godlike menu] %s did not load: %s", mapId, tostring(reason)))
 			end
 		end)

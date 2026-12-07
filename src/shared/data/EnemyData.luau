@@ -54,7 +54,6 @@ export type EnemyAttack =
 export type EnemyDef = {
 	Id: string,
 	NameEn: string,
-	NameRu: string,
 	DoomThingId: number,
 	-- Original `spawnhealth`.
 	HitPoints: number,
@@ -118,7 +117,6 @@ local Enemies: { [string]: EnemyDef } = {
 	Zombieman = {
 		Id = "Zombieman",
 		NameEn = "Zombieman",
-		NameRu = "ЗОМБИ-ПЕХОТИНЕЦ",
 		DoomThingId = 3004,
 		HitPoints = 20,
 		-- MT_POSSESSED speed 8, run frames S_POSS_RUN1..8 last 4 tics each.
@@ -152,7 +150,6 @@ local Enemies: { [string]: EnemyDef } = {
 	ShotgunGuy = {
 		Id = "ShotgunGuy",
 		NameEn = "Shotgun Guy",
-		NameRu = "СЕРЖАНТ",
 		DoomThingId = 9,
 		HitPoints = 30,
 		-- MT_SHOTGUY speed 8, run frames last 3 tics each.
@@ -185,7 +182,6 @@ local Enemies: { [string]: EnemyDef } = {
 	Imp = {
 		Id = "Imp",
 		NameEn = "Imp",
-		NameRu = "ИМП",
 		DoomThingId = 3001,
 		HitPoints = 60,
 		-- MT_TROOP speed 8, run frames last 3 tics each.
@@ -223,7 +219,6 @@ local Enemies: { [string]: EnemyDef } = {
 	Demon = {
 		Id = "Demon",
 		NameEn = "Demon (Pinky)",
-		NameRu = "ДЕМОН",
 		DoomThingId = 3002,
 		HitPoints = 150,
 		-- MT_SERGEANT (pinky) speed 10, run frames last 2 tics each.

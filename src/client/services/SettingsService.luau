@@ -191,7 +191,7 @@ local function leaveToMenu()
 	if not (run and run.runState() and run.runState().Phase ~= "idle") then
 		-- Nothing to leave. Say so on the panel rather than doing nothing.
 		if panel then
-			panel:SetStatus("СЕЙЧАС НЕ НА КАРТЕ")
+			panel:SetStatus("NOT IN A RUN RIGHT NOW")
 		end
 		return
 	end
