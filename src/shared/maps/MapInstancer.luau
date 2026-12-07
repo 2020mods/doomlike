@@ -12,7 +12,7 @@
 
 	From the Command Bar, which is how maps are previewed and flown around:
 
-	    require(game.ReplicatedStorage.GodlikeShared.maps.MapInstancer)
+	    require(game.ReplicatedStorage.Shared.maps.MapInstancer)
 	        .buildFromCommandBar("MAP01")
 
 	That destroys the previously built map, builds the requested one, and
@@ -374,7 +374,7 @@ end
 	returns the text a person can paste, with the correct path already resolved
 	from where this module actually is:
 
-	    require(game.ReplicatedStorage.GodlikeShared.maps.MapInstancer).build("MAP01")
+	    require(game.ReplicatedStorage.Shared.maps.MapInstancer).build("MAP01")
 
 	Built from `script:GetFullName()` rather than hard-coded, because a hard-coded
 	path is a second copy of the project layout that drifts the moment anything
@@ -439,19 +439,19 @@ function MapInstancer.help(): string
 		"[godlike map] paste into the Command Bar:",
 		"",
 		"  -- ALL maps at once, side by side (this is the one you want)",
-		"  require(game.ReplicatedStorage.GodlikeShared.maps.MapInstancer).buildAll()",
+		"  require(game.ReplicatedStorage.Shared.maps.MapInstancer).buildAll()",
 		"",
 		"  -- one map (edit mode writes it into the place file)",
-		'  require(game.ReplicatedStorage.GodlikeShared.maps.MapInstancer).build("MAP01")',
+		'  require(game.ReplicatedStorage.Shared.maps.MapInstancer).build("MAP01")',
 		"",
 		"  -- one map, with every part listed",
-		'  require(game.ReplicatedStorage.GodlikeShared.maps.MapInstancer).build("MAP02", true)',
+		'  require(game.ReplicatedStorage.Shared.maps.MapInstancer).build("MAP02", true)',
 		"",
 		"  -- verify every map without touching the workspace",
-		"  require(game.ReplicatedStorage.GodlikeShared.maps.MapInstancer).check()",
+		"  require(game.ReplicatedStorage.Shared.maps.MapInstancer).check()",
 		"",
 		"  -- what can be built",
-		"  require(game.ReplicatedStorage.GodlikeShared.maps.MapInstancer).ids()",
+		"  require(game.ReplicatedStorage.Shared.maps.MapInstancer).ids()",
 		"",
 		"  maps: " .. ids,
 		"",

@@ -44,7 +44,7 @@
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
-local config = ReplicatedStorage:WaitForChild("GodlikeShared"):WaitForChild("config")
+local config = ReplicatedStorage:WaitForChild("Shared"):WaitForChild("config")
 local MovementProfiles = require(config:WaitForChild("MovementProfiles"))
 local MovementConfig = require(config:WaitForChild("MovementConfig"))
 

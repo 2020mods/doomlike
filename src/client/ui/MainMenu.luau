@@ -61,7 +61,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Players = game:GetService("Players")
 local UserInputService = game:GetService("UserInputService")
 
-local shared = ReplicatedStorage:WaitForChild("GodlikeShared")
+local shared = ReplicatedStorage:WaitForChild("Shared")
 local mapsFolder = shared:WaitForChild("maps")
 local configFolder = shared:WaitForChild("config")
 local MapDefs = require(mapsFolder:WaitForChild("MapDefs"))

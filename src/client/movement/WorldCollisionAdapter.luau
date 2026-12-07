@@ -29,7 +29,7 @@
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local ScaleConfig = require(
-	ReplicatedStorage:WaitForChild("GodlikeShared")
+	ReplicatedStorage:WaitForChild("Shared")
 		:WaitForChild("config")
 		:WaitForChild("ScaleConfig")
 )
@@ -109,7 +109,7 @@ end
 
 function WorldCollisionAdapter.refresh(self: Adapter): ()
 	local world = require(
-		ReplicatedStorage:WaitForChild("GodlikeShared")
+		ReplicatedStorage:WaitForChild("Shared")
 			:WaitForChild("movement")
 			:WaitForChild("CollisionWorld")
 	)

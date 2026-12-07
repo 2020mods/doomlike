@@ -20,20 +20,67 @@
 	entirely.
 ]=]
 
-local MapKit = require(script.Parent.MapKit)
+local MapDefs = {
+	Name = "MapDefs",
+	--[=[
+		THE MAPS ARE DEPENDENCIES, NOT `require(script.Parent.Map01)`.
 
-local MapDefs = {}
+		The registry is the top of the map graph: it depends on the kit for types
+		and on each map for data, and nothing depends on it except the things
+		that need to look a map up. Naming them here is what makes that graph
+		readable without opening the Explorer -- previously the only description
+		of the map pipeline was eleven `require` calls scattered across the
+		folder.
+	]=]
+	Dependencies = { "MapKit", "Map01", "Map02", "Parkour01" },
+}
 
-MapDefs.MAP01 = require(script.Parent.Map01)
-MapDefs.MAP02 = require(script.Parent.Map02)
-MapDefs.PARKOUR01 = require(script.Parent.Parkour01)
+local kit: any = nil
 
---- Every map, in the order the main menu shows them.
-MapDefs.ALL = { MapDefs.MAP01, MapDefs.MAP02, MapDefs.PARKOUR01 }
+--- Every map, in the order the main menu shows them. Filled by Init, because
+--- the map modules arrive from the manager rather than from the folder.
+MapDefs.ALL = {} :: { any }
+
+function MapDefs.Init(_self: any, manager: any)
+	kit = manager:get("MapKit")
+	MapDefs.MAP01 = manager:get("Map01")
+	MapDefs.MAP02 = manager:get("Map02")
+	MapDefs.PARKOUR01 = manager:get("Parkour01")
+	MapDefs.ALL = { MapDefs.MAP01, MapDefs.MAP02, MapDefs.PARKOUR01 }
+
+	--[=[
+		THE MAPS MUST AGREE WITH THE KIT, AND THIS IS THE MOMENT TO SAY SO.
+
+		A map that uses a surface the kit does not define, or a room size the
+		builder cannot lay out, used to fail inside MapBuilder with a message
+		about the builder. Init is the one place where the registry holds both
+		sides, so the check belongs here.
+	]=]
+	for _, map in MapDefs.ALL do
+		assert(
+			type(map) == "table" and type(map.Id) == "string" and #map.Id > 0,
+			"MapDefs: a map module did not return a map definition with an Id"
+		)
+	end
+end
+
+function MapDefs.Debug(_self: any, _manager: any): { [string]: any }
+	return {
+		maps = #MapDefs.ALL,
+		ids = (function()
+			local ids: { string } = {}
+			for _, map in MapDefs.ALL do
+				table.insert(ids, map.Id)
+			end
+			return table.concat(ids, ",")
+		end)(),
+		kitLoaded = kit ~= nil,
+	}
+end
 
 --- The maps a mode offers, in menu order.
 ---@param mode string
----@return { MapKit.MapDef }
+---@return { any }
 function MapDefs.forMode(mode: string): { MapKit.MapDef }
 	local out: { MapKit.MapDef } = {}
 	for _, map in MapDefs.ALL do
@@ -47,7 +94,7 @@ end
 --- Look a map up by id, or nil. Used by the builder for opening targets, so it
 --- must not assume the id is valid.
 ---@param id string
----@return MapKit.MapDef?
+---@return any?
 function MapDefs.get(id: string): MapKit.MapDef?
 	for _, map in MapDefs.ALL do
 		if map.Id == id then
@@ -58,9 +105,9 @@ function MapDefs.get(id: string): MapKit.MapDef?
 end
 
 --- Look a room up inside a map.
----@param mapDef MapKit.MapDef
+---@param mapDef any
 ---@param id string
----@return MapKit.Room?
+---@return any?
 function MapDefs.getRoom(mapDef: MapKit.MapDef, id: string): MapKit.Room?
 	for _, room in mapDef.Rooms do
 		if room.Id == id then

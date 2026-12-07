@@ -36,12 +36,12 @@ local UserInputService = game:GetService("UserInputService")
 ]=]
 local GameMode = require(
 	game:GetService("ReplicatedStorage")
-		:WaitForChild("GodlikeShared")
-		:WaitForChild("config")
+		:WaitForChild("Shared")
+		:WaitForChild("core")
 		:WaitForChild("GameMode")
 )
 
-local sharedRoot = ReplicatedStorage:WaitForChild("GodlikeShared")
+local sharedRoot = ReplicatedStorage:WaitForChild("Shared")
 local CameraConfig = require(sharedRoot:WaitForChild("config"):WaitForChild("CameraConfig"))
 local MathUtil = require(sharedRoot:WaitForChild("util"):WaitForChild("MathUtil"))
 
@@ -49,7 +49,7 @@ assert(
 	type(MathUtil) == "table"
 		and type(MathUtil.wrapAngleRadians) == "function"
 		and type(MathUtil.applyMouseLook) == "function",
-	"MathUtil module in ReplicatedStorage.GodlikeShared.util is missing required functions (check that it is not empty in Studio)."
+	"MathUtil module in ReplicatedStorage.Shared.util is missing required functions (check that it is not empty in Studio)."
 )
 
 local RENDER_STEP_NAME = "GodlikeFirstPersonCamera"

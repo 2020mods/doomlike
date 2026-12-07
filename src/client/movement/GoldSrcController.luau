@@ -36,7 +36,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
 
-local sharedRoot = ReplicatedStorage:WaitForChild("GodlikeShared")
+local sharedRoot = ReplicatedStorage:WaitForChild("Shared")
 local configRoot = sharedRoot:WaitForChild("config")
 local MovementConfig = require(configRoot:WaitForChild("MovementConfig"))
 local MovementProfiles = require(configRoot:WaitForChild("MovementProfiles"))

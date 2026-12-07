@@ -624,7 +624,7 @@ Floor          up.Y=1.0000 rightX=1.0000    -> принимается
 
 **Тег фиксированный и короткий** (`[godlike act]`), чтобы фильтр Output находил или прятал всё одним кликом.
 
-**Модуль не печатает сам.** `ActionLog` не содержит ни одного `print` — это проверяется структурным инвариантом. Печатает `ClientBootstrap` через колбэк. Причина простая: модуль, который печатает, невозможно тестировать на тишину.
+**Модуль не печатает сам.** `ActionLog` не содержит ни одного `print` — это проверяется структурным инвариантом. Печатает модуль `Diagnostics` через колбэк. Причина простая: модуль, который печатает, невозможно тестировать на тишину.
 
 #### 2.18.2 Первый прогон в Studio: числа, которые не могли быть правдой
 
@@ -835,36 +835,91 @@ velocity *= min(fraction, 1)
 
 ### 4.1 Дерево
 
+Проект разложен **по сервисам**, а не в три больших контейнера. Ни `GodlikeShared`, ни `GodlikeServer`, ни `GodlikeClient` больше нет: папка, которую видит Studio, — это папка, которую видит человек в репозитории.
+
 ```
-ReplicatedStorage/GodlikeShared      ← src/shared
+ReplicatedStorage/Shared                ← src/shared   (один экземпляр на обе стороны)
+  core/         ModuleManager, Initializer, Bootstrap, DebugMenu, GameMode
   config/       ScaleConfig, MovementProfiles, MovementConfig, CameraConfig,
                 UiConfig, WeaponConfig, EnemyConfig
   data/         WeaponData, EnemyData, DifficultyData, PickupData, PlayerData,
                 LevelData_MAP01, LevelData_MAP02
+  maps/         MapKit, MapDefs, Map01, Map02, Parkour01, MapBuilder,
+                MapInstancer, MapReport
   movement/     CollisionWorld, GoldSrcMovement, GoldSrcPlayerMove
+  services/     MapService, PhysicsService, PlaytimeService
+  diagnostics/  ActionLog, PlaceDump
   util/         MathUtil
 
-ServerScriptService/GodlikeServer    ← src/server
-  config/       PhysicsRuntime
-  gameplay/     PlaytimeTracker
-  world/        TestArenaBuilder
+ServerScriptService/Server              ← src/server
+  Init.server.luau                       ← ЕДИНСТВЕННЫЙ серверный скрипт
+ServerScriptService/Shared              ← src/shared  (тот же исходник)
 
-StarterCharacterScripts/GodlikeClient ← src/client
-  ClientBootstrap
+StarterPlayer/StarterPlayerScripts/Client ← src/client
+  Init.client.luau                       ← ЕДИНСТВЕННЫЙ клиентский скрипт
   camera/       FirstPersonCameraController
   movement/     GoldSrcController, WorldCollisionAdapter, SinglePartBody,
                 R6BodyCollider
+  modules/      Movement, Camera, Hud, Menu, Overlays, Diagnostics
   ui/           MainMenu, MovementDebugHud, Automap, CustomLeaderboard,
                 UiRegistry
+StarterPlayer/StarterPlayerScripts/Shared ← src/shared
 ```
 
-`default.project.json`. Клиентские скрипты — в `StarterCharacterScripts`, потому что контроллеру нужен `Humanoid` **до** его первого тика.
+`src/shared` мапится **трижды** — в `ReplicatedStorage`, в `ServerScriptService` и в `StarterPlayerScripts`. Это не дублирование кода: Rojo копирует одну и ту же папку в три сервиса, и `require` на каждой стороне находит её у себя. Одно определение, три места, где оно доступно.
 
-**Следствие, которое пришлось исправить.** Скрипт в `StarterCharacterScripts` перезапускается на каждый респавн, а GUI с `ResetOnSpawn = false` переживают персонажа. Поэтому каждый респавн добавлял по копии меню, HUD, лидерборда и автомапы: `PlayerGui` рос `5 → 9 → 13`. Теперь каждый UI-модуль создаёт экран только через `ui/UiRegistry.claim(имя)`, который сначала уничтожает предыдущий экран с этим именем. Самоочистка проверяется в self-check (пункт «no duplicate GUIs»).
+**Почему клиент в `StarterPlayerScripts`, а не в `StarterCharacterScripts`.** Раньше он жил в `StarterCharacterScripts` с обоснованием «контроллеру нужен `Humanoid` до первого тика». Это перестало быть правдой, когда контроллеры получили `AttachCharacter` и подписку на `CharacterAdded`; остался только побочный эффект — бутстрап перезапускался на каждый респавн и пересоздавал четыре GUI (`PlayerGui` рос `5 → 9 → 13`). Теперь он запускается **один раз на игрока**.
 
-### 4.1.1 Режим игры и мышь
+### 4.1.1 Менеджер модулей
 
-`shared/config/GameMode` — единственный источник истины о том, идёт ли игра. Режим хранится атрибутом игрока `GodlikeMode` (`"Menu" | "Loading" | "Playing"`), а не переменной модуля: атрибут реактивен и не зависит от порядка загрузки скриптов.
+Всего в проекте **два скрипта** — `Init.server.luau` и `Init.client.luau`. Оба крошечные: манифест модулей и один вызов инициализатора. Всё остальное — модули.
+
+Каждый модуль объявляет себя:
+
+```lua
+local Camera = {
+    Name = "Camera",
+    Dependencies = { "Movement", "GameMode" },
+}
+
+function Camera.Init(self, manager) ... end   -- связать ссылки
+function Camera.Start(self, manager) ... end  -- трогать мир
+function Camera.Debug(self, manager) return { ... } end
+
+return Camera
+```
+
+Модуль **никогда** не требует соседа. Он просит менеджер: `manager:get("Movement")`. Граф зависимостей — в исходнике, по одной строке на модуль, а не в 56 `require(script.Parent.X)`, разбросанных по папкам.
+
+Что гарантирует менеджер:
+
+| Гарантия | Почему это важно |
+|---|---|
+| `Init` в порядке зависимостей | камера настраивает look sink движения **до** первого шага симуляции |
+| все `Init` до любого `Start` | `Init` — только связи; мир может быть ещё пуст |
+| цикл сообщается циклом (`A -> B -> C -> A`) | переполнение стека не называет участников |
+| отсутствующая зависимость называет того, кто её ждал | а не `attempt to index nil` через 20 кадров |
+| один упавший `Init` не останавливает остальные | отчёт называет **все** сломанные модули, а не первый |
+
+**Ловушка сигнатуры, которая стоила полдня.** Менеджер вызывает функции как методы: `module.Init(module, manager)`. Значит нужно **два** параметра. Объявленный как `function Camera.Init(manager)` модуль получает в `manager` **сам себя** — и это не падает, а тихо инициализируется в никуда. Поэтому `register` проверяет арность через `debug.info` и отказывает модулю **по имени** ещё на регистрации.
+
+**Идемпотентность.** `Initializer.client(...)` можно звать повторно — вернётся уже запущенный менеджер. Менеджер живёт в `ReplicatedStorage`-модуле, переживает респавн персонажа.
+
+### 4.1.2 Дебаг
+
+У каждого модуля может быть `Debug()`, возвращающий плоскую таблицу. Менеджер собирает все отчёты, `DebugMenu` их печатает. В Command Bar и в игре доступен один вход:
+
+```lua
+_G.GodlikeClient.graph()   -- все модули и их зависимости + порядок init
+_G.GodlikeClient.debug()   -- состояния всех модулей, у кого есть Debug()
+_G.GodlikeClient.state()   -- фаза, число модулей, список падений
+```
+
+На сервере то же самое через `_G.GodlikeServer`. Ранее состояние приходилось добывать `print`-ами, разбросанными по файлам; теперь оно объявлено рядом с состоянием, которое описывает.
+
+### 4.1.3 Режим игры и мышь
+
+`shared/core/GameMode` — единственный источник истины о том, идёт ли игра. Режим хранится атрибутом игрока `GodlikeMode` (`"Menu" | "Loading" | "Playing"`), а не переменной модуля: атрибут реактивен и не зависит от порядка загрузки скриптов.
 
 | Режим | Мышь | HUD | Движение |
 |---|---|---|---|
@@ -1133,16 +1188,16 @@ fuser2      1315.789429 на прыжке, −10 за такт, обнуляет
 
 ```lua
 -- ВСЕ карты сразу, рядом друг с другом (одна команда)
-require(game.ReplicatedStorage.GodlikeShared.maps.MapInstancer).buildAll()
+require(game.ReplicatedStorage.Shared.maps.MapInstancer).buildAll()
 
 -- предпросмотр одной карты + отчёт
-require(game.ReplicatedStorage.GodlikeShared.maps.MapInstancer).build("MAP01")
+require(game.ReplicatedStorage.Shared.maps.MapInstancer).build("MAP01")
 
 -- с полным списком деталей
-require(game.ReplicatedStorage.GodlikeShared.maps.MapInstancer).build("MAP02", true)
+require(game.ReplicatedStorage.Shared.maps.MapInstancer).build("MAP02", true)
 
 -- только проверка, мир не трогается
-require(game.ReplicatedStorage.GodlikeShared.maps.MapInstancer).check()
+require(game.ReplicatedStorage.Shared.maps.MapInstancer).check()
 ```
 
 **Почему `buildAll` — не цикл по `build`.** `build` вызывает `clear()`, потому что две карты в одном пространстве означают, что игрок может перейти из одной в другую. Цикл `for id in ids() do build(id) end` оставит в мире ровно одну карту — последнюю. `buildAll` поэтому:
@@ -1162,4 +1217,4 @@ require(game.ReplicatedStorage.GodlikeShared.maps.MapInstancer).check()
 
 Управление с клавиатуры остаётся (`↑ ↓`, `Enter`), но теперь это удобство, а не единственный путь: мышь в меню свободна.
 
-**Порядок, который важен.** `ClientBootstrap` создаёт HUD **до** меню. Колбэк деплоя закрывает меню и поднимает HUD; когда HUD объявлялся после меню, колбэк захватывал ещё `nil` — слот локала, а не будущее значение — и HUD нельзя было поднять деплоем. Результат: HUD виден в меню и пропадает в игре, ровно наоборот.
+**Порядок, который важен — и который теперь выражен зависимостью.** Раньше колбэк деплоя закрывал меню и поднимал HUD, но HUD объявлялся **после** меню, так что замыкание захватывало ещё `nil` — слот локала, а не будущее значение. HUD нельзя было поднять деплоем: он был виден в меню и пропадал в игре, ровно наоборот. Теперь это не вопрос места в файле: `Hud` — модуль, а `Menu` его не знает; оба читают `GameMode`, и видимость HUD определяет один модуль, который им владеет.

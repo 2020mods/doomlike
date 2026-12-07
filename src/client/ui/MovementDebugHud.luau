@@ -54,7 +54,7 @@ type InternalDebugHud = DebugHud & {
 	the front door rather than a speed readout.
 ]=]
 local GameMode = require(
-	game:GetService("ReplicatedStorage"):WaitForChild("GodlikeShared"):WaitForChild("config"):WaitForChild("GameMode")
+	game:GetService("ReplicatedStorage"):WaitForChild("Shared"):WaitForChild("core"):WaitForChild("GameMode")
 )
 
 local UiRegistry = require(script.Parent:WaitForChild("UiRegistry"))

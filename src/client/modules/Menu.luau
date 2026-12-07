@@ -1,0 +1,112 @@
+--!strict
+
+--[=[
+	THE MENU.
+
+	Owns the main menu and, more importantly, THE DEPLOY SEQUENCE: ask the
+	server for a map, keep the menu up with a status line while it builds, close
+	it when the server confirms, and hand control to the game.
+
+	WHY THIS IS A MODULE AND NOT 60 LINES IN THE BOOTSTRAP.
+
+	It was in the bootstrap, and that is where the pcall bug lived: the server's
+	`(false, reason)` was landing in pcall's error slot, so a refused map was
+	silent. A module that owns one job can be read in one sitting, and its
+	failure modes are the size of the job rather than the size of the bootstrap.
+]=]
+
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local Players = game:GetService("Players")
+
+local Menu = {
+	Name = "Menu",
+	Dependencies = { "GameMode", "MainMenu" },
+}
+
+local menu: any = nil
+local gameMode: any = nil
+local remote: RemoteFunction? = nil
+
+local function requestMap(mapId: string): (boolean, string?)
+	local existing = ReplicatedStorage:FindFirstChild("GodlikeLoadMap")
+	if not (existing and existing:IsA("RemoteFunction")) then
+		return false, "сервер не принимает карты"
+	end
+	remote = existing
+
+	--[=[
+		THE RESULT OF THE SERVER IS NOT THE RESULT OF pcall.
+
+		`local ok, err = pcall(f)` where f returns `(ok, message)` puts the
+		SERVER's answer in `err`. That is how a refused map became a silent one:
+		the call succeeded, so nothing was logged, and the menu stayed up with
+		no explanation. Forwarding the results keeps the two apart.
+	]=]
+	local callOk, serverOk, message = pcall(function()
+		return remote:InvokeServer(mapId)
+	end)
+
+	if not callOk then
+		return false, "сбой связи с сервером: " .. tostring(serverOk)
+	end
+	if serverOk == false then
+		return false, tostring(message)
+	end
+	return true, nil
+end
+
+function Menu.Init(_self: any, manager: any)
+	gameMode = manager:get("GameMode")
+	local factory = manager:get("MainMenu")
+
+	menu = factory.new()
+	menu:SetOnDeploy(function(mapId: string, _mode: string)
+		menu:SetStatus(string.format("загрузка %s ...", mapId))
+
+		task.spawn(function()
+			local ok, reason = requestMap(mapId)
+			if ok then
+				-- The map is standing. Hand over control.
+				gameMode.set(Players.LocalPlayer, "Playing")
+				menu:Hide()
+				menu:SetStatus("")
+			else
+				menu:SetStatus(reason or "не удалось загрузить карту")
+				warn(string.format("[godlike menu] %s did not load: %s", mapId, tostring(reason)))
+			end
+		end)
+	end)
+end
+
+function Menu.Start(_self: any, manager: any)
+	--[=[
+		THE MENU IS THE FIRST THING, AND IT SETS THE MODE.
+
+		Creating the menu is the moment the game says "we are at the front
+		door". Setting the mode here rather than in the bootstrap means the two
+		cannot disagree, and the camera unlocks on the next frame because
+		GameMode.onChange fires immediately with the current value.
+	]=]
+	gameMode.set(Players.LocalPlayer, "Menu")
+	menu:Show()
+end
+
+function Menu.Stop(_self: any, _manager: any)
+	if menu then
+		menu:Destroy()
+		menu = nil
+	end
+end
+
+function Menu.Debug(_self: any, _manager: any): { [string]: any }
+	return {
+		visible = menu ~= nil and menu:IsVisible(),
+		remote = if remote then "ready" else "not resolved yet",
+	}
+end
+
+function Menu.instance(): any
+	return menu
+end
+
+return Menu

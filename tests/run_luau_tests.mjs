@@ -49,9 +49,11 @@ const PURE_MODULES = [
 	["shared/maps/Map01.luau", "Map01"],
 	["shared/maps/Map02.luau", "Map02"],
 	["shared/maps/Parkour01.luau", "Parkour01"],
-	["shared/maps/MapDefs.luau", "MapDefs"],
 	["shared/maps/MapReport.luau", "MapReport"],
-	["shared/config/GameMode.luau", "GameMode"],
+	["shared/core/ModuleManager.luau", "ModuleManager"],
+	["shared/core/DebugMenu.luau", "DebugMenu"],
+	["shared/maps/MapDefs.luau", "MapDefs"],
+	["shared/core/GameMode.luau", "GameMode"],
 	["shared/maps/MapInstancer.luau", "MapInstancer"],
 ];
 
@@ -117,13 +119,14 @@ local function __node(name)
 		end,
 	})
 end
-local __shared = __node("GodlikeShared")
+local __shared = __node("Shared")
 __shared.config = __node("config")
 __shared.maps = __node("maps")
+__shared.core = __node("core")
 __shared.diagnostics = __node("diagnostics")
 __shared.movement = __node("movement")
 local __rs = __node("ReplicatedStorage")
-__rs.GodlikeShared = __shared
+__rs.Shared = __shared
 game = {
 	GetService = function(_, name)
 		--[=[
@@ -308,7 +311,7 @@ workspace.Name = "Workspace"
 		// its own path, so the generated line is checked against the real tree
 		// rather than against a hard-coded string.
 		//]=]
-		lines.push(`local __node = { Parent = __shared.${folder}, Name = "${name}", GetFullName = function(self) return "ReplicatedStorage.GodlikeShared.${folder}." .. self.Name end }`);
+		lines.push(`local __node = { Parent = __shared.${folder}, Name = "${name}", GetFullName = function(self) return "ReplicatedStorage.Shared.${folder}." .. self.Name end }`);
 		lines.push(`__shared.${folder}.${name} = __node`);
 		lines.push(`__REGISTRY.${name} = (function(script)`);
 		lines.push(read(file));
@@ -2172,6 +2175,274 @@ return string.format("13 action-log invariants over a %d-entry ring", ActionLog.
 	// A map is data, so it can be built and measured without Studio. That is
 	// the whole point of the format: the geometry checks that used to require a
 	// play-test and a dump are now assertions.
+	const debugMenuTests = String.raw`
+--[=[
+	THE DEBUG COMMANDS.
+
+	They are the only way to answer "what is running" without Output scrolling
+	past, so they are worth asserting: a command that returns a string nobody
+	can read is worse than no command, because it looks like the system is fine.
+]=]
+local function fakeManager()
+	local manager = ModuleManager.new("test")
+	manager:register({ Name = "A", Dependencies = {} })
+	manager:register({ Name = "B", Dependencies = { "A" } })
+	local b = manager:get("B")
+	b.Debug = function() return { value = 7, label = "bee" } end
+	manager:init()
+	manager:start()
+	return manager
+end
+
+-- 1. graph names every module and the resolved order.
+do
+	local text = DebugMenu.run(fakeManager(), "graph")
+	assert(string.find(text, "A", 1, true) and string.find(text, "B", 1, true), "graph must list the modules: " .. text)
+	assert(string.find(text, "init order", 1, true), "graph must show the order: " .. text)
+	-- The name is padded to a column, so the edge is asserted on the arrow and
+	-- the dependency rather than on the exact spacing.
+	assert(string.find(text, "<- A", 1, true), "graph must show the edge: " .. text)
+end
+
+-- 2. state reports the phase and the module count.
+do
+	local text = DebugMenu.run(fakeManager(), "state")
+	assert(string.find(text, "started", 1, true), "state must name the phase: " .. text)
+	assert(string.find(text, "modules = 2", 1, true), "state must count the modules: " .. text)
+end
+
+-- 3. debug collects each module's report.
+do
+	local text = DebugMenu.run(fakeManager(), "debug")
+	assert(string.find(text, "value = 7", 1, true), "debug must print the module's fields: " .. text)
+	assert(string.find(text, "bee", 1, true), "debug must print string fields too: " .. text)
+end
+
+-- 4. help lists the commands, and an unknown command says so instead of
+--    silently returning nothing.
+do
+	local help = DebugMenu.run(fakeManager(), "help")
+	for _, command in { "graph", "state", "debug", "help" } do
+		assert(string.find(help, command, 1, true), "help must list " .. command .. ": " .. help)
+	end
+	local unknown = DebugMenu.run(fakeManager(), "nonsense")
+	assert(string.find(unknown, "no debug command", 1, true), "an unknown command must say so: " .. unknown)
+end
+
+-- 5. The command list is data, so a UI can list it without parsing help text.
+do
+	local commands = DebugMenu.commands()
+	assert(#commands >= 4, "there must be at least four commands")
+	for _, entry in commands do
+		assert(type(entry.name) == "string" and type(entry.help) == "string", "each command needs a name and a help line")
+	end
+end
+
+-- 6. Failures appear in the state report. A failing module that is invisible in
+--    the debug output defeats the purpose of having debug output.
+do
+	local manager = ModuleManager.new("test")
+	local broken = { Name = "Broken" }
+	broken.Init = function() error("deliberately broken") end
+	manager:register(broken)
+	manager:init()
+	local text = DebugMenu.run(manager, "state")
+	assert(string.find(text, "Broken", 1, true), "state must name a failed module: " .. text)
+	assert(string.find(text, "FAIL", 1, true), "state must mark it as a failure: " .. text)
+end
+
+return "5 debug commands, failures surfaced, unknown command named"
+`;
+
+	const moduleManagerTests = String.raw`
+--[=[
+	THE MANAGER IS THE FOUNDATION, SO IT IS TESTED FIRST AND HARDEST.
+
+	A bug here does not look like a manager bug. It looks like a module that
+	never initialised, a GUI that is built twice, or a camera that runs before
+	the input that feeds it -- and each of those sends you into the wrong file.
+
+	The tests below check the four guarantees the manager makes, and each one is
+	checked from the OBSERVABLE effect (the order things ran in), not from the
+	manager's internal bookkeeping.
+]=]
+local function makeModule(name, dependencies, log)
+	local module = { Name = name, Dependencies = dependencies }
+	function module.Init() table.insert(log, "init:" .. name) end
+	function module.Start() table.insert(log, "start:" .. name) end
+	return module
+end
+
+-- 0. THE ARITY GUARD. The bug that cost an afternoon: a one-parameter Init
+--    receives the MODULE as its argument, so every manager:get inside it is
+--    silently wrong. It must be refused at registration, by name.
+do
+	local manager = ModuleManager.new("test")
+	local ok, err = pcall(function()
+		manager:register({ Name = "Bad", Init = function(manager) end })
+	end)
+	assert(not ok, "a one-parameter Init must be refused at registration")
+	assert(string.find(tostring(err), "Bad", 1, true), "the error must name the module: " .. tostring(err))
+	assert(string.find(tostring(err), "self", 1, true), "the error must show the correct signature: " .. tostring(err))
+end
+
+-- 1. Dependency order: a module's Init runs after its dependencies' Init, and
+--    every Init runs before any Start. A module that touches the world in Init
+--    is the mistake this ordering exists to make impossible.
+do
+	local log = {}
+	local manager = ModuleManager.new("test")
+	manager:register(makeModule("A", {}, log))
+	manager:register(makeModule("B", { "A" }, log))
+	manager:register(makeModule("C", { "B", "A" }, log))
+	manager:init()
+	manager:start()
+
+	local text = table.concat(log, " ")
+	assert(text == "init:A init:B init:C start:A start:B start:C",
+		"expected every init first, in dependency order, then every start. Got: " .. text)
+end
+
+-- 2. Order is not registration order. Registering C, B, A must still initialise
+--    A, B, C -- otherwise the manager is just a list and the Dependencies field
+--    is decoration.
+do
+	local log = {}
+	local manager = ModuleManager.new("test")
+	manager:register(makeModule("C", { "B" }, log))
+	manager:register(makeModule("B", { "A" }, log))
+	manager:register(makeModule("A", {}, log))
+	manager:init()
+	assert(table.concat(log, " ") == "init:A init:B init:C",
+		"dependency order must override registration order: " .. table.concat(log, " "))
+end
+
+-- 3. A cycle is named as a cycle. The failure that matters is the MESSAGE: a
+--    stack overflow tells you nothing about which three modules are involved.
+do
+	local manager = ModuleManager.new("test")
+	manager:register(makeModule("A", { "B" }, {}))
+	manager:register(makeModule("B", { "C" }, {}))
+	manager:register(makeModule("C", { "A" }, {}))
+	local ok, err = pcall(function() manager:init() end)
+	assert(not ok, "a dependency cycle must be reported, not entered")
+	assert(string.find(tostring(err), "cycle", 1, true),
+		"the error must say 'cycle': " .. tostring(err))
+	for _, name in { "A", "B", "C" } do
+		assert(string.find(tostring(err), name, 1, true),
+			"the cycle message must name " .. name .. ": " .. tostring(err))
+	end
+end
+
+-- 4. A missing dependency names the module that wanted it.
+do
+	local manager = ModuleManager.new("test")
+	manager:register(makeModule("A", { "Ghost" }, {}))
+	local ok, err = pcall(function() manager:init() end)
+	assert(not ok, "a missing dependency must be reported")
+	assert(string.find(tostring(err), "Ghost", 1, true), "the error must name the missing module")
+end
+
+-- 5. A duplicate name is refused at registration. Two modules called "Menu"
+--    means one of them is unreachable while its Init still runs.
+do
+	local manager = ModuleManager.new("test")
+	manager:register(makeModule("Menu", {}, {}))
+	local ok, err = pcall(function() manager:register(makeModule("Menu", {}, {})) end)
+	assert(not ok, "a duplicate module name must be refused")
+	assert(string.find(tostring(err), "two modules", 1, true), "the message must explain the duplicate")
+end
+
+-- 6. One failing Init does not stop the rest, and the failure is recorded with
+--    the module's name. The first play-test lost six checks to one throw.
+do
+	local ran = {}
+	local broken = makeModule("Broken", {}, ran)
+	broken.Init = function() error("this module is broken") end
+	local manager = ModuleManager.new("test")
+	manager:register(broken)
+	manager:register(makeModule("Good", {}, ran))
+	manager:init()
+
+	assert(#manager:failures() == 1, "one failure must be recorded, got " .. #manager:failures())
+	assert(manager:failures()[1].name == "Broken", "the failure must name the module")
+	assert(table.concat(ran, " ") == "init:Good", "a broken module must not prevent the others: " .. table.concat(ran, " "))
+end
+
+-- 7. ensureStarted is idempotent. This is the respawn case: the client bootstrap
+--    re-runs and must NOT build a second graph.
+do
+	local starts = 0
+	local module = { Name = "Once" }
+	function module.Start() starts += 1 end
+	local manager = ModuleManager.new("test")
+	manager:register(module)
+	manager:ensureStarted()
+	manager:ensureStarted()
+	manager:ensureStarted()
+	assert(starts == 1, "ensureStarted must start each module exactly once, started " .. starts .. " times")
+	assert(manager:state() == "started", "state must be 'started', got " .. manager:state())
+end
+
+-- 8. get() returns the module table itself -- a singleton, not a copy. Two
+--    callers sharing state is the whole reason modules exist.
+do
+	local manager = ModuleManager.new("test")
+	local module = { Name = "Shared", Counter = 0 }
+	manager:register(module)
+	manager:init()
+	manager:get("Shared").Counter += 1
+	assert(manager:get("Shared").Counter == 1, "get must return the same table every time")
+end
+
+-- 9. get() on a missing name lists what IS registered, because the question a
+--    person has at that moment is "what are the names called".
+do
+	local manager = ModuleManager.new("test")
+	manager:register(makeModule("Alpha", {}, {}))
+	manager:register(makeModule("Beta", {}, {}))
+	local ok, err = pcall(function() manager:get("Gamma") end)
+	assert(not ok, "get on an unknown name must error")
+	assert(string.find(tostring(err), "Alpha", 1, true) and string.find(tostring(err), "Beta", 1, true),
+		"the error must list the registered names: " .. tostring(err))
+end
+
+-- 10. The graph is printable and contains the edges. This is the answer to
+--     "who depends on whom" that did not exist when the graph was implicit.
+do
+	local manager = ModuleManager.new("test")
+	manager:register(makeModule("Input", {}, {}))
+	manager:register(makeModule("Camera", { "Input" }, {}))
+	local graph = manager:graph()
+	assert(string.find(graph, "Camera", 1, true), "the graph must list Camera")
+	assert(string.find(graph, "Input", 1, true), "the graph must list Input")
+	assert(string.find(graph, "init order", 1, true), "the graph must show the resolved order")
+end
+
+-- 11. Debug() is collected per module, and a Debug that throws does not take
+--     the sweep down with it.
+do
+	local manager = ModuleManager.new("test")
+	local good = { Name = "Good" }
+	function good.Debug() return { value = 42 } end
+	local bad = { Name = "Bad" }
+	function bad.Debug() error("debug is broken") end
+	local silent = { Name = "Silent" }
+	manager:registerMany({ good, bad, silent })
+	manager:init()
+
+	local report = manager:debug()
+	assert(report.Good.value == 42, "a module's Debug table must be passed through")
+	assert(type(report.Bad) == "table" and report.Bad.error, "a throwing Debug must be reported, not propagate")
+	assert(report.Silent == nil, "a module without Debug must not appear")
+	local text = manager:debugAll()
+	assert(string.find(text, "Good", 1, true) and string.find(text, "Bad", 1, true),
+		"debugAll must print both: " .. text)
+end
+
+return "11 manager invariants: order, cycles, isolation, idempotence, debug"
+`;
+
 	const gameModeTests = String.raw`
 --[=[
 	GAME MODE: THE MOUSE RULE, TESTED WITHOUT A MOUSE.
@@ -2241,6 +2512,63 @@ return "mode defaults to Menu, Loading is not Playing, set/get round trips"
 `;
 
 	const mapTests = String.raw`
+--[=[
+	MAPDEFS IS A MANAGED MODULE NOW.
+
+	It fills ALL in Init from the modules the manager hands it, and Init is
+	deliberately NOT run by requiring the file -- that is the whole point of
+	the manager being explicit about lifecycle. So the test boots the registry
+	the same way the server does, with a manager holding the kit and the maps.
+
+	This is also a check in itself: if MapDefs ever starts filling ALL at file
+	scope again (reaching back into script.Parent), this boot becomes a no-op
+	that still works, and the graph check below would not notice. The real
+	guard against that is the structural check that no module requires a
+	sibling -- see check_project_structure.mjs.
+]=]
+local MapKit = __REGISTRY.MapKit
+local registryManager = ModuleManager.new("maps-test")
+-- The real tables, under the names MapDefs asks for. Not stubs: a stub would
+-- make Init succeed with modules that are not the ones the server uses.
+local realModules = {
+	MapKit = __REGISTRY.MapKit,
+	Map01 = __REGISTRY.Map01,
+	Map02 = __REGISTRY.Map02,
+	Parkour01 = __REGISTRY.Parkour01,
+}
+for name, module in realModules do
+	registryManager:register({
+		Name = name,
+		Dependencies = {},
+		Init = function(_self, manager)
+			manager._resolved = manager._resolved or {}
+			manager._resolved[name] = module
+		end,
+	})
+end
+registryManager:register(MapDefs)
+-- get() is the manager's public API and it reads _modules, so the resolved
+-- tables have to live there. Substituting through a private field is honest
+-- here: this harness has no Explorer, and the point of the test is the ORDER
+-- and the wiring, not the registration mechanics (ModuleManager's own suite
+-- covers those).
+for name, module in realModules do
+	registryManager._modules[name] = module
+end
+registryManager:init()
+--[=[
+	The manager records failures rather than throwing, so the test has to look
+	at them: a module whose Init raised is "registered" and "ran" and did
+	nothing, which is the exact shape of bug that got past me once already.
+]=]
+local __mapFailures = registryManager:failures()
+if #__mapFailures > 0 then
+	local detail = {}
+	for _, f in __mapFailures do table.insert(detail, f.name .. "/" .. f.phase .. ": " .. f.message) end
+	error("MapDefs boot failed: " .. table.concat(detail, " | "))
+end
+assert(#MapDefs.ALL == 3, "MapDefs.Init must fill ALL from the manager, got " .. #MapDefs.ALL)
+
 local function assertNear(actual, expected, eps, label)
 	if math.abs(actual - expected) > eps then
 		error(string.format("%s: expected %.4f, got %.4f", label, expected, actual))
@@ -2527,6 +2855,8 @@ end)())
 		["PlaceDump", dumpTests.replace("DUMPSRC", read("shared/diagnostics/PlaceDump.luau"))],
 		["ActionLog", actionLogTests],
 		["Parkour", parkourTests],
+		["DebugMenu", debugMenuTests],
+		["ModuleManager", moduleManagerTests],
 		["GameMode", gameModeTests],
 		["Maps", mapTests],
 	];
