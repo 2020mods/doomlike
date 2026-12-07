@@ -1753,6 +1753,57 @@ check(
 		"and the guard is on the finish itself");
 }
 
+// newState TAKES VELOCITIES. ANY CALLER THAT TREATS IT AS A POSITION DIES.
+//
+// The crash in Studio:
+//
+//     CollisionWorld:79: attempt to perform arithmetic (sub) on nil
+//     [godlike] movement step FAILED and is now disabled
+//
+// TeleportTo passed the destination coordinates in the vx/vy/vz slots, so the
+// new state had a velocity of (destination) and a position of nil -- and the
+// first step's sub3 on `ox - something` exploded. The signature does not say
+// which it wants, so the check is on the CALLERS: every call must pass zeros
+// for velocity, and the position must be written afterwards.
+{
+	const callers = [];
+	for (const file of walk(path.join(SRC, "client"))) {
+		if (!file.endsWith(".luau")) continue;
+		const source = fs.readFileSync(file, "utf8");
+		const code = source.replace(/--\[=\[[\s\S]*?\]=]/g, "").split("\n")
+			.filter((line) => !line.trimStart().startsWith("--")).join("\n");
+		for (const m of code.matchAll(/newState\(([^)]*)\)/g)) {
+			const args = m[1].split(",").map((a) => a.trim());
+			callers.push({ file: path.relative(ROOT, file), args, source: code });
+		}
+	}
+
+	check(callers.length >= 2, `found ${callers.length} newState call sites`, "the scan must not pass vacuously");
+
+	const problems = [];
+	for (const call of callers) {
+		// Local variables and computed values are fine; what is NOT is a
+		// coordinate expression -- a Vector3 or a field of the destination --
+		// in one of the first three slots.
+		for (const arg of call.args.slice(0, 3)) {
+			if (/\.(X|Y|Z)\b|Position/.test(arg)) {
+				problems.push(call.file + " passes " + arg + " as a velocity");
+			}
+		}
+	}
+	check(problems.length === 0, "no caller mistakes a position for a velocity", problems.join(" | "));
+
+	// And the one that has to place the body must actually place it.
+	const system = fs.readFileSync(path.join(SRC, "client", "movement", "MovementSystem.luau"), "utf8");
+	const teleport = system.match(/function MovementSystem\.TeleportTo\([\s\S]*?\nend/);
+	check(!!teleport, "TeleportTo exists");
+	if (teleport) {
+		check(/\.ox, fresh\.oy, fresh\.oz = |fresh\.ox, fresh\.oy, fresh\.oz/.test(teleport[0]),
+			"TeleportTo places the new state",
+			"newState only sets velocity; without this the position is nil and the first step crashes");
+	}
+}
+
 const total = checksRun;
 console.log(`\nChecked ${total} structural invariants.`);
 if (failures > 0) {
