@@ -46,6 +46,7 @@ export type Adapter = typeof(setmetatable(
 		_streamedIn: number,
 		_destroyed: boolean,
 		_skippedTerrain: boolean,
+		_skippedNames: { string },
 		_stats: { converted: number, skipped: number, culled: number },
 	},
 	WorldCollisionAdapter
@@ -98,6 +99,7 @@ function WorldCollisionAdapter.new(root: Instance, filter: ((BasePart) -> boolea
 	self._streamedIn = 0
 	self._destroyed = false
 	self._skippedTerrain = false
+	self._skippedNames = {}
 	self._stats = { converted = 0, skipped = 0, culled = 0 }
 	self._root = root
 	self._filter = filter
@@ -114,6 +116,7 @@ function WorldCollisionAdapter.refresh(self: Adapter): ()
 	local boxes = {}
 	local parts = {}
 	local converted, skipped = 0, 0
+	local skippedNames: { string } = {}
 
 	--[=[
 		STREAMING. `GetDescendants()` on a client returns only the parts that
@@ -170,6 +173,17 @@ function WorldCollisionAdapter.refresh(self: Adapter): ()
 					converted += 1
 				else
 					skipped += 1
+					--[=[
+						NAME the parts that were dropped. Four rotated parts
+						vanishing from the world is not a rounding error: the
+						angled walls and the surf ramp are NOT SOLID, so the
+						player walks through them. The count alone ("skipped 4")
+						says nothing about which geometry the player can pass
+						through, so keep the names for the dump.
+					]=]
+					if #skippedNames < 16 then
+						skippedNames[#skippedNames + 1] = descendant.Name
+					end
 				end
 				self._streamedIn += 1
 			end
@@ -179,6 +193,7 @@ function WorldCollisionAdapter.refresh(self: Adapter): ()
 	self._world = world.new(boxes)
 	self._parts = parts
 	self._stats = { converted = converted, skipped = skipped, culled = 0 }
+	self._skippedNames = skippedNames
 end
 
 --- The current CollisionWorld table. Never nil after construction.
@@ -200,6 +215,12 @@ end
 --- True when a Terrain instance was present and deliberately excluded.
 function WorldCollisionAdapter.SkippedTerrain(self: Adapter): boolean
 	return self._skippedTerrain
+end
+
+--- Names of the parts the world could not represent, so the dump can show
+--- which geometry the player will pass straight through.
+function WorldCollisionAdapter.SkippedNames(self: Adapter): { string }
+	return self._skippedNames
 end
 
 --- Converts a Roblox position to movement-core map units.
