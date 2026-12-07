@@ -43,6 +43,33 @@ type InternalAutomap = Automap & {
 	_render: (self: InternalAutomap) -> (),
 }
 
+--[=[
+	THE REGISTRY IS THE ONLY WAY TO MAKE A GUI HERE.
+
+	Every screen in this project claims its name first, so a GUI cannot be
+	created twice. The failure this prevents: four modules each creating their
+	own ScreenGui on every respawn, and the PlayerGui growing 5 -> 9 -> 13.
+]=]
+--[=[
+	UiRegistry IS ADDRESSED BY PATH, NOT BY SIBLING LOOKUP.
+
+	It was `require(script.Parent:WaitForChild("UiRegistry"))`, which is the
+	pattern this whole reorganisation removes: the widget does not say "I need
+	the UI registry", it says "the registry happens to be my sibling". Move the
+	registry -- or hand this widget to a different folder -- and the require
+	breaks in a way that looks like a missing file.
+
+	Widgets are factories loaded by the initializer, not managed modules with
+	Dependencies, so they cannot ask the manager. The absolute path is the next
+	best thing: it is true from anywhere in the tree and it breaks loudly.
+]=]
+local UiRegistry = require(
+	game:GetService("ReplicatedStorage")
+		:WaitForChild("Shared")
+		:WaitForChild("core")
+		:WaitForChild("UiRegistry")
+)
+
 local Automap = {}
 Automap.__index = Automap
 
@@ -72,16 +99,17 @@ local function makeArrowSegment(parent: Frame, x1: number, y1: number, x2: numbe
 end
 
 function Automap.new(getRootPart: () -> BasePart?, getYaw: () -> number): Automap
-	local localPlayer = Players.LocalPlayer
-	local playerGui = localPlayer:WaitForChild("PlayerGui")
+	--[=[
+		ONE AUTOMAP, NOT ONE PER RESPAWN.
 
-	local gui = Instance.new("ScreenGui")
-	gui.Name = "Automap"
-	gui.ResetOnSpawn = false
-	gui.IgnoreGuiInset = true
+		Claimed through the registry, which destroys any previous GUI with this
+		name before returning. A respawn that re-runs this constructor replaces
+		the old map instead of stacking a second one underneath it.
+	]=]
+	local playerGui, gui = UiRegistry.claim("Automap")
+	assert(playerGui and gui, "Automap.new needs a PlayerGui")
 	gui.DisplayOrder = 80
 	gui.Enabled = false
-	gui.Parent = playerGui
 
 	local backdrop = Instance.new("Frame")
 	backdrop.Name = "Backdrop"

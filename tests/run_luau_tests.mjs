@@ -45,13 +45,16 @@ const PURE_MODULES = [
 	// requires every map, and the builder takes the map list as an argument
 	// rather than looking it up: that is what keeps the graph acyclic.
 	["shared/maps/MapKit.luau", "MapKit"],
-	["shared/maps/MapBuilder.luau", "MapBuilder"],
+	["shared/maps/MapPlan.luau", "MapPlan"],
 	["shared/maps/Map01.luau", "Map01"],
 	["shared/maps/Map02.luau", "Map02"],
 	["shared/maps/Parkour01.luau", "Parkour01"],
-	["shared/maps/MapDefs.luau", "MapDefs"],
 	["shared/maps/MapReport.luau", "MapReport"],
-	["shared/maps/MapInstancer.luau", "MapInstancer"],
+	["shared/core/ModuleManager.luau", "ModuleManager"],
+	["shared/core/DebugMenu.luau", "DebugMenu"],
+	["shared/maps/MapDefs.luau", "MapDefs"],
+	["shared/core/GameMode.luau", "GameMode"],
+	["shared/maps/MapParts.luau", "MapParts"],
 ];
 
 //[=[
@@ -116,13 +119,14 @@ local function __node(name)
 		end,
 	})
 end
-local __shared = __node("GodlikeShared")
+local __shared = __node("Shared")
 __shared.config = __node("config")
 __shared.maps = __node("maps")
+__shared.core = __node("core")
 __shared.diagnostics = __node("diagnostics")
 __shared.movement = __node("movement")
 local __rs = __node("ReplicatedStorage")
-__rs.GodlikeShared = __shared
+__rs.Shared = __shared
 game = {
 	GetService = function(_, name)
 		--[=[
@@ -179,7 +183,110 @@ function CFrame.__mul(a, b) return setmetatable({ X = a.X, Y = a.Y, Z = a.Z, _ya
 	//]=]
 function CFrame.ToOrientation(self) return 0, self._yaw or 0, 0 end
 
-Enum = { Material = setmetatable({}, { __index = function(_, k) return k end }) }
+Enum = {
+	Material = setmetatable({}, { __index = function(_, k) return k end }),
+	SurfaceType = setmetatable({}, { __index = function(_, k) return k end }),
+	ModelStreamingMode = setmetatable({}, { __index = function(_, k) return k end }),
+}
+
+--[=[
+	THE INSTANCE MOCK EXISTS SO buildAll IS EXECUTED, NOT RE-DERIVED.
+
+	A previous test recomputed the survey layout in Lua and asserted on its own
+	arithmetic: it passed no matter what the module did. Commenting out the
+	overlap check in the test proved it -- still green. A test that can only
+	fail if the test is wrong is not a test.
+
+	So the module is actually RUN here: Instance.new produces a tree, parts are
+	counted from the tree, and the folders are inspected. The mock is small and
+	honest -- it models the four things the instancer touches (Name, Parent,
+	attributes, IsA) and nothing else. The known trap from an earlier harness is
+	avoided: parenting does NOT push the child into the parent's list backwards,
+	and a child is not also recorded as its own parent.
+
+	No rendering, no physics, no workspace query: those are not what is being
+	tested. What is being tested is that buildAll creates one folder per map,
+	that the folders do not overlap in X, and that clear() removes all of them.
+]=]
+local __instances = {}
+local __instanceCount = 0
+local Instance = {}
+function Instance.new(className)
+	__instanceCount += 1
+	local self
+	self = {
+		ClassName = className,
+		Name = className,
+		_children = {},
+		_attributes = {},
+		Parent = nil,
+		Size = nil,
+		CFrame = nil,
+	}
+	function self:SetAttribute(key, value) self._attributes[key] = value end
+	function self:GetAttribute(key) return self._attributes[key] end
+	function self:GetChildren()
+		local out = {}
+		for _, child in self._children do table.insert(out, child) end
+		return out
+	end
+	function self:Destroy()
+		local parent = self.Parent
+		if parent then
+			for index, child in parent._children do
+				if child == self then
+					table.remove(parent._children, index)
+					break
+				end
+			end
+		end
+		self.Parent = nil
+		self._destroyed = true
+		table.insert(__instances, self)
+	end
+	function self:IsA(name)
+		if name == "BasePart" then
+			return self.ClassName == "Part" or self.ClassName == "SpawnLocation"
+		end
+		if name == "SpawnLocation" then
+			return self.ClassName == "SpawnLocation"
+		end
+		return self.ClassName == name
+	end
+	function self:FindFirstChild(name)
+		for _, child in self._children do
+			if child.Name == name then return child end
+		end
+		return nil
+	end
+	self.__newindex = nil
+	return setmetatable(self, {
+		__index = function(t, key)
+			if key == "Children" then return t._children end
+			return nil
+		end,
+		__newindex = function(t, key, value)
+			if key == "Parent" then
+				-- Detach from the old parent, then attach to the new one. The
+				-- direction matters: the child goes INTO the parent, never the
+				-- reverse, which is the bug the old harness had.
+				local old = rawget(t, "Parent")
+				if old then
+					for index, child in old._children do
+						if child == t then table.remove(old._children, index) break end
+					end
+				end
+				rawset(t, "Parent", value)
+				if value then table.insert(value._children, t) end
+			else
+				rawset(t, key, value)
+			end
+		end,
+	})
+end
+-- The workspace the instancer writes into.
+workspace = Instance.new("Workspace")
+workspace.Name = "Workspace"
 `);
 	//[=[
 	// The module tree has to mirror the real one, or require(script.Parent.X)
@@ -199,12 +306,12 @@ Enum = { Material = setmetatable({}, { __index = function(_, k) return k end }) 
 						: "maps";
 		lines.push(`do`);
 		//[=[
-		// GetFullName is needed by MapInstancer.commandBar, which builds the
+		// GetFullName is needed by MapParts.commandBar, which builds the
 		// Command Bar line from where the module actually is. The node carries
 		// its own path, so the generated line is checked against the real tree
 		// rather than against a hard-coded string.
 		//]=]
-		lines.push(`local __node = { Parent = __shared.${folder}, Name = "${name}", GetFullName = function(self) return "ReplicatedStorage.GodlikeShared.${folder}." .. self.Name end }`);
+		lines.push(`local __node = { Parent = __shared.${folder}, Name = "${name}", GetFullName = function(self) return "ReplicatedStorage.Shared.${folder}." .. self.Name end }`);
 		lines.push(`__shared.${folder}.${name} = __node`);
 		lines.push(`__REGISTRY.${name} = (function(script)`);
 		lines.push(read(file));
@@ -2068,14 +2175,407 @@ return string.format("13 action-log invariants over a %d-entry ring", ActionLog.
 	// A map is data, so it can be built and measured without Studio. That is
 	// the whole point of the format: the geometry checks that used to require a
 	// play-test and a dump are now assertions.
+	const debugMenuTests = String.raw`
+--[=[
+	THE DEBUG COMMANDS.
+
+	They are the only way to answer "what is running" without Output scrolling
+	past, so they are worth asserting: a command that returns a string nobody
+	can read is worse than no command, because it looks like the system is fine.
+]=]
+local function fakeManager()
+	local manager = ModuleManager.new("test")
+	manager:register({ Name = "A", Dependencies = {} })
+	manager:register({ Name = "B", Dependencies = { "A" } })
+	local b = manager:get("B")
+	b.Debug = function() return { value = 7, label = "bee" } end
+	manager:init()
+	manager:start()
+	return manager
+end
+
+-- 1. graph names every module and the resolved order.
+do
+	local text = DebugMenu.run(fakeManager(), "graph")
+	assert(string.find(text, "A", 1, true) and string.find(text, "B", 1, true), "graph must list the modules: " .. text)
+	assert(string.find(text, "init order", 1, true), "graph must show the order: " .. text)
+	-- The name is padded to a column, so the edge is asserted on the arrow and
+	-- the dependency rather than on the exact spacing.
+	assert(string.find(text, "<- A", 1, true), "graph must show the edge: " .. text)
+end
+
+-- 2. state reports the phase and the module count.
+do
+	local text = DebugMenu.run(fakeManager(), "state")
+	assert(string.find(text, "started", 1, true), "state must name the phase: " .. text)
+	assert(string.find(text, "modules = 2", 1, true), "state must count the modules: " .. text)
+end
+
+-- 3. debug collects each module's report.
+do
+	local text = DebugMenu.run(fakeManager(), "debug")
+	assert(string.find(text, "value = 7", 1, true), "debug must print the module's fields: " .. text)
+	assert(string.find(text, "bee", 1, true), "debug must print string fields too: " .. text)
+end
+
+-- 4. help lists the commands, and an unknown command says so instead of
+--    silently returning nothing.
+do
+	local help = DebugMenu.run(fakeManager(), "help")
+	for _, command in { "graph", "state", "debug", "help" } do
+		assert(string.find(help, command, 1, true), "help must list " .. command .. ": " .. help)
+	end
+	local unknown = DebugMenu.run(fakeManager(), "nonsense")
+	assert(string.find(unknown, "no debug command", 1, true), "an unknown command must say so: " .. unknown)
+end
+
+-- 5. The command list is data, so a UI can list it without parsing help text.
+do
+	local commands = DebugMenu.commands()
+	assert(#commands >= 4, "there must be at least four commands")
+	for _, entry in commands do
+		assert(type(entry.name) == "string" and type(entry.help) == "string", "each command needs a name and a help line")
+	end
+end
+
+-- 6. Failures appear in the state report. A failing module that is invisible in
+--    the debug output defeats the purpose of having debug output.
+do
+	local manager = ModuleManager.new("test")
+	local broken = { Name = "Broken" }
+	broken.Init = function() error("deliberately broken") end
+	manager:register(broken)
+	manager:init()
+	local text = DebugMenu.run(manager, "state")
+	assert(string.find(text, "Broken", 1, true), "state must name a failed module: " .. text)
+	assert(string.find(text, "FAIL", 1, true), "state must mark it as a failure: " .. text)
+end
+
+return "5 debug commands, failures surfaced, unknown command named"
+`;
+
+	const moduleManagerTests = String.raw`
+--[=[
+	THE MANAGER IS THE FOUNDATION, SO IT IS TESTED FIRST AND HARDEST.
+
+	A bug here does not look like a manager bug. It looks like a module that
+	never initialised, a GUI that is built twice, or a camera that runs before
+	the input that feeds it -- and each of those sends you into the wrong file.
+
+	The tests below check the four guarantees the manager makes, and each one is
+	checked from the OBSERVABLE effect (the order things ran in), not from the
+	manager's internal bookkeeping.
+]=]
+local function makeModule(name, dependencies, log)
+	local module = { Name = name, Dependencies = dependencies }
+	function module.Init() table.insert(log, "init:" .. name) end
+	function module.Start() table.insert(log, "start:" .. name) end
+	return module
+end
+
+-- 0. THE ARITY GUARD. The bug that cost an afternoon: a one-parameter Init
+--    receives the MODULE as its argument, so every manager:get inside it is
+--    silently wrong. It must be refused at registration, by name.
+do
+	local manager = ModuleManager.new("test")
+	local ok, err = pcall(function()
+		manager:register({ Name = "Bad", Init = function(manager) end })
+	end)
+	assert(not ok, "a one-parameter Init must be refused at registration")
+	assert(string.find(tostring(err), "Bad", 1, true), "the error must name the module: " .. tostring(err))
+	assert(string.find(tostring(err), "self", 1, true), "the error must show the correct signature: " .. tostring(err))
+end
+
+-- 1. Dependency order: a module's Init runs after its dependencies' Init, and
+--    every Init runs before any Start. A module that touches the world in Init
+--    is the mistake this ordering exists to make impossible.
+do
+	local log = {}
+	local manager = ModuleManager.new("test")
+	manager:register(makeModule("A", {}, log))
+	manager:register(makeModule("B", { "A" }, log))
+	manager:register(makeModule("C", { "B", "A" }, log))
+	manager:init()
+	manager:start()
+
+	local text = table.concat(log, " ")
+	assert(text == "init:A init:B init:C start:A start:B start:C",
+		"expected every init first, in dependency order, then every start. Got: " .. text)
+end
+
+-- 2. Order is not registration order. Registering C, B, A must still initialise
+--    A, B, C -- otherwise the manager is just a list and the Dependencies field
+--    is decoration.
+do
+	local log = {}
+	local manager = ModuleManager.new("test")
+	manager:register(makeModule("C", { "B" }, log))
+	manager:register(makeModule("B", { "A" }, log))
+	manager:register(makeModule("A", {}, log))
+	manager:init()
+	assert(table.concat(log, " ") == "init:A init:B init:C",
+		"dependency order must override registration order: " .. table.concat(log, " "))
+end
+
+-- 3. A cycle is named as a cycle. The failure that matters is the MESSAGE: a
+--    stack overflow tells you nothing about which three modules are involved.
+do
+	local manager = ModuleManager.new("test")
+	manager:register(makeModule("A", { "B" }, {}))
+	manager:register(makeModule("B", { "C" }, {}))
+	manager:register(makeModule("C", { "A" }, {}))
+	local ok, err = pcall(function() manager:init() end)
+	assert(not ok, "a dependency cycle must be reported, not entered")
+	assert(string.find(tostring(err), "cycle", 1, true),
+		"the error must say 'cycle': " .. tostring(err))
+	for _, name in { "A", "B", "C" } do
+		assert(string.find(tostring(err), name, 1, true),
+			"the cycle message must name " .. name .. ": " .. tostring(err))
+	end
+end
+
+-- 4. A missing dependency names the module that wanted it.
+do
+	local manager = ModuleManager.new("test")
+	manager:register(makeModule("A", { "Ghost" }, {}))
+	local ok, err = pcall(function() manager:init() end)
+	assert(not ok, "a missing dependency must be reported")
+	assert(string.find(tostring(err), "Ghost", 1, true), "the error must name the missing module")
+end
+
+-- 5. A duplicate name is refused at registration. Two modules called "Menu"
+--    means one of them is unreachable while its Init still runs.
+do
+	local manager = ModuleManager.new("test")
+	manager:register(makeModule("Menu", {}, {}))
+	local ok, err = pcall(function() manager:register(makeModule("Menu", {}, {})) end)
+	assert(not ok, "a duplicate module name must be refused")
+	assert(string.find(tostring(err), "two modules", 1, true), "the message must explain the duplicate")
+end
+
+-- 6. One failing Init does not stop the rest, and the failure is recorded with
+--    the module's name. The first play-test lost six checks to one throw.
+do
+	local ran = {}
+	local broken = makeModule("Broken", {}, ran)
+	broken.Init = function() error("this module is broken") end
+	local manager = ModuleManager.new("test")
+	manager:register(broken)
+	manager:register(makeModule("Good", {}, ran))
+	manager:init()
+
+	assert(#manager:failures() == 1, "one failure must be recorded, got " .. #manager:failures())
+	assert(manager:failures()[1].name == "Broken", "the failure must name the module")
+	assert(table.concat(ran, " ") == "init:Good", "a broken module must not prevent the others: " .. table.concat(ran, " "))
+end
+
+-- 7. ensureStarted is idempotent. This is the respawn case: the client bootstrap
+--    re-runs and must NOT build a second graph.
+do
+	local starts = 0
+	local module = { Name = "Once" }
+	function module.Start() starts += 1 end
+	local manager = ModuleManager.new("test")
+	manager:register(module)
+	manager:ensureStarted()
+	manager:ensureStarted()
+	manager:ensureStarted()
+	assert(starts == 1, "ensureStarted must start each module exactly once, started " .. starts .. " times")
+	assert(manager:state() == "started", "state must be 'started', got " .. manager:state())
+end
+
+-- 8. get() returns the module table itself -- a singleton, not a copy. Two
+--    callers sharing state is the whole reason modules exist.
+do
+	local manager = ModuleManager.new("test")
+	local module = { Name = "Shared", Counter = 0 }
+	manager:register(module)
+	manager:init()
+	manager:get("Shared").Counter += 1
+	assert(manager:get("Shared").Counter == 1, "get must return the same table every time")
+end
+
+-- 9. get() on a missing name lists what IS registered, because the question a
+--    person has at that moment is "what are the names called".
+do
+	local manager = ModuleManager.new("test")
+	manager:register(makeModule("Alpha", {}, {}))
+	manager:register(makeModule("Beta", {}, {}))
+	local ok, err = pcall(function() manager:get("Gamma") end)
+	assert(not ok, "get on an unknown name must error")
+	assert(string.find(tostring(err), "Alpha", 1, true) and string.find(tostring(err), "Beta", 1, true),
+		"the error must list the registered names: " .. tostring(err))
+end
+
+-- 10. The graph is printable and contains the edges. This is the answer to
+--     "who depends on whom" that did not exist when the graph was implicit.
+do
+	local manager = ModuleManager.new("test")
+	manager:register(makeModule("Input", {}, {}))
+	manager:register(makeModule("Camera", { "Input" }, {}))
+	local graph = manager:graph()
+	assert(string.find(graph, "Camera", 1, true), "the graph must list Camera")
+	assert(string.find(graph, "Input", 1, true), "the graph must list Input")
+	assert(string.find(graph, "init order", 1, true), "the graph must show the resolved order")
+end
+
+-- 11. Debug() is collected per module, and a Debug that throws does not take
+--     the sweep down with it.
+do
+	local manager = ModuleManager.new("test")
+	local good = { Name = "Good" }
+	function good.Debug() return { value = 42 } end
+	local bad = { Name = "Bad" }
+	function bad.Debug() error("debug is broken") end
+	local silent = { Name = "Silent" }
+	manager:registerMany({ good, bad, silent })
+	manager:init()
+
+	local report = manager:debug()
+	assert(report.Good.value == 42, "a module's Debug table must be passed through")
+	assert(type(report.Bad) == "table" and report.Bad.error, "a throwing Debug must be reported, not propagate")
+	assert(report.Silent == nil, "a module without Debug must not appear")
+	local text = manager:debugAll()
+	assert(string.find(text, "Good", 1, true) and string.find(text, "Bad", 1, true),
+		"debugAll must print both: " .. text)
+end
+
+return "11 manager invariants: order, cycles, isolation, idempotence, debug"
+`;
+
+	const gameModeTests = String.raw`
+--[=[
+	GAME MODE: THE MOUSE RULE, TESTED WITHOUT A MOUSE.
+
+	This module is what stands between the player and an unclickable menu, so
+	its default and its transitions are worth asserting rather than eyeballing
+	in Studio. The test runs against a fake Player: an attribute table plus the
+	change signal the real API also has.
+]=]
+local function makePlayer()
+	local attributes = {}
+	local listeners = {}
+	local player = {}
+	function player:GetAttribute(name) return attributes[name] end
+	function player:SetAttribute(name, value)
+		local changed = attributes[name] ~= value
+		attributes[name] = value
+		if changed and listeners[name] then
+			for _, callback in listeners[name] do callback() end
+		end
+	end
+	function player:GetAttributeChangedSignal(name)
+		listeners[name] = listeners[name] or {}
+		return {
+			Connect = function(self, callback)
+				table.insert(listeners[name], callback)
+				return { Disconnect = function() end }
+			end,
+		}
+	end
+	return player
+end
+
+local player = makePlayer()
+
+-- 1. No attribute means MENU. This is the one that matters: the first frame of
+--    a session has no attribute, and defaulting to Playing locks the mouse
+--    before the menu has drawn.
+assert(GameMode.get(player) == "Menu",
+	"an unset mode must read as Menu, got " .. tostring(GameMode.get(player)))
+assert(GameMode.isMenu(player) == true, "an unset mode must count as menu")
+assert(GameMode.isPlaying(player) == false, "an unset mode must NOT count as playing")
+
+-- 2. A garbage value is Menu, not a crash and not Playing. An attribute can be
+--    written by anything in the place, including a previous version of this
+--    code.
+player:SetAttribute("GodlikeMode", "banana")
+assert(GameMode.get(player) == "Menu", "an unknown mode must fall back to Menu")
+
+-- 3. The round trip.
+GameMode.set(player, "Playing")
+assert(GameMode.get(player) == "Playing", "set/ get must round trip")
+assert(GameMode.isPlaying(player) == true, "Playing must unlock the camera")
+assert(GameMode.isMenu(player) == false, "Playing must not count as menu")
+
+GameMode.set(player, "Loading")
+assert(GameMode.isPlaying(player) == false, "Loading must NOT count as playing -- the map is not ready")
+assert(GameMode.isMenu(player) == true, "Loading must keep the mouse free")
+
+GameMode.set(player, "Menu")
+assert(GameMode.isMenu(player) == true, "back to the menu")
+
+-- 4. The attribute name is a contract with everything that reads it.
+assert(GameMode.ATTRIBUTE == "GodlikeMode", "the attribute name is part of the contract")
+
+return "mode defaults to Menu, Loading is not Playing, set/get round trips"
+`;
+
 	const mapTests = String.raw`
+--[=[
+	MAPDEFS IS A MANAGED MODULE NOW.
+
+	It fills ALL in Init from the modules the manager hands it, and Init is
+	deliberately NOT run by requiring the file -- that is the whole point of
+	the manager being explicit about lifecycle. So the test boots the registry
+	the same way the server does, with a manager holding the kit and the maps.
+
+	This is also a check in itself: if MapDefs ever starts filling ALL at file
+	scope again (reaching back into script.Parent), this boot becomes a no-op
+	that still works, and the graph check below would not notice. The real
+	guard against that is the structural check that no module requires a
+	sibling -- see check_project_structure.mjs.
+]=]
+local MapKit = __REGISTRY.MapKit
+local registryManager = ModuleManager.new("maps-test")
+-- The real tables, under the names MapDefs asks for. Not stubs: a stub would
+-- make Init succeed with modules that are not the ones the server uses.
+local realModules = {
+	MapKit = __REGISTRY.MapKit,
+	Map01 = __REGISTRY.Map01,
+	Map02 = __REGISTRY.Map02,
+	Parkour01 = __REGISTRY.Parkour01,
+}
+for name, module in realModules do
+	registryManager:register({
+		Name = name,
+		Dependencies = {},
+		Init = function(_self, manager)
+			manager._resolved = manager._resolved or {}
+			manager._resolved[name] = module
+		end,
+	})
+end
+registryManager:register(MapDefs)
+-- get() is the manager's public API and it reads _modules, so the resolved
+-- tables have to live there. Substituting through a private field is honest
+-- here: this harness has no Explorer, and the point of the test is the ORDER
+-- and the wiring, not the registration mechanics (ModuleManager's own suite
+-- covers those).
+for name, module in realModules do
+	registryManager._modules[name] = module
+end
+registryManager:init()
+--[=[
+	The manager records failures rather than throwing, so the test has to look
+	at them: a module whose Init raised is "registered" and "ran" and did
+	nothing, which is the exact shape of bug that got past me once already.
+]=]
+local __mapFailures = registryManager:failures()
+if #__mapFailures > 0 then
+	local detail = {}
+	for _, f in __mapFailures do table.insert(detail, f.name .. "/" .. f.phase .. ": " .. f.message) end
+	error("MapDefs boot failed: " .. table.concat(detail, " | "))
+end
+assert(#MapDefs.ALL == 3, "MapDefs.Init must fill ALL from the manager, got " .. #MapDefs.ALL)
+
 local function assertNear(actual, expected, eps, label)
 	if math.abs(actual - expected) > eps then
 		error(string.format("%s: expected %.4f, got %.4f", label, expected, actual))
 	end
 end
 
-local plans = MapBuilder.buildAll(MapDefs.ALL)
+local plans = MapPlan.buildAll(MapDefs.ALL)
 assert(#plans == #MapDefs.ALL, "every registered map must produce a plan")
 
 for _, plan in plans do
@@ -2201,9 +2701,9 @@ end
 -- This is the line a person actually types, so it is worth a test: a wrong path
 -- or a missing bracket is a five-minute detour every time it happens, and it
 -- happens to me as often as to anyone.
-local ids = MapInstancer.ids()
+local ids = MapParts.ids()
 assert(#ids >= 3, "MapInstancer must list the maps")
-local call = MapInstancer.commandBar("MAP01")
+local call = MapParts.commandBar("MAP01")
 assert(type(call) == "string" and #call > 0, "commandBar must return text")
 assert(string.find(call, 'build("MAP01")', 1, true),
 	"the invocation must call build with the map id: " .. call)
@@ -2221,11 +2721,114 @@ assert(opens == closes, string.format("unbalanced brackets in the invocation (%d
 -- play mode does not.
 assert(string.find(call, "MODE", 1, true), "the invocation must name the execution mode: " .. call)
 
--- 12. The help text must name every map, or it is a stale copy of the registry.
-local helpText = MapInstancer.help()
+-- 11b. ONE COMMAND MUST BUILD ALL MAPS.
+-- The request was literal: one Command Bar line that puts every map in the
+-- world. build cannot do it -- it calls clear() first, so a loop leaves one
+-- map standing. buildAll must therefore use a different folder per map, and
+-- the folders must not overlap.
+local allCall = MapParts.commandBar("*")
+assert(string.find(allCall, "buildAll(", 1, true),
+	"commandBar(\"*\") must invoke buildAll: " .. allCall)
+local allOpens, allCloses = 0, 0
+for char in allCall:gmatch("[%(%)]") do
+	if char == "(" then allOpens += 1 else allCloses += 1 end
+end
+assert(allOpens == allCloses,
+	string.format("unbalanced brackets in the buildAll invocation (%d open, %d close): %s", allOpens, allCloses, allCall))
+assert(type(MapParts.buildAll) == "function", "MapParts.buildAll must exist")
+
+-- The layout is verified by RUNNING buildAll, not by recomputing it here.
+-- A test that re-derives the algorithm from the algorithm agrees with itself.
+local report = MapParts.buildAll()
+assert(type(report) == "string" and #report > 0, "buildAll must return a report")
+
+-- One folder per map, named after the map, and nothing else.
+local islands = {}
+for _, child in workspace:GetChildren() do
+	if child.ClassName == "Model" then
+		table.insert(islands, child)
+	end
+end
+assert(#islands == #ids, string.format(
+	"buildAll must create one folder per map: %d maps, %d folders", #ids, #islands))
+
+-- Every folder holds real parts -- a folder with no parts is a map that did not
+-- build, and would otherwise count as success.
+local totalParts = 0
+local bounds = {}
+for _, island in islands do
+	local parts = 0
+	local minX, maxX = math.huge, -math.huge
+	for _, child in island:GetChildren() do
+		if child.ClassName == "Part" then
+			parts += 1
+			local partX = child.CFrame.X
+			minX = math.min(minX, partX)
+			maxX = math.max(maxX, partX)
+		end
+	end
+	assert(parts > 0, string.format("%s built no parts", island.Name))
+	totalParts += parts
+	table.insert(bounds, { name = island.Name, minX = minX, maxX = maxX, parts = parts })
+end
+assert(totalParts > 150, "the survey must contain every map's parts, got " .. totalParts)
+
+-- The islands must not overlap in X. Sorted by position, each one starts past
+-- the previous one's last part, with the margin still between them.
+table.sort(bounds, function(a, b) return a.minX < b.minX end)
+for index = 2, #bounds do
+	local previous = bounds[index - 1]
+	local current = bounds[index]
+	assert(current.minX > previous.maxX, string.format(
+		"%s starts at %.1f but %s ends at %.1f -- the islands overlap",
+		current.name, current.minX, previous.name, previous.maxX))
+	local gap = current.minX - previous.maxX
+	assert(gap >= 1, string.format(
+		"%s and %s are %.1f studs apart", previous.name, current.name, gap))
+end
+
+-- The report must name every map and the total, or the person running it cannot
+-- tell what happened without opening the Explorer.
+for _, id in ids do
+	assert(string.find(report, id, 1, true), "the buildAll report does not name " .. id)
+end
+assert(string.find(report, "parts", 1, true), "the buildAll report must carry a part count")
+
+-- clear() must remove EVERY island, not just the base folder name. This is the
+-- bug that would make a second buildAll stack a second survey on the first.
+MapParts.clear()
+local leftovers = 0
+for _, child in workspace:GetChildren() do
+	if child.ClassName == "Model" then
+		leftovers += 1
+	end
+end
+assert(leftovers == 0, string.format("clear() left %d island folders behind", leftovers))
+
+-- And a second buildAll must produce exactly one survey again.
+local second = MapParts.buildAll()
+local again = 0
+for _, child in workspace:GetChildren() do
+	if child.ClassName == "Model" then
+		again += 1
+	end
+end
+assert(again == #ids, string.format("a second buildAll produced %d folders, expected %d", again, #ids))
+MapParts.clear()
+
+-- 12. The help text must name every map-- 12. The help text must name every map, or it is a stale copy of the registry.
+local helpText = MapParts.help()
 for _, id in ids do
 	assert(string.find(helpText, id, 1, true), "help() does not mention " .. id)
 end
+-- The help must lead with the all-maps command: it is the one the user asked
+-- for, and a help text that buries it under three single-map examples is the
+-- reason people never find it.
+assert(string.find(helpText, "buildAll()", 1, true), "help() must document buildAll()")
+local buildAllIndex = string.find(helpText, "buildAll()", 1, true)
+local firstBuildIndex = string.find(helpText, ".build(\"", 1, true)
+assert(buildAllIndex and firstBuildIndex and buildAllIndex < firstBuildIndex,
+	"help() must list buildAll() BEFORE the single-map examples")
 
 return string.format("%d maps, %d parts, every geometry invariant holds", #plans, (function()
 	local total = 0
@@ -2252,6 +2855,9 @@ end)())
 		["PlaceDump", dumpTests.replace("DUMPSRC", read("shared/diagnostics/PlaceDump.luau"))],
 		["ActionLog", actionLogTests],
 		["Parkour", parkourTests],
+		["DebugMenu", debugMenuTests],
+		["ModuleManager", moduleManagerTests],
+		["GameMode", gameModeTests],
 		["Maps", mapTests],
 	];
 

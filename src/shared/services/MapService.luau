@@ -3,7 +3,7 @@
 --[=[
 	MAP SERVICE -- the server's half of "load this map".
 
-	The client's menu chooses a map and asks; this script builds it. The split
+	The client's menu chooses a map and asks; this module builds it. The split
 	matters for one reason only, and it is not tidiness: geometry must be built
 	ONCE and replicated, not built per-client. A client that generated its own
 	map would have a collision world that agreed with its own rendering and with
@@ -12,9 +12,20 @@
 
 	WHAT IT BUILDS WITH.
 
-	The same `MapBuilder` the offline tests and the Command Bar use. There is no
+	The same MapPlan the offline tests and the Command Bar use. There is no
 	second code path for "the real one" -- which is the reason the build report
 	proves something about the game rather than about a preview.
+
+	HOW IT GETS ITS DEPENDENCIES NOW.
+
+	It used to walk the Explorer:
+
+	    local mapsFolder = shared:WaitForChild("maps")
+	    local MapDefs = require(mapsFolder:WaitForChild("MapDefs"))
+
+	That is a dependency on the LAYOUT, not on the modules. The module now names
+	what it needs and the manager hands it over, which is also what lets the
+	manager report a missing map module before the server ever accepts a request.
 
 	WHY A REMOTE AND NOT A PLACE FILE.
 
@@ -24,26 +35,32 @@
 	bug rather than a place bug.
 ]=]
 
-local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
-local shared = ReplicatedStorage:WaitForChild("GodlikeShared")
-local mapsFolder = shared:WaitForChild("maps")
-local MapDefs = require(mapsFolder:WaitForChild("MapDefs"))
-local MapBuilder = require(mapsFolder:WaitForChild("MapBuilder"))
-local MapInstancer = require(mapsFolder:WaitForChild("MapInstancer"))
-local MapReport = require(mapsFolder:WaitForChild("MapReport"))
+local MapService = {
+	Name = "MapService",
+	--[=[
+		THE MAP MODULES ARE DEPENDENCIES, NOT REQUIRE CALLS.
 
---[=[
-	THE REMOTE IS CREATED HERE, NOT STORED IN THE PLACE.
+		The manager resolves these before Init, so a missing or broken map module
+		is a startup failure with a name, not a nil index on the first deploy.
+	]=]
+	Dependencies = { "MapDefs", "MapPlan", "MapParts", "MapReport" },
+}
 
-	Same reasoning as the maps: a RemoteFunction in a place file is a thing that
-	exists or does not, and its absence is a runtime error three layers away. A
-	RemoteFunction made by the script that owns it cannot be missing.
-]=]
-local loadMap = Instance.new("RemoteFunction")
-loadMap.Name = "GodlikeLoadMap"
-loadMap.Parent = ReplicatedStorage
+local defs: any
+local builder: any
+local instancer: any
+local report: any
+
+local currentMapId: string? = nil
+local loadMap: RemoteFunction? = nil
+local connection: RBXScriptConnection? = nil
+
+local function playerCount(): number
+	return #Players:GetPlayers()
+end
 
 --[=[
 	ONE MAP AT A TIME, AND ONLY ONE PLAYER MAY DECIDE WHICH.
@@ -57,21 +74,15 @@ loadMap.Parent = ReplicatedStorage
 	anyone is standing in a map. The request is refused with a reason the player
 	can read, which is better than a silent no-op.
 ]=]
-local currentMapId: string? = nil
-
-local function playerCount(): number
-	return #Players:GetPlayers()
-end
-
-loadMap.OnServerInvoke = function(player: Player, mapId: any): (boolean, string)
+local function handleRequest(player: Player, mapId: any): (boolean, string)
 	if type(mapId) ~= "string" then
 		return false, "map id must be a string"
 	end
 
-	local map = MapDefs.get(mapId)
+	local map = defs.get(mapId)
 	if not map then
 		local known: { string } = {}
-		for _, candidate in MapDefs.ALL do
+		for _, candidate in defs.ALL do
 			table.insert(known, candidate.Id)
 		end
 		return false, string.format("no map called %q; known maps: %s", mapId, table.concat(known, ", "))
@@ -85,7 +96,7 @@ loadMap.OnServerInvoke = function(player: Player, mapId: any): (boolean, string)
 	end
 
 	local ok, result = pcall(function()
-		local plan = MapBuilder.build(map)
+		local plan = builder.build(map)
 		--[=[
 			A map with problems is REFUSED, not built with a warning.
 
@@ -96,11 +107,11 @@ loadMap.OnServerInvoke = function(player: Player, mapId: any): (boolean, string)
 			already known and already named.
 		]=]
 		if #plan.Problems > 0 then
-			return plan, MapReport.text(plan)
+			return plan
 		end
-		MapInstancer.clear()
-		MapInstancer.instantiate(plan, map.BuildStamp)
-		return plan, MapReport.text(plan)
+		instancer.clear()
+		instancer.instantiate(plan, map.BuildStamp)
+		return plan
 	end)
 
 	if not ok then
@@ -111,20 +122,19 @@ loadMap.OnServerInvoke = function(player: Player, mapId: any): (boolean, string)
 	local plan = result :: any
 	if #plan.Problems > 0 then
 		warn(string.format("[godlike map] %s has %d problem(s) and will not be loaded", mapId, #plan.Problems))
-		print(MapReport.text(plan))
+		print(report.text(plan))
 		return false, string.format("%s has %d geometry problem(s); the report is in the server Output", mapId, #plan.Problems)
 	end
 
 	currentMapId = mapId
-	local summary = string.format(
+	print(string.format(
 		"[godlike map] %s built for %s: %d parts, %d rooms",
 		mapId,
 		player.Name,
 		#plan.Parts,
 		#plan.Rooms
-	)
-	print(summary)
-	print(MapReport.text(plan))
+	))
+	print(report.text(plan))
 
 	--[=[
 		Respawn everyone on the new map.
@@ -179,16 +189,66 @@ local function holdPlayer(player: Player)
 		the void with a menu on top reads as "the game has not started", which
 		is true. A player standing on an invisible floor reads as a bug.
 	]=]
-	root.Anchored = true
-	root.CFrame = CFrame.new(0, 50, 0)
+	if root:IsA("BasePart") then
+		root.Anchored = true
+		root.CFrame = CFrame.new(0, 50, 0)
+	end
 end
 
-Players.PlayerAdded:Connect(function(player)
-	task.spawn(holdPlayer, player)
-end)
-
-for _, player in Players:GetPlayers() do
-	task.spawn(holdPlayer, player)
+function MapService.Init(_self: any, manager: any)
+	defs = manager:get("MapDefs")
+	builder = manager:get("MapPlan")
+	instancer = manager:get("MapParts")
+	report = manager:get("MapReport")
 end
 
-print("[godlike map] MapService ready; waiting for the menu to choose a map")
+function MapService.Start(_self: any, _manager: any)
+	--[=[
+		THE REMOTE IS CREATED HERE, NOT STORED IN THE PLACE.
+
+		Same reasoning as the maps: a RemoteFunction in a place file is a thing
+		that exists or does not, and its absence is a runtime error three layers
+		away. A RemoteFunction made by the module that owns it cannot be missing.
+	]=]
+	local existing = ReplicatedStorage:FindFirstChild("GodlikeLoadMap")
+	if existing then
+		existing:Destroy()
+	end
+	local remote = Instance.new("RemoteFunction")
+	remote.Name = "GodlikeLoadMap"
+	remote.Parent = ReplicatedStorage
+	loadMap = remote
+
+	remote.OnServerInvoke = handleRequest
+
+	for _, player in Players:GetPlayers() do
+		task.spawn(holdPlayer, player)
+	end
+	connection = Players.PlayerAdded:Connect(function(player)
+		task.spawn(holdPlayer, player)
+	end)
+
+	print("[godlike map] MapService ready; waiting for the menu to choose a map")
+end
+
+function MapService.Stop(_self: any, _manager: any)
+	if connection then
+		connection:Disconnect()
+		connection = nil
+	end
+	if loadMap then
+		loadMap.OnServerInvoke = nil
+		loadMap:Destroy()
+		loadMap = nil
+	end
+end
+
+function MapService.Debug(_self: any, _manager: any): { [string]: any }
+	return {
+		currentMap = currentMapId or "(none)",
+		remote = if loadMap then "ready" else "missing",
+		players = playerCount(),
+	}
+end
+
+return MapService

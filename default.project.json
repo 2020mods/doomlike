@@ -2,20 +2,32 @@
 	"name": "godlike",
 	"tree": {
 		"$className": "DataModel",
+
 		"ReplicatedStorage": {
-			"GodlikeShared": {
+			"$className": "ReplicatedStorage",
+			"Shared": {
 				"$path": "src/shared"
 			}
 		},
+
 		"ServerScriptService": {
-			"GodlikeServer": {
+			"$className": "ServerScriptService",
+			"Server": {
 				"$path": "src/server"
+			},
+			"Shared": {
+				"$path": "src/shared"
 			}
 		},
+
 		"StarterPlayer": {
-			"StarterCharacterScripts": {
-				"GodlikeClient": {
+			"$className": "StarterPlayer",
+			"StarterPlayerScripts": {
+				"Client": {
 					"$path": "src/client"
+				},
+				"Shared": {
+					"$path": "src/shared"
 				}
 			}
 		}

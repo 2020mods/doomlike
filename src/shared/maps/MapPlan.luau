@@ -34,15 +34,15 @@
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
-local config = ReplicatedStorage:WaitForChild("GodlikeShared"):WaitForChild("config")
+local config = ReplicatedStorage:WaitForChild("Shared"):WaitForChild("config")
 local MovementProfiles = require(config:WaitForChild("MovementProfiles"))
 local MovementConfig = require(config:WaitForChild("MovementConfig"))
 local ScaleConfig = require(config:WaitForChild("ScaleConfig"))
 
 local MapKit = require(script.Parent.MapKit)
 
-local MapBuilder = {}
-MapBuilder.__index = MapBuilder
+local MapPlan = {}
+MapPlan.__index = MapPlan
 
 local CELL = MapKit.CELL_STUDS
 
@@ -332,7 +332,7 @@ local function offsetToWorldU(side: string, offset: number, width: number, depth
 	return offset
 end
 
-function MapBuilder.build(mapDef: MapKit.MapDef): Plan
+function MapPlan.build(mapDef: MapKit.MapDef): Plan
 	local profile = MovementProfiles.get(mapDef.ProfileId)
 	assert(profile, string.format("map %s names an unknown profile %q", mapDef.Id, mapDef.ProfileId))
 
@@ -902,7 +902,7 @@ end
 	it is a dead end. Both cases look correct in the Explorer and are only
 	visible by measuring.
 ]=]
-function MapBuilder.checkCrawl(plan: Plan, propName: string, clearanceStuds: number)
+function MapPlan.checkCrawl(plan: Plan, propName: string, clearanceStuds: number)
 	local duckedHull = plan.Measurements.duckedHull
 	local standingHull = plan.Measurements.standingHull
 	if clearanceStuds >= standingHull then
@@ -946,12 +946,12 @@ end
 ]=]
 ---@param maps { MapKit.MapDef }
 ---@return { Plan }
-function MapBuilder.buildAll(maps: { MapKit.MapDef }): { Plan }
+function MapPlan.buildAll(maps: { MapKit.MapDef }): { Plan }
 	local plans = {}
 	for _, map in maps do
-		table.insert(plans, MapBuilder.build(map))
+		table.insert(plans, MapPlan.build(map))
 	end
 	return plans
 end
 
-return MapBuilder
+return MapPlan

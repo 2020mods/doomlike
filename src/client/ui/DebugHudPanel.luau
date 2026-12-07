@@ -46,18 +46,63 @@ type InternalDebugHud = DebugHud & {
 	_destroyed: boolean,
 }
 
-local MovementDebugHud = {}
-MovementDebugHud.__index = MovementDebugHud
+--[=[
+	THE HUD IS A GAME INSTRUMENT, NOT A MENU ONE.
 
-function MovementDebugHud.new(provider: TelemetryProvider): DebugHud
+	It reads the same mode everything else does: while the menu is up the HUD
+	does not draw, F3 does not reach it, and the first thing the player sees is
+	the front door rather than a speed readout.
+]=]
+local GameMode = require(
+	game:GetService("ReplicatedStorage"):WaitForChild("Shared"):WaitForChild("core"):WaitForChild("GameMode")
+)
+
+--[=[
+	UiRegistry IS ADDRESSED BY PATH, NOT BY SIBLING LOOKUP.
+
+	It was `require(script.Parent:WaitForChild("UiRegistry"))`, which is the
+	pattern this whole reorganisation removes: the widget does not say "I need
+	the UI registry", it says "the registry happens to be my sibling". Move the
+	registry -- or hand this widget to a different folder -- and the require
+	breaks in a way that looks like a missing file.
+
+	Widgets are factories loaded by the initializer, not managed modules with
+	Dependencies, so they cannot ask the manager. The absolute path is the next
+	best thing: it is true from anywhere in the tree and it breaks loudly.
+]=]
+local UiRegistry = require(
+	game:GetService("ReplicatedStorage")
+		:WaitForChild("Shared")
+		:WaitForChild("core")
+		:WaitForChild("UiRegistry")
+)
+
+local DebugHudPanel = {}
+DebugHudPanel.__index = DebugHudPanel
+
+function DebugHudPanel.new(provider: TelemetryProvider): DebugHud
 	local player = Players.LocalPlayer
-	local playerGui = player:WaitForChild("PlayerGui")
 
-	local gui = Instance.new("ScreenGui")
-	gui.Name = "GodlikeMovementDebugHud"
-	gui.ResetOnSpawn = false
-	gui.IgnoreGuiInset = true
+	--[=[
+		CLAIMED, LIKE EVERY OTHER SCREEN.
+
+		The HUD is rebuilt by every bootstrap run, which used to mean a new
+		ScreenGui on top of the previous one -- the dump showed three of them.
+		The registry destroys the old one so there is exactly one.
+	]=]
+	local playerGui, gui = UiRegistry.claim("GodlikeMovementDebugHud")
+	assert(playerGui and gui, "DebugHudPanel.new needs a PlayerGui")
+	--[=[
+		HIDDEN UNTIL THE GAME STARTS.
+
+		The HUD is a debug instrument for the running game, and it used to be
+		born visible -- which put speed, pitch and air-accel readouts on top of
+		the main menu. The bootstrap raises it when a map is actually loaded,
+		and the mode gate below stops F3 from bringing it back while the menu
+		is up.
+	]=]
 	gui.DisplayOrder = 100
+	gui.Enabled = false
 	gui.Parent = playerGui
 
 	local frame = Instance.new("Frame")
@@ -93,11 +138,11 @@ function MovementDebugHud.new(provider: TelemetryProvider): DebugHud
 			_provider = provider,
 			_gui = gui,
 			_label = label,
-			_visible = true,
+			_visible = false,
 			_smoothedFps = 60,
 			_connections = {},
 			_destroyed = false,
-		}, MovementDebugHud) :: any
+		}, DebugHudPanel) :: any
 	) :: InternalDebugHud
 
 	table.insert(
@@ -107,7 +152,17 @@ function MovementDebugHud.new(provider: TelemetryProvider): DebugHud
 				return
 			end
 			if input.KeyCode == Enum.KeyCode.F3 then
-				self:SetVisible(not self._visible)
+				--[=[
+					NO HUD IN THE MENU.
+
+					F3 is a game key. Firing it while the menu is up would put
+					the speed readout back over the map list, which is the
+					exact thing the player reported. The mode is the gate, not
+					a special case for the menu.
+				]=]
+				if GameMode.isPlaying(Players.LocalPlayer) then
+					self:SetVisible(not self._visible)
+				end
 			end
 		end)
 	)
@@ -178,12 +233,12 @@ function MovementDebugHud.new(provider: TelemetryProvider): DebugHud
 	return self
 end
 
-function MovementDebugHud.SetVisible(self: InternalDebugHud, visible: boolean)
+function DebugHudPanel.SetVisible(self: InternalDebugHud, visible: boolean)
 	self._visible = visible
 	self._gui.Enabled = visible
 end
 
-function MovementDebugHud.Destroy(self: InternalDebugHud)
+function DebugHudPanel.Destroy(self: InternalDebugHud)
 	if self._destroyed then
 		return
 	end
@@ -197,4 +252,4 @@ function MovementDebugHud.Destroy(self: InternalDebugHud)
 	self._gui:Destroy()
 end
 
-return MovementDebugHud
+return DebugHudPanel

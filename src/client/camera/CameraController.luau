@@ -22,8 +22,26 @@
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
+--[=[
+	THE MODE IS NOT A UI DETAIL, IT IS THE MOUSE.
 
-local sharedRoot = ReplicatedStorage:WaitForChild("GodlikeShared")
+	This controller locks the mouse to the centre of the screen every frame while
+	the player is alive -- correctly, because that is what first-person aiming
+	is. When the menu shipped, that turned into a menu nobody could click: the
+	mouse was captured by a game that had not started yet.
+
+	The fix is not a flag passed in from the menu. It is reading the ONE piece
+	of state that says whether the game is running, so the camera, the HUD and
+	the movement all agree without knowing about each other.
+]=]
+local GameMode = require(
+	game:GetService("ReplicatedStorage")
+		:WaitForChild("Shared")
+		:WaitForChild("core")
+		:WaitForChild("GameMode")
+)
+
+local sharedRoot = ReplicatedStorage:WaitForChild("Shared")
 local CameraConfig = require(sharedRoot:WaitForChild("config"):WaitForChild("CameraConfig"))
 local MathUtil = require(sharedRoot:WaitForChild("util"):WaitForChild("MathUtil"))
 
@@ -31,7 +49,7 @@ assert(
 	type(MathUtil) == "table"
 		and type(MathUtil.wrapAngleRadians) == "function"
 		and type(MathUtil.applyMouseLook) == "function",
-	"MathUtil module in ReplicatedStorage.GodlikeShared.util is missing required functions (check that it is not empty in Studio)."
+	"MathUtil module in ReplicatedStorage.Shared.util is missing required functions (check that it is not empty in Studio)."
 )
 
 local RENDER_STEP_NAME = "GodlikeFirstPersonCamera"
@@ -79,10 +97,10 @@ type InternalCameraController = CameraController & {
 	_onRenderStep: (self: InternalCameraController, dt: number) -> (),
 }
 
-local FirstPersonCameraController = {}
-FirstPersonCameraController.__index = FirstPersonCameraController
+local CameraController = {}
+CameraController.__index = CameraController
 
-function FirstPersonCameraController.new(): CameraController
+function CameraController.new(): CameraController
 	local self = (
 		setmetatable({
 			_character = nil,
@@ -101,7 +119,7 @@ function FirstPersonCameraController.new(): CameraController
 			_connections = {},
 			_characterConnections = {},
 			_destroyed = false,
-		}, FirstPersonCameraController) :: any
+		}, CameraController) :: any
 	) :: InternalCameraController
 
 	table.insert(
@@ -170,12 +188,24 @@ function FirstPersonCameraController.new(): CameraController
 	return self
 end
 
-function FirstPersonCameraController._updateMouseLock(self: InternalCameraController)
+function CameraController._updateMouseLock(self: InternalCameraController)
+	--[=[
+		THE MENU OWNS THE MOUSE.
+
+		Locking while the menu is up does not merely look wrong -- it makes every
+		button unclickable, because Roblox routes no pointer input to a ScreenGui
+		while the mouse is centred. The player's first experience of the game was
+		a menu that could not be used.
+
+		`GameMode` is read on every update rather than cached, so a mode change
+		takes effect on the next frame with no subscription to leak.
+	]=]
 	local shouldLock = self._windowFocused
 		and not self._textBoxFocused
 		and not self._uiUnlockHeld
 		and self._isAlive
 		and not self._destroyed
+		and GameMode.isPlaying(GameMode.localPlayer())
 
 	if shouldLock then
 		UserInputService.MouseBehavior = Enum.MouseBehavior.LockCenter
@@ -186,7 +216,7 @@ function FirstPersonCameraController._updateMouseLock(self: InternalCameraContro
 	end
 end
 
-function FirstPersonCameraController._applyCharacterTransparency(
+function CameraController._applyCharacterTransparency(
 	_self: InternalCameraController,
 	character: Model,
 	value: number
@@ -198,7 +228,7 @@ function FirstPersonCameraController._applyCharacterTransparency(
 	end
 end
 
-function FirstPersonCameraController.AttachCharacter(
+function CameraController.AttachCharacter(
 	self: InternalCameraController,
 	character: Model
 )
@@ -254,7 +284,7 @@ function FirstPersonCameraController.AttachCharacter(
 	self:_updateMouseLock()
 end
 
-function FirstPersonCameraController.DetachCharacter(self: InternalCameraController)
+function CameraController.DetachCharacter(self: InternalCameraController)
 	for _, conn in self._characterConnections do
 		conn:Disconnect()
 	end
@@ -276,7 +306,7 @@ end
 	movement controller, never by the render loop, so the delta is read exactly
 	once per frame and applied exactly once per step.
 ]=]
-function FirstPersonCameraController.StepLook(
+function CameraController.StepLook(
 	self: InternalCameraController,
 	deltaX: number,
 	deltaY: number
@@ -298,15 +328,15 @@ function FirstPersonCameraController.StepLook(
 	)
 end
 
-function FirstPersonCameraController.GetYaw(self: InternalCameraController): number
+function CameraController.GetYaw(self: InternalCameraController): number
 	return self._yaw
 end
 
-function FirstPersonCameraController.GetPitch(self: InternalCameraController): number
+function CameraController.GetPitch(self: InternalCameraController): number
 	return self._pitch
 end
 
-function FirstPersonCameraController.SetYaw(self: InternalCameraController, yaw: number)
+function CameraController.SetYaw(self: InternalCameraController, yaw: number)
 	self._yaw = MathUtil.wrapAngleRadians(yaw)
 end
 
@@ -315,7 +345,7 @@ end
 	window, no TextBox, and a live character. `getYaw` stays available otherwise so
 	the character keeps its facing while a menu is open.
 ]=]
-function FirstPersonCameraController.IsLookActive(self: InternalCameraController): boolean
+function CameraController.IsLookActive(self: InternalCameraController): boolean
 	return self._windowFocused
 		and not self._textBoxFocused
 		and not self._uiUnlockHeld
@@ -323,11 +353,11 @@ function FirstPersonCameraController.IsLookActive(self: InternalCameraController
 		and not self._destroyed
 end
 
-function FirstPersonCameraController.IsMouseLocked(self: InternalCameraController): boolean
+function CameraController.IsMouseLocked(self: InternalCameraController): boolean
 	return UserInputService.MouseBehavior == Enum.MouseBehavior.LockCenter
 end
 
-function FirstPersonCameraController.SetMovementState(
+function CameraController.SetMovementState(
 	self: InternalCameraController,
 	horizontalSpeed: number,
 	isGrounded: boolean
@@ -336,7 +366,7 @@ function FirstPersonCameraController.SetMovementState(
 	self._isGrounded = isGrounded
 end
 
-function FirstPersonCameraController._onRenderStep(self: InternalCameraController, dt: number)
+function CameraController._onRenderStep(self: InternalCameraController, dt: number)
 	local camera = workspace.CurrentCamera
 	local character = self._character
 	if not camera or not character then
@@ -361,8 +391,17 @@ function FirstPersonCameraController._onRenderStep(self: InternalCameraControlle
 		camera.FieldOfView = CameraConfig.FieldOfView
 	end
 
-	-- Re-enforce the lock if the engine or Roblox UI momentarily reset it.
-	if self:IsLookActive() and UserInputService.MouseBehavior ~= Enum.MouseBehavior.LockCenter then
+	--[=[
+		Re-enforce the lock if the engine or Roblox UI momentarily reset it --
+		but ONLY while the game is playing. This line was the one that survived
+		the menu: even with the main update told not to lock, this forced the
+		mouse back to the centre every frame and made the menu unusable again.
+	]=]
+	if
+		self:IsLookActive()
+		and GameMode.isPlaying(GameMode.localPlayer())
+		and UserInputService.MouseBehavior ~= Enum.MouseBehavior.LockCenter
+	then
 		UserInputService.MouseBehavior = Enum.MouseBehavior.LockCenter
 		UserInputService.MouseIconEnabled = false
 	end
@@ -403,7 +442,7 @@ function FirstPersonCameraController._onRenderStep(self: InternalCameraControlle
 		* CFrame.Angles(self._pitch, 0, 0)
 end
 
-function FirstPersonCameraController.Destroy(self: InternalCameraController)
+function CameraController.Destroy(self: InternalCameraController)
 	if self._destroyed then
 		return
 	end
@@ -421,4 +460,4 @@ function FirstPersonCameraController.Destroy(self: InternalCameraController)
 	UserInputService.MouseIconEnabled = true
 end
 
-return FirstPersonCameraController
+return CameraController

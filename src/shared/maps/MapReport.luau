@@ -20,7 +20,7 @@
 ]=]
 
 local MapKit = require(script.Parent.MapKit)
-local MapBuilder = require(script.Parent.MapBuilder)
+local MapPlan = require(script.Parent.MapPlan)
 
 local MapReport = {}
 
@@ -39,9 +39,9 @@ end
 
 --- The one-line verdict. Used by the Command Bar to end a build with something
 --- a person can read at a glance.
----@param plan MapBuilder.Plan
+---@param plan MapPlan.Plan
 ---@return string
-function MapReport.verdict(plan: MapBuilder.Plan): string
+function MapReport.verdict(plan: MapPlan.Plan): string
 	if #plan.Problems == 0 then
 		return string.format("%s: %d parts, %d rooms, no problems", plan.MapId, #plan.Parts, #plan.Rooms)
 	end
@@ -49,10 +49,10 @@ function MapReport.verdict(plan: MapBuilder.Plan): string
 end
 
 --- Full report as a list of lines.
----@param plan MapBuilder.Plan
+---@param plan MapPlan.Plan
 ---@param options Options?
 ---@return { string }
-function MapReport.lines(plan: MapBuilder.Plan, options: Options?): { string }
+function MapReport.lines(plan: MapPlan.Plan, options: Options?): { string }
 	local lines: { string } = {}
 	local opts = options or {}
 
@@ -155,10 +155,10 @@ function MapReport.lines(plan: MapBuilder.Plan, options: Options?): { string }
 end
 
 --- The report as one string with newlines.
----@param plan MapBuilder.Plan
+---@param plan MapPlan.Plan
 ---@param options Options?
 ---@return string
-function MapReport.text(plan: MapBuilder.Plan, options: Options?): string
+function MapReport.text(plan: MapPlan.Plan, options: Options?): string
 	return table.concat(MapReport.lines(plan, options), "\n")
 end
 
@@ -168,7 +168,7 @@ end
 function MapReport.all(maps: { MapKit.MapDef }): string
 	local blocks: { string } = {}
 	for _, map in maps do
-		local plan = MapBuilder.build(map)
+		local plan = MapPlan.build(map)
 		table.insert(blocks, MapReport.text(plan))
 	end
 	return table.concat(blocks, "\n\n")

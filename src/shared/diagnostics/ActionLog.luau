@@ -63,7 +63,7 @@ local ActionLog = {}
 	the type annotation said the method exists.
 
 	Every other module here does the same thing on one line near the top
-	(WorldCollisionAdapter line 38, CollisionWorld inside `new`). This one
+	(CollisionAdapter line 38, CollisionWorld inside `new`). This one
 	forgot it, and the first action ever recorded would have crashed the
 	controller on the spawn frame.
 ]=]

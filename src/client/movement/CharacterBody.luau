@@ -50,19 +50,19 @@ export type BodyConfig = {
 	FeetOffset: number,
 }
 
-export type SinglePartBody = {
-	Apply: (self: SinglePartBody, character: Model, config: BodyConfig) -> BasePart?,
+export type CharacterBody = {
+	Apply: (self: CharacterBody, character: Model, config: BodyConfig) -> BasePart?,
 	-- Duck / unduck: the GoldSrc hull is 72 tall standing and 36 crouched, and
 	-- the body part IS the collision hull, so it has to change with the state.
 	-- Size only: the move core has already written the new origin (its own
 	-- PM_Duck), and the caller writes the CFrame immediately after this call.
 	-- Moving the centre here as well would apply the duck twice.
-	SetHeight: (self: SinglePartBody, height: number) -> (),
-	Restore: (self: SinglePartBody) -> (),
-	GetBody: (self: SinglePartBody) -> BasePart?,
+	SetHeight: (self: CharacterBody, height: number) -> (),
+	Restore: (self: CharacterBody) -> (),
+	GetBody: (self: CharacterBody) -> BasePart?,
 }
 
-type InternalSinglePartBody = SinglePartBody & {
+type InternalSinglePartBody = CharacterBody & {
 	_character: Model?,
 	_body: BasePart?,
 	_originalRoot: BasePart?,
@@ -72,10 +72,10 @@ type InternalSinglePartBody = SinglePartBody & {
 
 local BODY_NAME = "Body"
 
-local SinglePartBody = {}
-SinglePartBody.__index = SinglePartBody
+local CharacterBody = {}
+CharacterBody.__index = CharacterBody
 
-function SinglePartBody.new(): SinglePartBody
+function CharacterBody.new(): CharacterBody
 	local self = (
 		setmetatable({
 			_character = nil,
@@ -83,7 +83,7 @@ function SinglePartBody.new(): SinglePartBody
 			_originalRoot = nil,
 			_createdParts = {},
 			_destroyed = false,
-		}, SinglePartBody) :: any
+		}, CharacterBody) :: any
 	) :: InternalSinglePartBody
 	return self :: any
 end
@@ -93,7 +93,7 @@ end
 
 	Returns the body part, which the caller must treat as the character root.
 ]=]
-function SinglePartBody.Apply(
+function CharacterBody.Apply(
 	self: InternalSinglePartBody,
 	character: Model,
 	config: BodyConfig
@@ -164,9 +164,9 @@ function SinglePartBody.Apply(
 		TZ 4.5 already states the contract: "Roblox does not integrate the
 		player's movement". Anchoring is how that contract is actually enforced.
 		Collision against the world is decided by GoldSrcPlayerMove through
-		WorldCollisionAdapter, not by the engine, so CanCollide is no longer
+		CollisionAdapter, not by the engine, so CanCollide is no longer
 		what makes the player solid -- and the visual body is not the thing
-		other players collide with either way (see R6BodyCollider for the
+		other players collide with either way (see CharacterCollider for the
 		alternative path).
 	]=]
 	body.Anchored = true
@@ -226,7 +226,7 @@ end
 	derived from `height * 0.5` so a future asymmetric hull (a GoldSrc crouch hull
 	is symmetric, but a prone hull would not be) cannot silently drift.
 ]=]
-function SinglePartBody.SetHeight(self: InternalSinglePartBody, height: number): ()
+function CharacterBody.SetHeight(self: InternalSinglePartBody, height: number): ()
 	local body = self._body
 	if not body or self._destroyed then
 		return
@@ -244,7 +244,7 @@ function SinglePartBody.SetHeight(self: InternalSinglePartBody, height: number):
 	body.Size = Vector3.new(size.X, height, size.Z)
 end
 
-function SinglePartBody.Restore(self: InternalSinglePartBody)
+function CharacterBody.Restore(self: InternalSinglePartBody)
 	local character = self._character
 	if character then
 		local body = character:FindFirstChild("HumanoidRootPart")
@@ -269,11 +269,11 @@ function SinglePartBody.Restore(self: InternalSinglePartBody)
 	self._originalRoot = nil
 end
 
-function SinglePartBody.GetBody(self: InternalSinglePartBody): BasePart?
+function CharacterBody.GetBody(self: InternalSinglePartBody): BasePart?
 	return self._body
 end
 
-function SinglePartBody.Destroy(self: InternalSinglePartBody)
+function CharacterBody.Destroy(self: InternalSinglePartBody)
 	if self._destroyed then
 		return
 	end
@@ -281,4 +281,4 @@ function SinglePartBody.Destroy(self: InternalSinglePartBody)
 	self:Restore()
 end
 
-return SinglePartBody
+return CharacterBody

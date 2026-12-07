@@ -1,5 +1,5 @@
 --[=[
-	WorldCollisionAdapter
+	CollisionAdapter
 
 	Builds a `CollisionWorld` from the parts around the player, for the pure
 	GoldSrc movement core (CollisionWorld.luau + GoldSrcPlayerMove.luau).
@@ -29,13 +29,13 @@
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local ScaleConfig = require(
-	ReplicatedStorage:WaitForChild("GodlikeShared")
+	ReplicatedStorage:WaitForChild("Shared")
 		:WaitForChild("config")
 		:WaitForChild("ScaleConfig")
 )
 
-local WorldCollisionAdapter = {}
-WorldCollisionAdapter.__index = WorldCollisionAdapter
+local CollisionAdapter = {}
+CollisionAdapter.__index = CollisionAdapter
 
 export type Adapter = typeof(setmetatable(
 	{} :: {
@@ -49,7 +49,7 @@ export type Adapter = typeof(setmetatable(
 		_skippedNames: { string },
 		_stats: { converted: number, skipped: number, culled: number },
 	},
-	WorldCollisionAdapter
+	CollisionAdapter
 ))
 
 local STUD_TO_UNIT = 1 / ScaleConfig.StudsPerMapUnit
@@ -90,8 +90,8 @@ end
 	can collide. `filter` may return false to exclude a part (for example the
 	player's own body, or decorative props).
 ]=]
-function WorldCollisionAdapter.new(root: Instance, filter: ((BasePart) -> boolean)?): Adapter
-	local self = setmetatable({}, WorldCollisionAdapter)
+function CollisionAdapter.new(root: Instance, filter: ((BasePart) -> boolean)?): Adapter
+	local self = setmetatable({}, CollisionAdapter)
 	self._world = nil
 	self._parts = {}
 	self._included = {}
@@ -107,9 +107,9 @@ function WorldCollisionAdapter.new(root: Instance, filter: ((BasePart) -> boolea
 	return self :: any
 end
 
-function WorldCollisionAdapter.refresh(self: Adapter): ()
+function CollisionAdapter.refresh(self: Adapter): ()
 	local world = require(
-		ReplicatedStorage:WaitForChild("GodlikeShared")
+		ReplicatedStorage:WaitForChild("Shared")
 			:WaitForChild("movement")
 			:WaitForChild("CollisionWorld")
 	)
@@ -197,34 +197,34 @@ function WorldCollisionAdapter.refresh(self: Adapter): ()
 end
 
 --- The current CollisionWorld table. Never nil after construction.
-function WorldCollisionAdapter.world(self: Adapter): any
+function CollisionAdapter.world(self: Adapter): any
 	return self._world
 end
 
-function WorldCollisionAdapter.stats(
+function CollisionAdapter.stats(
 	self: Adapter
 ): { converted: number, skipped: number, culled: number }
 	return self._stats
 end
 
 --- How many anchored+collidable parts the client has actually streamed in.
-function WorldCollisionAdapter.StreamedInCount(self: Adapter): number
+function CollisionAdapter.StreamedInCount(self: Adapter): number
 	return self._streamedIn
 end
 
 --- True when a Terrain instance was present and deliberately excluded.
-function WorldCollisionAdapter.SkippedTerrain(self: Adapter): boolean
+function CollisionAdapter.SkippedTerrain(self: Adapter): boolean
 	return self._skippedTerrain
 end
 
 --- Names of the parts the world could not represent, so the dump can show
 --- which geometry the player will pass straight through.
-function WorldCollisionAdapter.SkippedNames(self: Adapter): { string }
+function CollisionAdapter.SkippedNames(self: Adapter): { string }
 	return self._skippedNames
 end
 
 --- Converts a Roblox position to movement-core map units.
-function WorldCollisionAdapter.toMapUnits(position: Vector3): Vector3
+function CollisionAdapter.toMapUnits(position: Vector3): Vector3
 	return position * STUD_TO_UNIT
 end
 
@@ -243,7 +243,7 @@ end
 	bursts, and rebuilding a few hundred boxes per part would be wasteful.
 	Returns a disconnect function.
 ]=]
-function WorldCollisionAdapter.WireStreamingRefresh(
+function CollisionAdapter.WireStreamingRefresh(
 	self: Adapter,
 	debounceSeconds: number?,
 	onRefreshed: (() -> ())?
@@ -272,8 +272,8 @@ function WorldCollisionAdapter.WireStreamingRefresh(
 end
 
 --- Map units back to studs.
-function WorldCollisionAdapter.toStuds(position: Vector3): Vector3
+function CollisionAdapter.toStuds(position: Vector3): Vector3
 	return position * ScaleConfig.StudsPerMapUnit
 end
 
-return WorldCollisionAdapter
+return CollisionAdapter
