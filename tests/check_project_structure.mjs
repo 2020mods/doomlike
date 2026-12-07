@@ -199,8 +199,8 @@ for (const file of walk(path.join(SRC, "client"))) {
 	//]=]
 	const MAP_MODULES = fs.readdirSync(mapsDir).filter((f) => f.endsWith(".luau")).sort();
 	check(
-		MAP_MODULES.join(",") === "MapDefs.luau,RunCore.luau",
-		"the map folder holds the list and the run core, nothing else",
+		MAP_MODULES.join(",") === "MapDefs.luau,RunCore.luau,ZoneTest.luau",
+		"the map folder holds the list, the run core and the detector, nothing else",
 		"found " + MAP_MODULES.join(", ") + " -- the auto-builder is meant to be gone",
 	);
 	// No module in maps/ may create an Instance: that is what "no builder" means
@@ -1662,6 +1662,45 @@ check(
 	check(run.includes("RunCore.finish"), "and about the finish");
 	check(!/table\.insert\(.{0,20}Splits/.test(run), "the service never writes a split itself",
 		"a second place that records splits is a second definition of a split");
+}
+
+// THE MENU MUST LISTEN TO A WORLD THAT ARRIVES AFTER IT.
+//
+// The play-test that produced this check: the server logged
+//
+//     MapService ready; 1 map(s) [MAP01]
+//
+// while the client's menu, created during the same second, drew "нет карт"
+// and never redrew. Workspace replicates after the client's modules start, so
+// a list built once at startup is a list built before the maps exist.
+//
+// Two separate ways to get this wrong, so two checks: the menu has to subscribe
+// to Workspace, AND it has to rebuild from the registry when it does. A
+// subscription that redraws nothing is the same bug with more code.
+{
+	const menu = fs.readFileSync(path.join(SRC, "client", "ui", "Menu.luau"), "utf8");
+	const code = menu.replace(/--\[=\[[\s\S]*?\]=]/g, "").split("\n")
+		.filter((line) => !line.trimStart().startsWith("--")).join("\n");
+
+	check(/workspace\.ChildAdded:Connect|workspace\.DescendantAdded:Connect/.test(code),
+		"the menu hears the world arrive",
+		"it is created before Workspace replicates, so the maps are not there yet");
+	check(/DescendantAdded:Connect\(scheduleRebuild\)|ChildAdded:Connect\(scheduleRebuild\)/.test(code),
+		"and its handler rebuilds the list rather than just noting the change");
+
+	// The rebuild must re-read the registry. A redraw from the rows already in
+	// memory is a redraw of the empty list.
+	const build = code.slice(code.indexOf("function MainMenu._build("));
+	const buildBody = build.slice(0, build.indexOf("\nend"));
+	check(buildBody.includes("MapDefs.refresh()"),
+		"the rebuild rescans instead of redrawing what it already had");
+
+	// Everything inside the list frame belongs to the builder. The dump showed
+	// NoMaps and NoMapsWhy TWICE, stacked, because only buttons were destroyed
+	// -- the empty-state labels survived every rebuild.
+	check(/for _, child in self\._list:GetChildren\(\) do/.test(buildBody),
+		"the rebuild clears the whole list, not only the buttons",
+		"leftover labels stack up: the dump showed the empty-state text twice");
 }
 
 const total = checksRun;

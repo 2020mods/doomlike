@@ -147,8 +147,18 @@ MainMenu.__index = MainMenu
 function MainMenu._build(self: InternalMainMenu)
 	MapDefs.refresh()
 
-	for _, row in self._rows do
-		row:Destroy()
+	--[=[
+		CLEAR THE WHOLE LIST, NOT JUST THE ROWS.
+
+		`_rows` only holds map buttons, so the "нет карт" labels were left
+		behind on every rebuild -- the dump showed NoMaps and NoMapsWhy twice,
+		one pair stacked on the other. Everything inside the list frame is
+		this function's to destroy, so it destroys all of it.
+	]=]
+	for _, child in self._list:GetChildren() do
+		if child ~= self._selection then
+			child:Destroy()
+		end
 	end
 	table.clear(self._rows)
 	table.clear(self._mapIds)
@@ -416,6 +426,49 @@ function MainMenu.new(): MainMenu
 			end
 		end)
 	)
+
+	--[=[
+		THE LIST IS REBUILT WHEN THE WORLD ARRIVES, AND THIS IS THE BUG THE
+		FIRST PLAY-TEST HIT.
+
+		The menu is created in `Menu.Start`, which runs on the client as soon
+		as the module graph is up. Workspace is still replicating at that
+		moment: the server had already logged
+
+		    MapService ready; 1 map(s) [MAP01]
+
+		while the client's copy of Workspace held nothing but Camera and
+		Terrain, so `MapDefs.refresh()` found no folders and the menu drew
+		"нет карт" -- once, and then never again. The rows were built before
+		the maps existed and nothing rebuilt them.
+
+		So the list listens to Workspace. Any folder or model arriving, or
+		leaving, or being renamed, redraws it. The guard is deliberately
+		blunt: `MapDefs.refresh` is one GetChildren and a part lookup per
+		map, and a rebuild is a handful of Frames, so being wrong about which
+		change matters costs microseconds and being wrong the other way costs
+		the player their entire menu.
+
+		DEBOUNCED BY A TASK, not by a timer: a map folder arriving brings its
+		parts with it, so one replication step fires DescendantAdded a dozen
+		times. The flag coalesces them into one rebuild.
+	]=]
+	local pendingRebuild = false
+	local function scheduleRebuild()
+		if self._destroyed or pendingRebuild then
+			return
+		end
+		pendingRebuild = true
+		task.defer(function()
+			pendingRebuild = false
+			if not self._destroyed and gui.Enabled then
+				self:_build()
+			end
+		end)
+	end
+	table.insert(self._connections, workspace.DescendantAdded:Connect(scheduleRebuild))
+	table.insert(self._connections, workspace.DescendantRemoving:Connect(scheduleRebuild))
+	table.insert(self._connections, workspace.ChildAdded:Connect(scheduleRebuild))
 
 	gui.Parent = playerGui
 	return self
