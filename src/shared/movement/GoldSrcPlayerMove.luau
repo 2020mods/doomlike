@@ -200,9 +200,45 @@ function GoldSrcPlayerMove.settleToGround(
 	hull: any,
 	maxDrop: number
 ): { number }
+	--[=[
+		PM_UnDuck's unstick, but for the spawn point.
+
+		A character does not spawn exactly on a surface: Roblox places the R6
+		root at its own height over the plate, and the plate has thickness, so
+		the standing hull routinely starts INSIDE the spawn geometry. The old
+		version refused to move a hull whose downward trace began solid and
+		returned it unchanged. The hull then stayed embedded, `categorize`
+		reported it grounded because the floor was in reach, and the first
+		movement command resolved 2.9 units of penetration in a single 10 ms
+		step -- which the player sees as being teleported upward the instant
+		they touch a key. Standing still never fixed it, because with no input
+		PM_WalkMove does not run at all.
+
+		So: if the hull does not fit, walk it upward looking for a clear spot,
+		exactly as PM_UnDuck does when a crouched body is a hair inside the
+		floor. Pick the first fit, then settle DOWN from there so the result
+		rests on the surface instead of hovering at a lift height.
+	]=]
+	if not CollisionWorld.hullFits(world, originIn, hull) then
+		for _, lift in ipairs({ 1, 2, 4, 8, 16, 18, 24, 32, 48, 64 }) do
+			local lifted = { originIn[1], originIn[2], originIn[3] + lift }
+			if CollisionWorld.hullFits(world, lifted, hull) then
+				local drop = { lifted[1], lifted[2], lifted[3] - (maxDrop or 200) }
+				local dropTrace = CollisionWorld.trace(world, lifted, drop, hull)
+				if not dropTrace.startSolid and not dropTrace.allSolid and dropTrace.fraction < 1 then
+					return { dropTrace.endPos[1], dropTrace.endPos[2], dropTrace.endPos[3] }
+				end
+				return { lifted[1], lifted[2], lifted[3] }
+			end
+		end
+		-- Nothing above fits either: leave the caller's point alone rather than
+		-- inventing a position. The dump will show the penetration.
+		return { originIn[1], originIn[2], originIn[3] }
+	end
+
 	local down = { originIn[1], originIn[2], originIn[3] - (maxDrop or 200) }
 	local trace = CollisionWorld.trace(world, originIn, down, hull)
-	if trace.startSolid or trace.allSolid or trace.fraction == 1 then
+	if trace.allSolid or trace.fraction == 1 then
 		return { originIn[1], originIn[2], originIn[3] }
 	end
 	return { trace.endPos[1], trace.endPos[2], trace.endPos[3] }
