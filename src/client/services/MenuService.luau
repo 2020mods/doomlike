@@ -20,15 +20,16 @@ local Players = game:GetService("Players")
 
 local Menu = {
 	Name = "MenuService",
-	Dependencies = { "GameMode", "Menu", "Run" },
+	Dependencies = { "GameMode", "Menu", "Movement", "Run" },
 }
 
 local menu: any = nil
 local gameMode: any = nil
 local run: any = nil
+local movement: any = nil
 local remote: RemoteFunction? = nil
 
-local function requestMap(mapId: string): (boolean, string?)
+local function requestMap(mapId: string): (boolean, string?, CFrame?)
 	local existing = ReplicatedStorage:FindFirstChild("GodlikeLoadMap")
 	if not (existing and existing:IsA("RemoteFunction")) then
 		return false, "сервер не принимает карты"
@@ -43,7 +44,7 @@ local function requestMap(mapId: string): (boolean, string?)
 		the call succeeded, so nothing was logged, and the menu stayed up with
 		no explanation. Forwarding the results keeps the two apart.
 	]=]
-	local callOk, serverOk, message = pcall(function()
+	local callOk, serverOk, message, spawn = pcall(function()
 		return remote:InvokeServer(mapId)
 	end)
 
@@ -53,12 +54,13 @@ local function requestMap(mapId: string): (boolean, string?)
 	if serverOk == false then
 		return false, tostring(message)
 	end
-	return true, nil
+	return true, nil, spawn
 end
 
 function Menu.Init(_self: any, manager: any)
 	gameMode = manager:get("GameMode")
 	run = manager:get("Run")
+	movement = manager:get("Movement")
 	local factory = manager:get("Menu")
 
 	menu = factory.new()
@@ -66,8 +68,22 @@ function Menu.Init(_self: any, manager: any)
 		menu:SetStatus(string.format("загрузка %s ...", mapId))
 
 		task.spawn(function()
-			local ok, reason = requestMap(mapId)
+			local ok, reason, spawn = requestMap(mapId)
 			if ok then
+				--[=[
+					THE MOVEMENT STATE MOVES TOO.
+
+					The server moved the body; the controller integrates its
+					own position and writes the body every step, so without
+					this the player is moved and immediately snapped back.
+					`movement.teleportTo` sets the simulation's origin to the
+					destination the server used, which is why the server
+					returns it rather than letting the client re-derive it.
+				]=]
+				if spawn then
+					movement.teleportTo(spawn.Position)
+				end
+
 				--[=[
 					THE CLOCK STARTS HERE, AND NOT WHEN THE PLAYER PRESSED
 					ENTER. The server answered that the body has been moved,

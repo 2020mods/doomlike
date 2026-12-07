@@ -821,7 +821,11 @@ check(
 		const menuModule = fs.readFileSync(path.join(ROOT, "src/client/services/MenuService.luau"), "utf8");
 		check(menuModule.includes("requestMap"), "the deploy sequence owns the server round trip",
 			"spreading it back into the bootstrap is how the pcall bug happened");
-		check(/local callOk, serverOk, message = pcall/.test(menuModule),
+		// The name of the third value changed when the server started returning
+		// the spawn CFrame; what matters is that pcall's TWO results are kept
+		// separate from the server's, so the check matches the shape and not
+		// the variable list.
+		check(/local callOk, serverOk, [\w, ]+ = pcall/.test(menuModule),
 			"the server's answer is not confused with pcall's",
 			"the server's (false, reason) landed in the pcall error slot, so a refusal was silent");
 		check(/menu:Hide\(\)/.test(menuModule), "the menu closes only after a confirmed load",
@@ -1701,6 +1705,52 @@ check(
 	check(/for _, child in self\._list:GetChildren\(\) do/.test(buildBody),
 		"the rebuild clears the whole list, not only the buttons",
 		"leftover labels stack up: the dump showed the empty-state text twice");
+}
+
+// A SERVER TELEPORT MUST REACH THE CLIENT'S SIMULATION, OR IT IS UNDONE.
+//
+// The play-test report was "I do not spawn on the Spawnpoint" and "touching
+// the Endpoint does not send me back". Both had one cause: MapService moved
+// the body with PivotTo, and MovementSystem writes the body's CFrame from its
+// OWN integrated position every step -- so the move was undone on the next
+// frame. The fix was already written (`MovementSystem.TeleportTo`) and called
+// from nowhere, which is a bug that reads as "the feature does not exist".
+//
+// So the check is the chain, end to end, because any missing link is invisible
+// in the source of the others:
+//
+//     MapService returns the spawn  ->  the client's caller forwards it
+//     ->  Movement.teleportTo  ->  controller:TeleportTo
+{
+	const movement = fs.readFileSync(path.join(SRC, "client", "services", "Movement.luau"), "utf8");
+	const system = fs.readFileSync(path.join(SRC, "client", "movement", "MovementSystem.luau"), "utf8");
+	const menuService = fs.readFileSync(path.join(SRC, "client", "services", "MenuService.luau"), "utf8");
+	const run = fs.readFileSync(path.join(SRC, "client", "services", "Run.luau"), "utf8");
+	const mapService = fs.readFileSync(path.join(SRC, "shared", "services", "MapService.luau"), "utf8");
+
+	check(/function MovementSystem\.TeleportTo\(/.test(system),
+		"the movement controller can be told to teleport");
+	check(/function Movement\.teleportTo\(/.test(movement) && /controller:TeleportTo\(/.test(movement),
+		"and Movement exposes it as the one entry point");
+
+	// The server has to say WHERE, not just "done": the controller needs the
+	// destination, and re-deriving it on the client lets the two disagree.
+	check(/return true, string\.format\("%s loaded", mapId\), map\.Spawn/.test(mapService),
+		"the deploy answer carries the spawn point");
+	check(/return true, mapId, map\.Spawn/.test(mapService),
+		"and so does the restart answer");
+
+	check(/movement\.teleportTo\(spawn\.Position\)/.test(menuService),
+		"the deploy path moves the simulation, not only the body");
+	check(/movement\.teleportTo\(spawn\.Position\)/.test(run),
+		"and the restart path does too -- otherwise R and the finish are no-ops");
+
+	// The bound on the naive version of the finish: standing on the plate must
+	// not finish a new run every 50 ms.
+	check(run.includes("leftPlate"),
+		"the finish is an edge, not a level: the plate must be left before it can fire again");
+	check(/if state\.Phase ~= "finished" and onEnd and leftPlate then/.test(run),
+		"and the guard is on the finish itself");
 }
 
 const total = checksRun;
