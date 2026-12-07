@@ -650,6 +650,30 @@ check(
 		"printing per action is the console spam this exists to avoid",
 	);
 	check(
+		log.includes("TELEPORT_STUDS"),
+		"a respawn is not counted as distance walked",
+		"moved 140 studs beside max 1.5 studs/s is arithmetically impossible",
+	);
+	check(
+		log.includes("_winTeleports") && log.includes("respawn"),
+		"a teleport is reported instead of hidden",
+		"silently dropping it would trade one wrong number for one missing fact",
+	);
+	check(
+		log.includes("_hasTakeoff"),
+		"air time needs a recorded take-off",
+		"a walk-off landing billed the whole session as air: 84.3s in a 10s window",
+	);
+	// The per-step air counter must sit ABOVE the sampling gate, or a landing
+	// between two samples books no air at all.
+	const notePosBody = log.slice(log.indexOf("function ActionLog.NotePosition"));
+	check(
+		notePosBody.indexOf("self._winAirTicks += 1") <
+			notePosBody.indexOf("if self._tick - self._lastSampleTick < intervalTicks"),
+		"air time is counted per step, not per sample",
+		"counting at the landing is what let a 10-second window report 855 seconds of air",
+	);
+	check(
 		log.includes("didSomething"),
 		"an idle window emits nothing",
 		"a player standing still must not fill the Output",

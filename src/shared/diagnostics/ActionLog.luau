@@ -46,6 +46,13 @@
 	thousand lines of noise.
 ]=]
 
+--[=[
+	A sample covers ten ticks at 100 Hz. Even at the engine's 2000 u/s speed cap
+	that is about fifteen studs, so anything past sixty between two samples is a
+	teleport (respawn, failed fall, map load) and not distance walked.
+]=]
+local TELEPORT_STUDS = 60
+
 local ActionLog = {}
 --[=[
 	WITHOUT THIS LINE every method call fails at runtime.
@@ -97,8 +104,14 @@ export type ActionLog = typeof(setmetatable(
 		-- Jump bookkeeping.
 		_inAir: boolean,
 		_airStartTick: number,
+		-- False until a JUMP records a take-off. A walk-off ledge lands with no
+		-- take-off at all, and billing that from tick 0 reported the whole
+		-- session as air time.
+		_hasTakeoff: boolean,
 		_airStartY: number,
 		_lastLandY: number,
+		-- Where the player last LEFT the ground, for a walk-off that has no jump.
+		_lastLandTick: number,
 		-- Per-window counters. Reset every summary, so the numbers describe
 		-- the last window rather than the whole session.
 		_winStartTick: number,
@@ -116,6 +129,9 @@ export type ActionLog = typeof(setmetatable(
 		-- contained that run's samples and every idle window that followed
 		-- kept reporting motion that ended half a minute ago.
 		_winMoved: number,
+		-- Samples where the body jumped further than any leg could carry it.
+		-- Reported instead of silently inflating "moved".
+		_winTeleports: number,
 		_winLastX: number,
 		_winLastZ: number,
 		_winHasLast: boolean,
@@ -141,8 +157,10 @@ function ActionLog.new(): ActionLog
 	self._prevDuck = false
 	self._inAir = false
 	self._airStartTick = 0
+	self._hasTakeoff = false
 	self._airStartY = 0
 	self._lastLandY = 0
+	self._lastLandTick = 0
 	self._winStartTick = 0
 	self._winKeys = 0
 	self._winJumps = 0
@@ -158,6 +176,7 @@ function ActionLog.new(): ActionLog
 	self._winLastX = 0
 	self._winLastZ = 0
 	self._winHasLast = false
+	self._winTeleports = 0
 	-- 10 s at 100 Hz. Ten is long enough that the line rate is trivial and
 	-- short enough that a `print` still lines up with what is on screen.
 	self._summaryEveryTicks = 1000
@@ -266,6 +285,7 @@ function ActionLog.NoteJump(self: ActionLog, pos: { number }, speedUp: number, g
 		self._winJumpsBhop += 1
 	end
 	self._airStartTick = self._tick
+	self._hasTakeoff = true
 	-- pos is {x, y, z} with y = height, so the take-off height is pos[2].
 	-- It was pos[3] here, i.e. the Z coordinate, which made every recorded
 	-- fall read 0.00 studs -- a plausible-looking number that was measuring
@@ -282,7 +302,22 @@ end
 
 --- Record a landing, with how far the body fell.
 function ActionLog.NoteLand(self: ActionLog, pos: { number }, speed: number): ()
-	local airTicks = self._tick - self._airStartTick
+		--[=[
+		Only a JUMP starts a measured flight. Landing without one means the
+		player walked off a ledge: the take-off tick and height are both
+		unknown, so billing the air time from tick 0 is how a 10-second window
+		reported "84.3s air", then 465.2s, then 855.1s -- growing every window
+		because the start never moved.
+
+		For a walk-off, the air time is measured from the previous landing
+		(which IS where the player left the ground), and the drop is reported as
+		unmeasured rather than as "fell 0.00" or a number read off the wrong
+		axis.
+	]=]
+	local fell = self._hasTakeoff
+	local airTicks = if fell
+		then self._tick - self._airStartTick
+		else self._tick - self._lastLandTick
 	--[=[
 		The fall distance is derived from the take-off height, not passed in.
 
@@ -291,25 +326,45 @@ function ActionLog.NoteLand(self: ActionLog, pos: { number }, speed: number): ()
 		that was simply never measured. Deriving it here means it cannot be
 		wrong at the call site.
 	]=]
-	local drop = math.max(0, self._airStartY - pos[2])
+	local drop = if fell then math.max(0, self._airStartY - pos[2]) else nil
 	self._winLands += 1
-	self._winAirTicks += airTicks
-	if drop > self._winFallMax then
+	if drop and drop > self._winFallMax then
 		self._winFallMax = drop
 	end
 	push(
 		self,
 		"land",
 		pos,
-		string.format("LAND  fell %.2f studs  %d ticks in air  %.1f studs/s", drop, airTicks, speed),
-		{ fall = drop, airTicks = airTicks, speed = speed }
+		if fell
+			then string.format("LAND  fell %.2f studs  %d ticks in air  %.1f studs/s", drop or 0, airTicks, speed)
+			else string.format("LAND  walked off  %d ticks since the last landing  %.1f studs/s", airTicks, speed),
+		if fell
+			then { fall = drop, airTicks = airTicks, speed = speed }
+			else { airTicks = airTicks, walkedOff = 1, speed = speed }
 	)
 	self._inAir = false
+	self._hasTakeoff = false
 	self._lastLandY = pos[2]
+	self._lastLandTick = self._tick
 end
 
 --- Record a position sample. Called every N ticks, not every tick.
 function ActionLog.NotePosition(self: ActionLog, pos: { number }, speed: number, onGround: boolean, intervalTicks: number): ()
+	--[=[
+		Air time is accumulated PER STEP, before the sampling gate below.
+
+		It used to be added at the landing, as `tick - _airStartTick`. When the
+		player never jumped -- walking off a ledge, dying, respawning -- that
+		start was still 0, so every landing billed the entire session: the field
+		summary said "84.3s air" in a 10-second window, then 465.2s, then 855.1s,
+		growing every window.
+
+		Counted per step, the number is bounded by the window by construction:
+		a 10-second window physically cannot report more than 10 seconds of air.
+	]=]
+	if not onGround then
+		self._winAirTicks += 1
+	end
 	if self._tick - self._lastSampleTick < intervalTicks then
 		return
 	end
@@ -317,15 +372,31 @@ function ActionLog.NotePosition(self: ActionLog, pos: { number }, speed: number,
 	if speed > self._winMaxSpeed then
 		self._winMaxSpeed = speed
 	end
+	local step = 0
 	if self._winHasLast then
 		local dx = pos[1] - self._winLastX
 		local dz = pos[3] - self._winLastZ
-		self._winMoved += math.sqrt(dx * dx + dz * dz)
+		step = math.sqrt(dx * dx + dz * dz)
+		--[=[
+			A jump between two samples that no leg could have covered is a
+			TELEPORT -- a respawn, a failed fall, a map load. Counting it as
+			distance is how a window reported "moved 140 studs" beside
+			"max 1.5 studs/s": forty studs of walking plus a hundred of respawn.
+		]=]
+		if step <= TELEPORT_STUDS then
+			self._winMoved += step
+		else
+			self._winTeleports += 1
+			step = 0
+		end
 	end
 	self._winLastX = pos[1]
 	self._winLastZ = pos[3]
 	self._winHasLast = true
-	if speed < 0.5 then
+	-- "still" is measured by not moving, not by the speed number: speed is
+	-- sampled once per interval and a slow drift read as motionless, which
+	-- printed "still 100%" next to "moved 47 studs".
+	if step < 0.05 then
 		self._winStillTicks += intervalTicks
 	end
 	if not onGround then
@@ -428,6 +499,7 @@ function ActionLog.TakeSummary(self: ActionLog): string?
 		or self._winLands > 0
 		or moved >= 1.0
 		or self._winLookPx >= 40
+		or self._winTeleports > 0
 
 	if not didSomething then
 		self._winKeys = 0
@@ -441,6 +513,7 @@ function ActionLog.TakeSummary(self: ActionLog): string?
 		self._winStillTicks = 0
 		self._winWentAirborne = false
 		self._winMoved = 0
+		self._winTeleports = 0
 		self._winHasLast = false
 		return nil
 	end
@@ -449,6 +522,10 @@ function ActionLog.TakeSummary(self: ActionLog): string?
 
 	if moved >= 0.05 then
 		parts[#parts + 1] = string.format("moved %.0f studs", moved)
+	end
+	if self._winTeleports > 0 then
+		parts[#parts + 1] = string.format("%d respawn%s", self._winTeleports,
+			if self._winTeleports > 1 then "s" else "")
 	end
 	if self._winMaxSpeed >= 0.5 then
 		parts[#parts + 1] = string.format("max %.1f studs/s", self._winMaxSpeed)
@@ -494,6 +571,7 @@ function ActionLog.TakeSummary(self: ActionLog): string?
 	self._winStillTicks = 0
 	self._winWentAirborne = false
 	self._winMoved = 0
+	self._winTeleports = 0
 	self._winHasLast = false
 
 	return table.concat(parts, "  |  ")
