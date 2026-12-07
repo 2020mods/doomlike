@@ -585,6 +585,64 @@ check(
 		"the bootstrap wires the summary up",
 		"without the wiring the log is recorded and never seen",
 	);
+	// The field bug: CameraConfig was used in the step but never required, so the
+	// controller raised "attempt to index nil" every frame -- and Studio printed
+	// that same trace ~1500 times in ten seconds. Two invariants: every config
+	// module the controller names is required, and the frame callback cannot
+	// throw unguarded.
+	for (const cfg of ["CameraConfig", "ScaleConfig", "MovementConfig"]) {
+		if (!controller.includes(cfg + ".")) continue;
+		check(
+			controller.includes('WaitForChild("' + cfg + '")'),
+			"the controller requires " + cfg + " before using it",
+			"a config used but not required is a nil index on the first frame",
+		);
+	}
+	check(
+		controller.includes("pcall(self._onPreSimulation"),
+		"the per-frame step is guarded",
+		"an error in a frame callback repeats every frame and buries Output",
+	);
+	check(
+		controller.includes("_stepFailure"),
+		"a failed step stops instead of retrying",
+		"60 retries a second turn one bug into fifteen hundred lines",
+	);
+	check(
+		!dump.includes("context.movementDiagnostics"),
+		"the dump reads the controller from the field the bootstrap sets",
+		"it used to read a key nothing set and blamed the setup for its own bug",
+	);
+	check(
+		!dump.includes("the controller is not attached"),
+		"the dump does not claim a detached controller when it never looked",
+		"that message sent a whole investigation at the wrong layer",
+	);
+	// Order: the self-check must be wired and called before any summary starts.
+	// Compare the CALL SITE, not the definition: `local function startActionSummaries`
+	// sits above the self-check on purpose, and matching that would test nothing.
+	const orderSelfCheck = bootstrap.indexOf('table.concat(lines, "\\n") .. "\\n"');
+	const orderStart = bootstrap.indexOf("\tstartActionSummaries()");
+	check(
+		orderSelfCheck !== -1 && orderStart !== -1 && orderStart > orderSelfCheck,
+		"the self-check runs before the action logger starts",
+		"the verdict has to be the first block in Output, not buried in commentary",
+	);
+	// Exactly one wiring, and it lives inside the starter. Counting is the honest
+	// check: the definition must sit above the self-check, so position proves
+	// nothing, but a second wiring is precisely the bug worth catching.
+	const wiringCount = bootstrap.split("SetActionSummaryCallback").length - 1;
+	check(
+		wiringCount === 1,
+		"the summary callback is wired exactly once",
+		"a second wiring stacks callbacks and prints each window twice",
+	);
+	const starterBody = bootstrap.slice(bootstrap.indexOf("local function startActionSummaries"));
+	check(
+		starterBody.slice(0, starterBody.indexOf("\nend")).includes("SetActionSummaryCallback"),
+		"the summary callback is wired inside the starter",
+		"wiring it eagerly interleaves gameplay summaries with the checklist",
+	);
 	const log = fs.readFileSync(path.join(SRC, "shared", "diagnostics", "ActionLog.luau"), "utf8");
 	check(
 		log.includes("TakeSummary") && log.includes("_summaryEveryTicks"),
