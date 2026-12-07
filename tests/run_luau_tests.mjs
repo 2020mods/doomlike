@@ -44,17 +44,10 @@ const PURE_MODULES = [
 	// The map pipeline, in dependency order. MapDefs comes LAST because it
 	// requires every map, and the builder takes the map list as an argument
 	// rather than looking it up: that is what keeps the graph acyclic.
-	["shared/maps/MapKit.luau", "MapKit"],
-	["shared/maps/MapPlan.luau", "MapPlan"],
-	["shared/maps/Map01.luau", "Map01"],
-	["shared/maps/Map02.luau", "Map02"],
-	["shared/maps/Parkour01.luau", "Parkour01"],
-	["shared/maps/MapReport.luau", "MapReport"],
 	["shared/core/ModuleManager.luau", "ModuleManager"],
 	["shared/core/DebugMenu.luau", "DebugMenu"],
 	["shared/maps/MapDefs.luau", "MapDefs"],
 	["shared/core/GameMode.luau", "GameMode"],
-	["shared/maps/MapParts.luau", "MapParts"],
 ];
 
 //[=[
@@ -2290,6 +2283,83 @@ end
 return "5 debug commands, failures surfaced, unknown command named"
 `;
 
+	const mapDefsTests = String.raw`
+--[=[
+	THE MAP LIST, AFTER THE BUILDER WAS REMOVED.
+
+	A map is a row: an id, a title, a mode, a blurb, and a Spawn CFrame. The
+	thing worth testing is not the order of the rows but the property that makes
+	teleporting safe: no two maps may share a plot.
+
+	Two maps at one coordinate means a player is dropped inside another map's
+	geometry, and the symptom is "the map is broken" rather than "the
+	coordinates collide" -- so the check is arithmetic, not eyeballing.
+]=]
+local maps = MapDefs.ALL
+
+-- 1. Ten maps, ids MAP01..MAP10, no gaps and no duplicates.
+assert(#maps == 10, "the list holds ten maps, found " .. #maps)
+local seen = {}
+for index, map in maps do
+	local expected = string.format("MAP%02d", index)
+	assert(map.Id == expected,
+		string.format("row %d must be %s, found %s -- the ids are the address", index, expected, tostring(map.Id)))
+	assert(not seen[map.Id], "duplicate id: " .. map.Id)
+	seen[map.Id] = true
+end
+
+-- 2. Every map has what the menu draws and what the server moves.
+for _, map in maps do
+	assert(type(map.NameRu) == "string" and #map.NameRu > 0, map.Id .. " has no NameRu")
+	assert(type(map.BlurbRu) == "string" and #map.BlurbRu > 0, map.Id .. " has no BlurbRu")
+	assert(map.Mode == "Campaign" or map.Mode == "Parkour", map.Id .. " has mode " .. tostring(map.Mode))
+	assert(type(map.Spawn) == "table" and type(map.Spawn.X) == "number",
+		map.Id .. " has no Spawn CFrame")
+end
+
+-- 3. NO TWO MAPS ON ONE PLOT.
+--
+-- 1000 studs apart is the floor: closer than that and two hand-built maps share
+-- sightlines whatever the height. The spawns are derived from plot(), so this
+-- is really a test of the spacing function -- which is the part that would
+-- silently do nothing if PLOT_SIZE were mistyped.
+for i = 1, #maps do
+	for j = i + 1, #maps do
+		local a, b = maps[i].Spawn, maps[j].Spawn
+		local flat = math.sqrt((a.X - b.X) ^ 2 + (a.Z - b.Z) ^ 2)
+		assert(flat >= 1000,
+			string.format("%s and %s are %.0f studs apart on the ground; they would see each other",
+				maps[i].Id, maps[j].Id, flat))
+		assert(a.Y ~= b.Y or flat >= 1000, "two maps at one height and one place")
+	end
+end
+
+-- 3b. Init is the server's startup path; run it, do not assume it.
+MapDefs.Init(MapDefs, {})
+
+-- 4. The lookup the server uses.
+assert(MapDefs.get("MAP05") ~= nil, "get finds a middle map")
+assert(MapDefs.get("MAP05").Id == "MAP05", "get returns the right row")
+assert(MapDefs.get("NOPE") == nil, "an unknown id is nil, not an error -- it arrives over a remote")
+
+-- 5. The menu asks by mode.
+local campaign = MapDefs.forMode("Campaign")
+assert(#campaign == 10, "all ten are campaign, found " .. #campaign)
+assert(#MapDefs.forMode("Parkour") == 0, "no parkour course exists yet; the menu says so instead of showing an empty list")
+
+return string.format("%d maps, %.0f studs apart at the closest, ids MAP01..MAP10", #maps,
+	(function()
+		local best = math.huge
+		for i = 1, #maps do
+			for j = i + 1, #maps do
+				local a, b = maps[i].Spawn, maps[j].Spawn
+				best = math.min(best, math.sqrt((a.X - b.X) ^ 2 + (a.Z - b.Z) ^ 2))
+			end
+		end
+		return best
+	end)())
+`;
+
 	const moduleManagerTests = String.raw`
 --[=[
 	THE MANAGER IS THE FOUNDATION, SO IT IS TESTED FIRST AND HARDEST.
@@ -2547,331 +2617,6 @@ assert(GameMode.ATTRIBUTE == "GodlikeMode", "the attribute name is part of the c
 return "mode defaults to Menu, Loading is not Playing, set/get round trips"
 `;
 
-	const mapTests = String.raw`
---[=[
-	MAPDEFS IS A MANAGED MODULE NOW.
-
-	It fills ALL in Init from the modules the manager hands it, and Init is
-	deliberately NOT run by requiring the file -- that is the whole point of
-	the manager being explicit about lifecycle. So the test boots the registry
-	the same way the server does, with a manager holding the kit and the maps.
-
-	This is also a check in itself: if MapDefs ever starts filling ALL at file
-	scope again (reaching back into script.Parent), this boot becomes a no-op
-	that still works, and the graph check below would not notice. The real
-	guard against that is the structural check that no module requires a
-	sibling -- see check_project_structure.mjs.
-]=]
-local MapKit = __REGISTRY.MapKit
-local registryManager = ModuleManager.new("maps-test")
--- The real tables, under the names MapDefs asks for. Not stubs: a stub would
--- make Init succeed with modules that are not the ones the server uses.
-local realModules = {
-	MapKit = __REGISTRY.MapKit,
-	Map01 = __REGISTRY.Map01,
-	Map02 = __REGISTRY.Map02,
-	Parkour01 = __REGISTRY.Parkour01,
-}
-for name, module in realModules do
-	registryManager:register({
-		Name = name,
-		Dependencies = {},
-		Init = function(_self, manager)
-			manager._resolved = manager._resolved or {}
-			manager._resolved[name] = module
-		end,
-	})
-end
-registryManager:register(MapDefs)
--- get() is the manager's public API and it reads _modules, so the resolved
--- tables have to live there. Substituting through a private field is honest
--- here: this harness has no Explorer, and the point of the test is the ORDER
--- and the wiring, not the registration mechanics (ModuleManager's own suite
--- covers those).
-for name, module in realModules do
-	registryManager._modules[name] = module
-end
-registryManager:init()
---[=[
-	The manager records failures rather than throwing, so the test has to look
-	at them: a module whose Init raised is "registered" and "ran" and did
-	nothing, which is the exact shape of bug that got past me once already.
-]=]
-local __mapFailures = registryManager:failures()
-if #__mapFailures > 0 then
-	local detail = {}
-	for _, f in __mapFailures do table.insert(detail, f.name .. "/" .. f.phase .. ": " .. f.message) end
-	error("MapDefs boot failed: " .. table.concat(detail, " | "))
-end
-assert(#MapDefs.ALL == 3, "MapDefs.Init must fill ALL from the manager, got " .. #MapDefs.ALL)
-
-local function assertNear(actual, expected, eps, label)
-	if math.abs(actual - expected) > eps then
-		error(string.format("%s: expected %.4f, got %.4f", label, expected, actual))
-	end
-end
-
-local plans = MapPlan.buildAll(MapDefs.ALL)
-assert(#plans == #MapDefs.ALL, "every registered map must produce a plan")
-
-for _, plan in plans do
-	-- 1. No map may ship with a geometry problem. This is the assertion that
-	-- makes the builder worth writing: a rotated wall, an impossible step, a
-	-- gap past the jump reach and a sealed-off room all fail HERE.
-	if #plan.Problems > 0 then
-		local first = plan.Problems[1]
-		error(string.format(
-			"%s has %d geometry problem(s); first: [%s] %s -- %s",
-			plan.MapId, #plan.Problems, first.Code, first.Message, first.Fix
-		))
-	end
-
-	-- 2. Every room must be reachable from the spawn.
-	assert(#plan.Reachable == #plan.Rooms,
-		string.format("%s: %d of %d rooms are reachable", plan.MapId, #plan.Reachable, #plan.Rooms))
-
-	-- 3. Every part must be axis-aligned. The collision adapter converts only
-	-- multiples of 90 about Y, so a yawed part is geometry the player walks
-	-- through while looking at it.
-	for _, part in plan.Parts do
-		--[=[
-			Yaw only, and only right angles.
-
-			This mirrors the collision adapter's own test: the up axis must still
-			be world up and the right vector must lie on X/Z. Anything else is a
-			part the player can see and walk through, which is the failure the
-			old arena shipped with four times.
-		]=]
-		local orientationOk, ry = pcall(function() return select(2, part.CFrame:ToOrientation()) end)
-		if not orientationOk or ry == nil then
-			error(string.format("%s: part %d (%s) has no yaw; Size=%s", tostring(plan.MapId), 0, tostring(part.Name), tostring(part.Size)))
-		end
-		local degrees = math.abs(math.deg(ry or 0)) % 90
-		if not (degrees < 0.01 or degrees > 89.99) then
-			error(string.format("%s: %s is rotated %.2f degrees about Y (right angles only)",
-				tostring(plan.MapId), tostring(part.Name), math.deg(ry or 0)))
-		end
-	end
-
-	-- 4. Every part must be non-degenerate. A zero or negative size is a part
-	-- that renders as a sliver or not at all, and it is invisible in a report.
-	for _, part in plan.Parts do
-		assert(part.Size[1] > 0 and part.Size[2] > 0 and part.Size[3] > 0,
-			string.format("%s: %s has a non-positive size %.2f x %.2f x %.2f", plan.MapId, part.Name, part.Size[1], part.Size[2], part.Size[3]))
-	end
-
-	-- 5. No part may be buried completely inside another: that is wasted
-	-- geometry which makes the collision world bigger and the map no denser.
-	-- Cheap check: identical centres and identical sizes.
-	for i = 1, #plan.Parts do
-		for j = i + 1, #plan.Parts do
-			local a, b = plan.Parts[i], plan.Parts[j]
-			if a.Name ~= b.Name
-				and math.abs(a.CFrame.X - b.CFrame.X) < 1e-6
-				and math.abs(a.CFrame.Y - b.CFrame.Y) < 1e-6
-				and math.abs(a.CFrame.Z - b.CFrame.Z) < 1e-6
-				and math.abs(a.Size[1] - b.Size[1]) < 1e-6
-				and math.abs(a.Size[2] - b.Size[2]) < 1e-6
-				and math.abs(a.Size[3] - b.Size[3]) < 1e-6 then
-				error(string.format("%s: %s and %s occupy exactly the same space", plan.MapId, a.Name, b.Name))
-			end
-		end
-	end
-end
-
--- 6. THE GAP CHECK. A parkour gap at or past the profile's reach cannot be
--- crossed without a frame-perfect press, which reads as a bug to a player.
-for _, plan in plans do
-	if plan.Measurements.widestGap and plan.Measurements.widestGap > 0 then
-		assert(plan.Measurements.widestGap < plan.Measurements.jumpReach,
-			string.format(
-				"%s: widest gap %.2f studs is at or past the %.2f-stud reach",
-				plan.MapId, plan.Measurements.widestGap, plan.Measurements.jumpReach
-			))
-		assert(plan.Measurements.gapMargin > 0,
-			string.format("%s: no margin left on the widest gap", plan.MapId))
-	end
-end
-
--- 7. The maps the menu offers must agree with the registry. A map in ALL that
--- claims a mode the menu does not have is a map nobody can ever pick.
-for _, mode in { "Campaign", "Parkour" } do
-	local count = #MapDefs.forMode(mode)
-	assert(count > 0, string.format("the %s mode offers no maps", mode))
-	for _, map in MapDefs.forMode(mode) do
-		assert(map.Mode == mode, string.format("%s is listed under %s but claims %s", map.Id, mode, map.Mode))
-	end
-end
-
--- 8. The campaign has at least two maps, as asked for.
-assert(#MapDefs.forMode("Campaign") >= 2, "the campaign must have at least two maps")
-assert(#MapDefs.forMode("Parkour") >= 1, "parkour must have at least one map")
-
--- 9. Every map's build stamp must name its map and a version. A stamp shared by
--- two maps makes a stale preview undiagnosable.
-local stamps = {}
-for _, map in MapDefs.ALL do
-	--[=[
-		The message is built ONLY when it is needed.
-
-		assert(cond, string.format(...)) evaluates the format on every pass,
-		including the successful one -- so stamps[map.BuildStamp] is nil on the
-		first map and string.format raises before the assert ever runs. It failed
-		with "invalid argument #2 to 'format'", which says nothing about stamps.
-	]=]
-	local previous = stamps[map.BuildStamp]
-	if previous ~= nil then
-		error(string.format("%s and %s share the build stamp %q", previous, map.Id, map.BuildStamp))
-	end
-	stamps[map.BuildStamp] = map.Id
-end
-
--- 10. The ducked hull must be smaller than the standing hull, or a crawl tunnel
--- has no valid height at all.
-for _, plan in plans do
-	assert(plan.Measurements.duckedHull < plan.Measurements.standingHull,
-		string.format("%s: ducked hull %.2f is not below standing %.2f", plan.MapId, plan.Measurements.duckedHull, plan.Measurements.standingHull))
-end
-
--- 11. THE COMMAND BAR INVOCATION MUST BE PASTEABLE.
--- This is the line a person actually types, so it is worth a test: a wrong path
--- or a missing bracket is a five-minute detour every time it happens, and it
--- happens to me as often as to anyone.
-local ids = MapParts.ids()
-assert(#ids >= 3, "MapInstancer must list the maps")
-local call = MapParts.commandBar("MAP01")
-assert(type(call) == "string" and #call > 0, "commandBar must return text")
-assert(string.find(call, 'build("MAP01")', 1, true),
-	"the invocation must call build with the map id: " .. call)
-assert(string.find(call, "require(game.", 1, true),
-	"the invocation must be a require of an absolute path: " .. call)
--- Balanced brackets: the first version of this line was missing its closing
--- paren, and the Command Bar would have reported a syntax error rather than
--- building anything.
-local opens, closes = 0, 0
-for char in call:gmatch("[%(%)]") do
-	if char == "(" then opens += 1 else closes += 1 end
-end
-assert(opens == closes, string.format("unbalanced brackets in the invocation (%d open, %d close): %s", opens, closes, call))
--- It must say which mode it is in, because edit mode writes into the place and
--- play mode does not.
-assert(string.find(call, "MODE", 1, true), "the invocation must name the execution mode: " .. call)
-
--- 11b. ONE COMMAND MUST BUILD ALL MAPS.
--- The request was literal: one Command Bar line that puts every map in the
--- world. build cannot do it -- it calls clear() first, so a loop leaves one
--- map standing. buildAll must therefore use a different folder per map, and
--- the folders must not overlap.
-local allCall = MapParts.commandBar("*")
-assert(string.find(allCall, "buildAll(", 1, true),
-	"commandBar(\"*\") must invoke buildAll: " .. allCall)
-local allOpens, allCloses = 0, 0
-for char in allCall:gmatch("[%(%)]") do
-	if char == "(" then allOpens += 1 else allCloses += 1 end
-end
-assert(allOpens == allCloses,
-	string.format("unbalanced brackets in the buildAll invocation (%d open, %d close): %s", allOpens, allCloses, allCall))
-assert(type(MapParts.buildAll) == "function", "MapParts.buildAll must exist")
-
--- The layout is verified by RUNNING buildAll, not by recomputing it here.
--- A test that re-derives the algorithm from the algorithm agrees with itself.
-local report = MapParts.buildAll()
-assert(type(report) == "string" and #report > 0, "buildAll must return a report")
-
--- One folder per map, named after the map, and nothing else.
-local islands = {}
-for _, child in workspace:GetChildren() do
-	if child.ClassName == "Model" then
-		table.insert(islands, child)
-	end
-end
-assert(#islands == #ids, string.format(
-	"buildAll must create one folder per map: %d maps, %d folders", #ids, #islands))
-
--- Every folder holds real parts -- a folder with no parts is a map that did not
--- build, and would otherwise count as success.
-local totalParts = 0
-local bounds = {}
-for _, island in islands do
-	local parts = 0
-	local minX, maxX = math.huge, -math.huge
-	for _, child in island:GetChildren() do
-		if child.ClassName == "Part" then
-			parts += 1
-			local partX = child.CFrame.X
-			minX = math.min(minX, partX)
-			maxX = math.max(maxX, partX)
-		end
-	end
-	assert(parts > 0, string.format("%s built no parts", island.Name))
-	totalParts += parts
-	table.insert(bounds, { name = island.Name, minX = minX, maxX = maxX, parts = parts })
-end
-assert(totalParts > 150, "the survey must contain every map's parts, got " .. totalParts)
-
--- The islands must not overlap in X. Sorted by position, each one starts past
--- the previous one's last part, with the margin still between them.
-table.sort(bounds, function(a, b) return a.minX < b.minX end)
-for index = 2, #bounds do
-	local previous = bounds[index - 1]
-	local current = bounds[index]
-	assert(current.minX > previous.maxX, string.format(
-		"%s starts at %.1f but %s ends at %.1f -- the islands overlap",
-		current.name, current.minX, previous.name, previous.maxX))
-	local gap = current.minX - previous.maxX
-	assert(gap >= 1, string.format(
-		"%s and %s are %.1f studs apart", previous.name, current.name, gap))
-end
-
--- The report must name every map and the total, or the person running it cannot
--- tell what happened without opening the Explorer.
-for _, id in ids do
-	assert(string.find(report, id, 1, true), "the buildAll report does not name " .. id)
-end
-assert(string.find(report, "parts", 1, true), "the buildAll report must carry a part count")
-
--- clear() must remove EVERY island, not just the base folder name. This is the
--- bug that would make a second buildAll stack a second survey on the first.
-MapParts.clear()
-local leftovers = 0
-for _, child in workspace:GetChildren() do
-	if child.ClassName == "Model" then
-		leftovers += 1
-	end
-end
-assert(leftovers == 0, string.format("clear() left %d island folders behind", leftovers))
-
--- And a second buildAll must produce exactly one survey again.
-local second = MapParts.buildAll()
-local again = 0
-for _, child in workspace:GetChildren() do
-	if child.ClassName == "Model" then
-		again += 1
-	end
-end
-assert(again == #ids, string.format("a second buildAll produced %d folders, expected %d", again, #ids))
-MapParts.clear()
-
--- 12. The help text must name every map-- 12. The help text must name every map, or it is a stale copy of the registry.
-local helpText = MapParts.help()
-for _, id in ids do
-	assert(string.find(helpText, id, 1, true), "help() does not mention " .. id)
-end
--- The help must lead with the all-maps command: it is the one the user asked
--- for, and a help text that buries it under three single-map examples is the
--- reason people never find it.
-assert(string.find(helpText, "buildAll()", 1, true), "help() must document buildAll()")
-local buildAllIndex = string.find(helpText, "buildAll()", 1, true)
-local firstBuildIndex = string.find(helpText, ".build(\"", 1, true)
-assert(buildAllIndex and firstBuildIndex and buildAllIndex < firstBuildIndex,
-	"help() must list buildAll() BEFORE the single-map examples")
-
-return string.format("%d maps, %d parts, every geometry invariant holds", #plans, (function()
-	local total = 0
-	for _, plan in plans do total += #plan.Parts end
-	return total
-end)())
-`;
 
 	const suites = [
 
@@ -2892,15 +2637,14 @@ end)())
 		["ActionLog", actionLogTests],
 		["Parkour", parkourTests],
 		["DebugMenu", debugMenuTests],
+		["MapDefs", mapDefsTests],
 		["ModuleManager", moduleManagerTests],
 		["GameMode", gameModeTests],
-		["Maps", mapTests],
 	];
 
 	let failures = 0;
 	for (const [name, body] of suites) {
 		const source = `${prelude}\n${body}`;
-		if (name === "Maps") fs.writeFileSync("/tmp/maps_suite.luau", source);
 		try {
 			const fn = await state.loadstring(source, `${name}_tests.luau`);
 			const result = await fn();

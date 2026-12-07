@@ -138,22 +138,14 @@ add(Shared:WaitForChild("diagnostics"), "ActionLog")
 	order here is for the human reading the manifest.
 ]=]
 --[=[
-	THE MAP DEFINITIONS, BECAUSE THE MENU IS THE LIST OF THEM.
+	THE MAP LIST, BECAUSE THE MENU IS THE LIST OF IT.
 
-	`Menu` requires MapDefs and MapKit to render the map list -- it is the one
-	widget that shows data rather than owning a screen's behaviour. Neither was
-	in this manifest: `Menu` is registered by name and required its own
-	dependencies by path, so nothing here ever noticed, and the menu would have
-	failed on the first frame with "MapDefs is not a valid member".
-
-	The server loads the same files for the builder. Both sides naming them is
-	honest: a map definition is shared data, and the client needs it to draw a
-	list even though it never builds geometry.
+	`Menu` requires MapDefs to draw the map rows. It is the one widget that
+	shows data rather than owning a screen's behaviour, and the client needs it
+	to draw a list even though it never builds geometry -- choosing a map asks
+	the server to move the player.
 ]=]
-local mapsFolder = Shared:WaitForChild("maps")
-for _, name in { "MapKit", "MapDefs", "Map01", "Map02", "Parkour01" } do
-	table.insert(modules, Bootstrap.requireModule(mapsFolder, name))
-end
+table.insert(modules, Bootstrap.requireModule(Shared:WaitForChild("maps"), "MapDefs"))
 
 for _, module in Bootstrap.loadManifest(clientRoot:WaitForChild("services")) do
 	table.insert(modules, module)

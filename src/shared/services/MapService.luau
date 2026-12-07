@@ -1,38 +1,34 @@
 --!strict
 
 --[=[
-	MAP SERVICE -- the server's half of "load this map".
+	MAP SERVICE -- the server's half of "go to this map".
 
-	The client's menu chooses a map and asks; this module builds it. The split
-	matters for one reason only, and it is not tidiness: geometry must be built
-	ONCE and replicated, not built per-client. A client that generated its own
-	map would have a collision world that agreed with its own rendering and with
-	nobody else's, and every desync bug in a multiplayer game starts exactly
-	there.
+	Every map lives in the same place, far apart and at different heights, so
+	choosing one does not BUILD anything. It moves the player. That is the whole
+	of this module, and it is the reason a new map costs a row in MapDefs
+	instead of a geometry definition.
 
-	WHAT IT BUILDS WITH.
+	WHAT IT REPLACED
 
-	The same MapPlan the offline tests and the Command Bar use. There is no
-	second code path for "the real one" -- which is the reason the build report
-	proves something about the game rather than about a preview.
+	The old service planned parts, made them, printed a report about what it had
+	done, and respawned everyone so they landed inside the new geometry. All of
+	that is gone with the builder. What is left is one CFrame per map and the
+	coordinate that belongs to it.
 
-	HOW IT GETS ITS DEPENDENCIES NOW.
+	WHY THE SERVER AND NOT THE CLIENT
 
-	It used to walk the Explorer:
+	Teleporting is authoritative: a client that moved its own character would
+	have the server snap it back on the next replication, and every desync bug
+	in a multiplayer game starts exactly there. The client asks, the server
+	moves, and the client hears the answer.
 
-	    local mapsFolder = shared:WaitForChild("maps")
-	    local MapDefs = require(mapsFolder:WaitForChild("MapDefs"))
+	WHY A REMOTE AND NOT A PLACE FILE
 
-	That is a dependency on the LAYOUT, not on the modules. The module now names
-	what it needs and the manager hands it over, which is also what lets the
-	manager report a missing map module before the server ever accepts a request.
-
-	WHY A REMOTE AND NOT A PLACE FILE.
-
-	The place can be completely empty, which is a feature: nothing to fight, no
-	Baseplate, no stray geometry. The first map arrives when the player picks
-	one. That also means the same place runs every map, and a map bug is a data
-	bug rather than a place bug.
+	The place can be completely empty. Nothing has to be pre-built into it, no
+	spawn markers have to be maintained, and the first map arrives when the
+	player picks one. A RemoteFunction made by the module that owns it cannot be
+	missing; a RemoteFunction that lives in a place file is a thing that exists
+	or does not, and its absence is a runtime error three layers away.
 ]=]
 
 local Players = game:GetService("Players")
@@ -40,19 +36,13 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local MapService = {
 	Name = "MapService",
-	--[=[
-		THE MAP MODULES ARE DEPENDENCIES, NOT REQUIRE CALLS.
-
-		The manager resolves these before Init, so a missing or broken map module
-		is a startup failure with a name, not a nil index on the first deploy.
-	]=]
-	Dependencies = { "MapDefs", "MapPlan", "MapParts", "MapReport" },
+	-- The map LIST is a dependency: the manager resolves it before Init, so a
+	-- missing registry is a startup failure with a name rather than a nil index
+	-- on the first deploy.
+	Dependencies = { "MapDefs" },
 }
 
-local defs: any
-local builder: any
-local instancer: any
-local report: any
+local defs: any = nil
 
 local currentMapId: string? = nil
 local loadMap: RemoteFunction? = nil
@@ -62,17 +52,82 @@ local function playerCount(): number
 	return #Players:GetPlayers()
 end
 
+--- Move one player's character to a map's spawn, keeping their feet on it.
+---@param player Player
+---@param spawn CFrame
+local function place(player: Player, spawn: CFrame)
+	local character = player.Character
+	if not character then
+		--[=[
+			LoadCharacter IS ASYNCHRONOUS, AND IT NILS THE OLD BODY.
+
+			`player:LoadCharacter()` spawns a new character on a LATER frame, so
+			reading `player.Character` on the next line gives nil -- and the
+			original code returned here, silently. The player pressed deploy,
+			the menu closed, and they stayed exactly where they were. The wait
+			below is the whole fix: it blocks until the new body exists.
+		]=]
+		player:LoadCharacter()
+		character = player.CharacterAdded:Wait()
+	end
+	if not character then
+		return
+	end
+	-- A respawned character needs a moment before its parts exist; the
+	-- HumanoidRootPart wait below covers the rest.
+	character:WaitForChild("Humanoid")
+
+	local root = character:FindFirstChild("HumanoidRootPart") :: BasePart?
+	if not root then
+		-- CharacterAdded fires before the root exists, so wait for it rather
+		-- than teleporting a model with nowhere to put the offset.
+		root = character:WaitForChild("HumanoidRootPart", 5) :: BasePart?
+	end
+	if not root then
+		return
+	end
+
+	--[=[
+		PivotTo, NOT CFrame ON THE ROOT.
+
+		Setting `root.CFrame` moves one part and leaves the rest of the R6 body
+		where it was, which welds the character back into a pretzel. PivotTo
+		moves the model as a whole, and it is the documented way to teleport.
+	]=]
+	character:PivotTo(spawn)
+
+	-- An anchored root is how the opening hold keeps a player still; a teleport
+	-- is the moment that stops being true.
+	if root.Anchored then
+		root.Anchored = false
+	end
+
+	--[=[
+		THE HOLD SETS WalkSpeed = 0 AND NOTHING PUT IT BACK.
+
+		`holdPlayer` freezes the body while the menu is up, which is right. But
+		the only code that would have unfrozen it was a respawn -- and a
+		teleport does not respawn anyone. The player arrived at their map and
+		could not walk, which reads as "the movement code is broken" and is
+		actually one number set in a different file.
+	]=]
+	local humanoid = character:FindFirstChildOfClass("Humanoid")
+	if humanoid and humanoid.WalkSpeed == 0 then
+		humanoid.WalkSpeed = 16
+	end
+end
+
 --[=[
 	ONE MAP AT A TIME, AND ONLY ONE PLAYER MAY DECIDE WHICH.
 
-	Two players pressing "deploy" at once would otherwise race: both build, the
-	second destroys the first, and the first player is left standing in a map
-	that no longer exists. This is not hypothetical -- it is the first thing
-	that happens the first time two people test together.
+	Two players pressing "deploy" at once would otherwise race: both move, and
+	the second one's arrival leaves the first stranded on a plot the menu says
+	is no longer current. This is not hypothetical -- it is the first thing that
+	happens the first time two people test together.
 
 	The simple rule that avoids the whole class: the map does not change while
-	anyone is standing in a map. The request is refused with a reason the player
-	can read, which is better than a silent no-op.
+	someone else is standing in a map. The request is refused with a reason the
+	player can read, which is better than a silent no-op.
 ]=]
 local function handleRequest(player: Player, mapId: any): (boolean, string)
 	if type(mapId) ~= "string" then
@@ -95,64 +150,33 @@ local function handleRequest(player: Player, mapId: any): (boolean, string)
 		)
 	end
 
-	local ok, result = pcall(function()
-		local plan = builder.build(map)
-		--[=[
-			A map with problems is REFUSED, not built with a warning.
-
-			Every problem code is a geometry fault that makes the map unplayable
-			in a specific way: a step nobody can climb, a gap nobody can cross,
-			a room nobody can enter. Building it anyway produces a play-test
-			report about the map's layout, which is wasted work -- the fault is
-			already known and already named.
-		]=]
-		if #plan.Problems > 0 then
-			return plan
-		end
-		instancer.clear()
-		instancer.instantiate(plan, map.BuildStamp)
-		return plan
-	end)
-
-	if not ok then
-		warn(string.format("[godlike map] building %s failed: %s", mapId, tostring(result)))
-		return false, string.format("building %s raised an error; see the server Output", mapId)
-	end
-
-	local plan = result :: any
-	if #plan.Problems > 0 then
-		warn(string.format("[godlike map] %s has %d problem(s) and will not be loaded", mapId, #plan.Problems))
-		print(report.text(plan))
-		return false, string.format("%s has %d geometry problem(s); the report is in the server Output", mapId, #plan.Problems)
-	end
-
-	currentMapId = mapId
-	print(string.format(
-		"[godlike map] %s built for %s: %d parts, %d rooms",
-		mapId,
-		player.Name,
-		#plan.Parts,
-		#plan.Rooms
-	))
-	print(report.text(plan))
-
 	--[=[
-		Respawn everyone on the new map.
+		EVERYONE IN THE SAME MAP, AND NOT BECAUSE THEY ASKED.
 
-		A player who was standing where the new map's wall now is would be
-		inside geometry, and the movement core would spend its first seconds
-		trying to unstick a hull from a solid -- which is the exact failure the
-		collision adapter's spawn unstick exists for, but there is no reason to
-		provoke it.
+		The players are already standing in the shared world; a new arrival must
+		not end up on a plot nobody else is on, or the session splits in two.
+		The player who asked moves to their choice, and the rest follow.
+
+		EACH ON ITS OWN THREAD. `place` waits for a CharacterAdded when it has to
+		respawn someone, and a wait inside this loop is a wait for everyone
+		behind it. A slow spawn then costs that player's latency and nothing
+		else. The map is recorded as current BEFORE the moves, so a second
+		request arriving during the wait is refused rather than racing.
 	]=]
+	currentMapId = mapId
 	for _, other in Players:GetPlayers() do
-		local character = other.Character
-		if character then
-			task.defer(function()
-				other:LoadCharacter()
-			end)
-		end
+		task.spawn(place, other, map.Spawn)
 	end
+
+	print(string.format(
+		"[godlike map] %s (%s) for %d player(s): %d, %d, %d",
+		mapId,
+		map.NameRu,
+		playerCount(),
+		math.floor(map.Spawn.X),
+		math.floor(map.Spawn.Y),
+		math.floor(map.Spawn.Z)
+	))
 
 	return true, string.format("%s loaded", mapId)
 end
@@ -166,21 +190,35 @@ end
 	is the only thing on screen.
 
 	The menu is client-side, so the server cannot know when it closes -- but it
-	does know when a map loads, and that is the moment movement should start.
-	Until then the character is anchored in place above the origin.
+	does know when a map is chosen, and that is the moment movement should
+	start. Until then the character is anchored in place above the origin.
 ]=]
 local function holdPlayer(player: Player)
 	local character = player.Character or player.CharacterAdded:Wait()
-	local root = character:WaitForChild("HumanoidRootPart", 5)
+	local root = character:WaitForChild("HumanoidRootPart", 5) :: BasePart?
 	if not root then
 		return
 	end
+	--[=[
+		AND IF A MAP IS ALREADY CHOSEN, PUT THEM IN IT.
+
+		The zero below used to be set BEFORE this test, so a player who joined
+		after someone else had picked a map arrived with WalkSpeed = 0 and no
+		teleport to unfreeze them -- permanently stuck, with the menu gone.
+		The order matters: decide where they belong first, freeze second, and
+		only when they are actually waiting.
+	]=]
+	if currentMapId then
+		local map = defs.get(currentMapId)
+		if map then
+			place(player, map.Spawn)
+		end
+		return
+	end
+
 	local humanoid = character:FindFirstChildOfClass("Humanoid")
 	if humanoid then
 		humanoid.WalkSpeed = 0
-	end
-	if currentMapId then
-		return
 	end
 	--[=[
 		No map yet: hold the body on nothing, visibly.
@@ -189,27 +227,15 @@ local function holdPlayer(player: Player)
 		the void with a menu on top reads as "the game has not started", which
 		is true. A player standing on an invisible floor reads as a bug.
 	]=]
-	if root:IsA("BasePart") then
-		root.Anchored = true
-		root.CFrame = CFrame.new(0, 50, 0)
-	end
+	root.Anchored = true
+	root.CFrame = CFrame.new(0, 50, 0)
 end
 
 function MapService.Init(_self: any, manager: any)
 	defs = manager:get("MapDefs")
-	builder = manager:get("MapPlan")
-	instancer = manager:get("MapParts")
-	report = manager:get("MapReport")
 end
 
 function MapService.Start(_self: any, _manager: any)
-	--[=[
-		THE REMOTE IS CREATED HERE, NOT STORED IN THE PLACE.
-
-		Same reasoning as the maps: a RemoteFunction in a place file is a thing
-		that exists or does not, and its absence is a runtime error three layers
-		away. A RemoteFunction made by the module that owns it cannot be missing.
-	]=]
 	local existing = ReplicatedStorage:FindFirstChild("GodlikeLoadMap")
 	if existing then
 		existing:Destroy()
@@ -228,7 +254,7 @@ function MapService.Start(_self: any, _manager: any)
 		task.spawn(holdPlayer, player)
 	end)
 
-	print("[godlike map] MapService ready; waiting for the menu to choose a map")
+	print(string.format("[godlike map] MapService ready; %d maps, waiting for a choice", #defs.ALL))
 end
 
 function MapService.Stop(_self: any, _manager: any)

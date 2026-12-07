@@ -181,116 +181,22 @@ for (const file of walk(path.join(SRC, "client"))) {
 //     parts.
 {
 	const mapsDir = path.join(SRC, "shared", "maps");
-	for (const file of ["MapKit", "MapDefs", "MapPlan", "MapReport", "MapParts"]) {
-		check(fs.existsSync(path.join(mapsDir, file + ".luau")), `maps/${file}.luau exists`);
-	}
 
-	// The format and the builder must NOT touch Instances: that is what makes
-	// them testable without Studio, and it is the reason the offline suite can
-	// assert every step height and every gap.
-	for (const file of ["MapKit", "MapPlan", "MapReport"]) {
-		const source = fs.readFileSync(path.join(mapsDir, file + ".luau"), "utf8");
-		const withoutComments = source.replace(/--\[=\[[\s\S]*?\]=]/g, "").split("\n")
-			.filter((line) => !line.trimStart().startsWith("--")).join("\n");
-		check(
-			!withoutComments.includes("Instance.new") && !withoutComments.includes(":Destroy()"),
-			`maps/${file}.luau stays free of Instances`,
-			"the geometry has to be checkable offline; an Instance in the builder makes that impossible",
-		);
-	}
-
-	// Only the instancer may create parts, and every map must carry a stamp.
-	const instancer = fs.readFileSync(path.join(mapsDir, "MapParts.luau"), "utf8");
-	check(instancer.includes('Instance.new("Part")'), "the instancer is what creates parts");
-
-	//[=[
-	// THE COMMAND BAR LINE IS A PRODUCT SURFACE.
+	// THE BUILDER IS GONE, AND THIS IS WHAT IT LEFT BEHIND.
 	//
-	// It is the first thing anyone types, and a wrong path or a missing bracket
-	// is a detour every single time. The path must be DERIVED from the module's
-	// location rather than written out, because a hard-coded path is a second
-	// copy of the project layout that drifts on its own.
-	//]=]
-	check(instancer.includes("GetFullName"),
-		"the Command Bar invocation is built from the module's real path",
-		"a hard-coded path is a second copy of the layout that will drift");
-	check(!/require\(game\.ReplicatedStorage\.GodlikeShared\.maps\.MapInstancer\)\"\.\./.test(instancer),
-		"the invocation path is not hard-coded");
-	check(instancer.includes("IsRunning"),
-		"the invocation reports whether it will persist",
-		"edit mode writes into the place, play mode does not -- silently is how work is lost");
-	check(instancer.includes("function MapParts.help"),
-		"the module can print its own usage");
-	// The instancer is the only file allowed to create Instances, and it must
-	// not need a player: it runs in edit mode from the Command Bar.
-	const instancerNoComments = instancer.replace(/--\[=\[[\s\S]*?\]=]/g, "").split("\n")
-		.filter((line) => !line.trimStart().startsWith("--")).join("\n");
-	check(!instancerNoComments.includes("LocalPlayer"),
-		"the instancer does not need a player",
-		"the Command Bar runs in edit mode, where Players.LocalPlayer does not exist");
-	check(instancer.includes("SetAttribute(\"Purpose\""),
-		"every built part carries its purpose",
-		"a part without its reason is a part nobody can safely change");
-
-	for (const file of ["Map01", "Map02", "Parkour01"]) {
-		const source = fs.readFileSync(path.join(mapsDir, file + ".luau"), "utf8");
-		check(/BuildStamp\s*=\s*"[^"]+"/.test(source), `${file} declares a build stamp`);
-		// Count rooms against purposes: one purpose at the top of the file would
-		// satisfy a simple "includes" check while every room in it is a mystery.
-		//[=[
-		// Count ROOM AND PROP identifiers specifically. A bare `Id =` count
-		// catches ProfileId too, and a bare `Purpose =` count is satisfied by
-		// one purpose at the top of the file -- so neither number means what it
-		// looks like. The pair (Id followed within a few lines by Purpose) is
-		// the shape every room and prop actually has.
-		//]=]
-		//[=[
-		// Rooms and props sit at THREE tabs (inside MapDefs.Rooms / .Props).
-		// The map's own Id is at one tab, so counting every `Id =` made the
-		// map's own name look like an undocumented room -- a false failure that
-		// would have been "fixed" by adding a bogus purpose to the header.
-		//]=]
-		const blocks = source.split(/\n\t\t\{\n/);
-		let documented = 0;
-		let total = 0;
-		for (const block of blocks) {
-			if (/^\t\t\tId\s*=\s*"/m.test(block)) {
-				total += 1;
-				if (/^\t\t\tPurpose\s*=/m.test(block)) {
-					documented += 1;
-				}
-			}
-		}
-		check(total > 0 && documented === total,
-			`${file} states a purpose for every room and prop`,
-			`${total} declared, ${documented} with a purpose`);
-	}
-
-	// The builder must REFUSE rotated geometry rather than emit it: that is the
-	// class of part the collision adapter silently skips.
-	const builder = fs.readFileSync(path.join(mapsDir, "MapPlan.luau"), "utf8");
-	// The check must be a real guard, not a mention: the code has to compute
-	// quarter turns and REPORT a problem whose code is `non_axis_aligned`.
-	check(/quarterTurns\s*=\s*yaw\s*\/\s*90/.test(builder) && builder.includes("\"non_axis_aligned\""),
-		"the builder rejects geometry the movement core cannot see",
-		"four rotated parts shipped in the old arena and the player walked through all of them");
-	check(builder.includes("if false then") === false,
-		"the rotation guard is not disabled",
-		"a guard can be present and switched off, which is the same as absent");
-	check(builder.includes("gap_too_wide"), "the builder measures gaps against the jump reach");
-	check(builder.includes("unreachable_room"), "the builder checks that every room can be entered");
-
-	// A server must own map loading; a client that built its own map would have
-	// a collision world that agreed with nobody. The service is a MODULE now:
-	// the only .server script left is the initializer, so the check is on the
-	// module that declares the remote handler.
-	const service = path.join(SRC, "shared", "services", "MapService.luau");
-	check(fs.existsSync(service), "a server-side map service owns loading");
-	if (fs.existsSync(service)) {
-		const source = fs.readFileSync(service, "utf8");
-		check(source.includes("OnServerInvoke"), "map loading is a server-side remote handler");
-		check(source.includes("instancer.clear()"), "loading a map replaces the previous one");
-	}
+	// Seven modules used to turn a table of rooms into parts: MapKit for the
+	// format, MapPlan for the plan, MapParts for the Instances, MapReport for the
+	// text, and three hand-written maps. They are deleted -- the maps are made in
+	// the place now, and choosing one teleports the player.
+	//
+	// If a geometry module comes back, this fails and asks why. A map is a row:
+	// an id, a title, a mode, and a Spawn CFrame.
+	const MAP_MODULES = fs.readdirSync(mapsDir).filter((f) => f.endsWith(".luau")).sort();
+	check(
+		MAP_MODULES.join(",") === "MapDefs.luau",
+		"the map folder holds only the list",
+		"found " + MAP_MODULES.join(", ") + " -- the auto-builder is meant to be gone",
+	);
 
 	// The menu must exist, and must drive itself from the registry rather than
 	// from a hard-coded list.
@@ -916,30 +822,31 @@ check(
 			"it used to be a closure over locals in a 1000-line script");
 	}
 
-	// 6. One command must build every map, and clear() must remove every island.
-	const instancer = fs.readFileSync(path.join(ROOT, "src/shared/maps/MapParts.luau"), "utf8");
-	check(instancer.includes("function MapParts.buildAll"), "one command builds every map", "looping build() leaves only the last map standing");
-	check(
-		instancer.includes('mapId == "*"'),
-		'the Command Bar invocation understands "*"',
-		"a caller must not have to write a loop in the Command Bar",
-	);
-	check(
-		/MARGIN/.test(instancer),
-		"the survey layout has a margin between islands",
-		"two maps touching is a survey where you cannot tell where one ends",
-	);
-	{
-		const clearIndex = instancer.indexOf("function MapParts.clear()");
-		check(clearIndex > 0, "clear() exists", "the scan below must not pass vacuously");
-		const clearBody = instancer.slice(clearIndex, instancer.indexOf("function MapParts.instantiate"));
-		check(
-			clearBody.includes('prefix .. "_"'),
-			"clear() removes every per-map island, not just the base folder",
-			"buildAll names folders GodlikeMap_MAP01 etc.; clearing only GodlikeMap stacks a second survey",
-		);
-	}
+	// 6. A map is a row and a coordinate. Choosing one MOVES the player.
+	//
+	// The builder is gone: seven modules that turned rooms into parts, plus three
+	// hand-written maps. What survives is the list, so a map costs a title and a
+	// CFrame instead of a geometry definition.
+	const registry = fs.readFileSync(path.join(SRC, "shared", "maps", "MapDefs.luau"), "utf8");
+	const ids = [...registry.matchAll(/entry\(\d+,\s*"(MAP\d{2})"/g)].map((m) => m[1]);
+	check(ids.length === 10, "the list holds ten maps", "found " + ids.length);
+	const expected = Array.from({ length: 10 }, (_, i) => "MAP" + String(i + 1).padStart(2, "0"));
+	check(ids.join(",") === expected.join(","), "the ids run MAP01..MAP10 without gaps",
+		"found " + ids.join(","));
+	check(/Spawn\s*=\s*plot\(index\)/.test(registry), "a spawn comes from plot()",
+		"a hand-typed CFrame per map drifts the moment a plot moves");
+	check(registry.includes("PLOT_SIZE") && registry.includes("HEIGHT_STEP"),
+		"plots are separated horizontally and vertically",
+		"at one height, one plot's skybox shows the next plot's geometry");
 
+	const mapServiceSource = fs.readFileSync(path.join(SRC, "shared", "services", "MapService.luau"), "utf8");
+	const mapService = mapServiceSource.replace(/--\[=\[[\s\S]*?\]=]/g, "").split("\n")
+		.filter((l) => !l.trimStart().startsWith("--")).join("\n");
+	check(mapService.includes("PivotTo"), "the whole character is moved, not just its root",
+		"setting root.CFrame moves one part and welds the R6 body into a pretzel");
+	check(!/MapPlan|MapParts|MapReport/.test(mapService), "the service no longer drives a builder",
+		"a leftover builder call would rebuild over hand-made geometry");
+	check(!mapService.includes('Instance.new("Part")'), "the service creates no geometry")
 	// 7. The menu must be the CSS layout, not the card layout.
 	const menu = fs.readFileSync(path.join(uiDir, "Menu.luau"), "utf8");
 	check(menu.includes("paintBackground"), "the menu paints a full-bleed background", "the reference menu is a photograph with words on it");

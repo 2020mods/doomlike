@@ -42,37 +42,32 @@ local DebugMenu = require(Core:WaitForChild("DebugMenu"))
 ]=]
 local modules = {}
 
--- The map pipeline. These are plain data modules with a Name bolted on; they
--- have no Init of their own because they are definitions, not services.
-local mapsFolder = Shared:WaitForChild("maps")
-for _, name in { "MapKit", "MapDefs", "Map01", "Map02", "Parkour01", "MapPlan", "MapReport", "MapParts" } do
-	local module = Bootstrap.requireModule(mapsFolder, name)
-	--[=[
-		DEFINITION MODULES GET A NAME, NOT A LIFECYCLE.
+--[=[
+	THE MAP LIST.
 
-		A map is a table of rooms. It has nothing to start. Wrapping it means
-		the manager can order it, report it, and hand it to MapDefs by name --
-		without every data file having to carry empty Init/Start functions.
-	]=]
-	table.insert(modules, module)
-end
+	One module: ten rows, each with an id, a title and a Spawn CFrame. The
+	builder that used to sit here -- MapKit, MapPlan, MapParts, MapReport and
+	three hand-written maps -- is gone. Maps are made in the place now, and
+	choosing one teleports the player to its plot instead of building it.
+
+	It still goes through the manager rather than a `require`, because MapService
+	declares it as a dependency and the manager is what proves the dependency
+	exists before the first deploy.
+]=]
+local MapDefs = Bootstrap.requireModule(Shared:WaitForChild("maps"), "MapDefs")
+table.insert(modules, MapDefs)
 
 --[=[
-	THE CONFIG THE SERVER'S SERVICES DEPEND ON.
+	THE CONFIG THE SERVER'S OWN SERVICES READ.
 
-	PhysicsService declares `Dependencies = { "MovementConfig" }` and the
-	manifest never loaded it. That is not a subtle bug: the manager reported
-	"no module called MovementConfig" at boot, twice (once per visit through
-	the map pipeline), and the server came up with PhysicsService dead. Nobody
-	noticed because the offline tests run the manager on fake modules and the
-	structure test looked at the client's manifest only.
-
-	The client has always loaded these; the server inherited the data modules
-	and not the config. Both sides now name what they need.
+	PhysicsService declares MovementConfig as a dependency; MapPlan used to read
+	ScaleConfig and MovementProfiles, and the map pipeline is gone but the
+	gravity scale is not. These are named here rather than discovered, so the
+	manager can refuse a boot in which one is missing instead of failing three
+	layers down.
 ]=]
 for _, name in { "ScaleConfig", "MovementConfig", "MovementProfiles" } do
-	local module = Bootstrap.requireModule(Shared:WaitForChild("config"), name)
-	table.insert(modules, module)
+	table.insert(modules, Bootstrap.requireModule(Shared:WaitForChild("config"), name))
 end
 
 for _, module in Bootstrap.loadManifest(Shared:WaitForChild("services")) do

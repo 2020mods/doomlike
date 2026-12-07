@@ -64,7 +64,6 @@ local UserInputService = game:GetService("UserInputService")
 local shared = ReplicatedStorage:WaitForChild("Shared")
 local mapsFolder = shared:WaitForChild("maps")
 local MapDefs = require(mapsFolder:WaitForChild("MapDefs"))
-local MapKit = require(mapsFolder:WaitForChild("MapKit"))
 --[=[
 	UiRegistry IS ADDRESSED BY PATH, NOT BY SIBLING LOOKUP.
 
@@ -365,6 +364,22 @@ function MainMenu._buildRows(self: InternalMainMenu)
 		end)
 		table.insert(self._rows, { kind = "map", index = index, button = row, baseText = row.Text })
 		table.insert(self._mapButtons, row)
+		gap(36)
+	end
+
+	--[=[
+		AN EMPTY MODE SAYS SO.
+
+		Parkour has no maps in the list -- the ten plots are the campaign, and a
+		course is one row to add when there is one. An empty section with no
+		explanation reads as a broken menu, and the player has no way to tell
+		"nothing here yet" from "the list failed to load".
+	]=]
+	if #maps == 0 then
+		local none = makeRow(list, "NoMaps", "нет карт", y)
+		none.TextColor3 = COLORS.textDim
+		none.TextSize = 17
+		none.Active = false
 		gap(36)
 	end
 
