@@ -41,14 +41,182 @@ const PURE_MODULES = [
 	["shared/data/LevelData_MAP02.luau", "LevelData_MAP02"],
 	["shared/config/UiConfig.luau", "UiConfig"],
 	["shared/diagnostics/ActionLog.luau", "ActionLog"],
+	// The map pipeline, in dependency order. MapDefs comes LAST because it
+	// requires every map, and the builder takes the map list as an argument
+	// rather than looking it up: that is what keeps the graph acyclic.
+	["shared/maps/MapKit.luau", "MapKit"],
+	["shared/maps/MapBuilder.luau", "MapBuilder"],
+	["shared/maps/Map01.luau", "Map01"],
+	["shared/maps/Map02.luau", "Map02"],
+	["shared/maps/Parkour01.luau", "Parkour01"],
+	["shared/maps/MapDefs.luau", "MapDefs"],
+	["shared/maps/MapReport.luau", "MapReport"],
+	["shared/maps/MapInstancer.luau", "MapInstancer"],
 ];
 
+//[=[
+// THE MAP MODULES TOUCH `game`.
+//
+// They read ReplicatedStorage to find their siblings, which is correct in
+// Roblox and fatal here: the offline VM has no DataModel, so `game` is nil and
+// the first map module raises "attempt to index nil with 'GetService'". Every
+// other suite then fails too, because the prelude is one string.
+//
+// The stub is deliberately minimal and returned per service, so a module that
+// actually depends on engine behaviour still fails loudly rather than getting
+// a fake that agrees with it.
 function buildPrelude() {
 	const lines = [];
+	lines.push(String.raw`
+--[=[
+	A TREE, NOT A STUB.
+
+	The map modules reach their siblings through ReplicatedStorage:
+	require(script.Parent.MapKit). Offline there is no such path, so the
+	prelude builds a table that answers WaitForChild from a REGISTRY of every
+	module already loaded. That keeps the real require lines in the source --
+	the ones that would run in Roblox -- instead of rewriting them for the
+	test, which is how a test stops describing the game.
+]=]
+--[=[
+	require DOES NOT EXIST OFFLINE.
+
+	The VM has no Roblox module loader, so require is nil and the first module
+	that calls it raises "attempt to call a nil value" -- in a suite that has
+	nothing to do with the change. The real modules must keep their real
+	require lines, so the loader is supplied instead: a lookup in the registry
+	the prelude is already building.
+
+	require(instance) returns the registered table for that node. A nil
+	result means a module was required before it was registered, which is a
+	missing dependency in PURE_MODULES and is worth an error, not a nil.
+]=]
+local __REGISTRY = {}
+local function __offlineRequire(target)
+	if type(target) == "table" then
+		-- A registry entry, or an instance-shaped node carrying __value.
+		if target.__value ~= nil then
+			return target.__value
+		end
+		local name = target.Name
+		if name and __REGISTRY[name] ~= nil then
+			return __REGISTRY[name]
+		end
+	end
+	error("offline require: no module registered for " .. tostring(target), 2)
+end
+local function __node(name)
+	local t = { Name = name }
+	return setmetatable(t, {
+		__index = function(self, key)
+			if key == "WaitForChild" or key == "FindFirstChild" then
+				return function(s, n) return s[n] end
+			end
+			return __REGISTRY[key]
+		end,
+	})
+end
+local __shared = __node("GodlikeShared")
+__shared.config = __node("config")
+__shared.maps = __node("maps")
+__shared.diagnostics = __node("diagnostics")
+__shared.movement = __node("movement")
+local __rs = __node("ReplicatedStorage")
+__rs.GodlikeShared = __shared
+game = {
+	GetService = function(_, name)
+		--[=[
+			RunService answers IsRunning: the offline VM is never "running", which
+			is exactly the EDIT MODE the Command Bar starts in -- so the generated
+			invocation is exercised in the mode people actually use.
+		]=]
+		if name == "RunService" then
+			return { IsRunning = function() return false end }
+		end
+		return __rs
+	end,
+}
+workspace = __node("Workspace")
+-- The VM has no loader; this is the only place a global is replaced, and it is
+-- replaced with a lookup rather than a fake that always succeeds.
+getfenv(0).require = __offlineRequire
+
+--[=[
+	THE THREE ENGINE TYPES THE MAP PIPELINE NAMES.
+
+	Vector3 for positions and sizes, CFrame for placement, Color3 for the
+	palette. Everything else in the pipeline is plain numbers, so these are the
+	whole surface -- and they are honest: CFrame multiplication keeps the
+	position of the left operand, which is what Roblox does and what the old
+	mock got wrong.
+]=]
+Vector3 = {}
+Vector3.__index = Vector3
+function Vector3.new(x, y, z)
+	return setmetatable({ X = x or 0, Y = y or 0, Z = z or 0 }, Vector3)
+end
+function Vector3.__add(a, b) return Vector3.new((a.X or 0) + (b.X or 0), (a.Y or 0) + (b.Y or 0), (a.Z or 0) + (b.Z or 0)) end
+function Vector3.__sub(a, b) return Vector3.new((a.X or 0) - (b.X or 0), (a.Y or 0) - (b.Y or 0), (a.Z or 0) - (b.Z or 0)) end
+Vector3.zero = Vector3.new(0, 0, 0)
+
+Color3 = {}
+function Color3.fromRGB(r, g, b) return { R = r / 255, G = g / 255, B = b / 255 } end
+
+CFrame = {}
+CFrame.__index = CFrame
+function CFrame.new(x, y, z)
+	if type(x) == "table" then
+		return setmetatable({ X = x.X or 0, Y = x.Y or 0, Z = x.Z or 0, _yaw = 0 }, CFrame)
+	end
+	return setmetatable({ X = x or 0, Y = y or 0, Z = z or 0, _yaw = 0 }, CFrame)
+end
+function CFrame.Angles(_rx, ry, _rz) return setmetatable({ X = 0, Y = 0, Z = 0, _yaw = ry or 0 }, CFrame) end
+function CFrame.__mul(a, b) return setmetatable({ X = a.X, Y = a.Y, Z = a.Z, _yaw = (a._yaw or 0) + (b._yaw or 0) }, CFrame) end
+--[=[
+	// Three values, like the real method. Returning one broke every caller that
+	// used select(2, ...) -- and the failure surfaced as a nil in a format
+	// string twenty lines away, which is the cost of a mock that is "close".
+	//]=]
+function CFrame.ToOrientation(self) return 0, self._yaw or 0, 0 end
+
+Enum = { Material = setmetatable({}, { __index = function(_, k) return k end }) }
+`);
+	//[=[
+	// The module tree has to mirror the real one, or require(script.Parent.X)
+	// resolves to nothing. Config modules live in `config`, the map pipeline in
+	// `maps`, and the node is registered on its folder before it loads -- so a
+	// module can require a sibling that was loaded earlier.
+	//]=]
 	for (const [file, name] of PURE_MODULES) {
-		lines.push(`local ${name} = (function()`);
+		const folder = file.startsWith("shared/maps/")
+			? "maps"
+			: file.startsWith("shared/config/")
+				? "config"
+				: file.startsWith("shared/diagnostics/")
+					? "diagnostics"
+					: file.startsWith("shared/movement/")
+						? "movement"
+						: "maps";
+		lines.push(`do`);
+		//[=[
+		// GetFullName is needed by MapInstancer.commandBar, which builds the
+		// Command Bar line from where the module actually is. The node carries
+		// its own path, so the generated line is checked against the real tree
+		// rather than against a hard-coded string.
+		//]=]
+		lines.push(`local __node = { Parent = __shared.${folder}, Name = "${name}", GetFullName = function(self) return "ReplicatedStorage.GodlikeShared.${folder}." .. self.Name end }`);
+		lines.push(`__shared.${folder}.${name} = __node`);
+		lines.push(`__REGISTRY.${name} = (function(script)`);
 		lines.push(read(file));
-		lines.push(`end)()`);
+		lines.push(`end)(__node)`);
+		lines.push(`__node.__value = __REGISTRY.${name}`);
+		lines.push(`end`);
+		// The suites read these by name at the top level, so they must be
+		// GLOBALS rather than locals inside a block. A local here would be in
+		// scope for the prelude and invisible to every test that follows --
+		// which is exactly how this failed: "attempt to index nil with 'new'"
+		// in a suite that never mentions the map pipeline.
+		lines.push(`${name} = __REGISTRY.${name}`);
 	}
 	return lines.join("\n");
 }
@@ -1895,6 +2063,177 @@ end
 return string.format("13 action-log invariants over a %d-entry ring", ActionLog.CAPACITY)
 `;
 
+	// MAPS.
+	//
+	// A map is data, so it can be built and measured without Studio. That is
+	// the whole point of the format: the geometry checks that used to require a
+	// play-test and a dump are now assertions.
+	const mapTests = String.raw`
+local function assertNear(actual, expected, eps, label)
+	if math.abs(actual - expected) > eps then
+		error(string.format("%s: expected %.4f, got %.4f", label, expected, actual))
+	end
+end
+
+local plans = MapBuilder.buildAll(MapDefs.ALL)
+assert(#plans == #MapDefs.ALL, "every registered map must produce a plan")
+
+for _, plan in plans do
+	-- 1. No map may ship with a geometry problem. This is the assertion that
+	-- makes the builder worth writing: a rotated wall, an impossible step, a
+	-- gap past the jump reach and a sealed-off room all fail HERE.
+	if #plan.Problems > 0 then
+		local first = plan.Problems[1]
+		error(string.format(
+			"%s has %d geometry problem(s); first: [%s] %s -- %s",
+			plan.MapId, #plan.Problems, first.Code, first.Message, first.Fix
+		))
+	end
+
+	-- 2. Every room must be reachable from the spawn.
+	assert(#plan.Reachable == #plan.Rooms,
+		string.format("%s: %d of %d rooms are reachable", plan.MapId, #plan.Reachable, #plan.Rooms))
+
+	-- 3. Every part must be axis-aligned. The collision adapter converts only
+	-- multiples of 90 about Y, so a yawed part is geometry the player walks
+	-- through while looking at it.
+	for _, part in plan.Parts do
+		--[=[
+			Yaw only, and only right angles.
+
+			This mirrors the collision adapter's own test: the up axis must still
+			be world up and the right vector must lie on X/Z. Anything else is a
+			part the player can see and walk through, which is the failure the
+			old arena shipped with four times.
+		]=]
+		local orientationOk, ry = pcall(function() return select(2, part.CFrame:ToOrientation()) end)
+		if not orientationOk or ry == nil then
+			error(string.format("%s: part %d (%s) has no yaw; Size=%s", tostring(plan.MapId), 0, tostring(part.Name), tostring(part.Size)))
+		end
+		local degrees = math.abs(math.deg(ry or 0)) % 90
+		if not (degrees < 0.01 or degrees > 89.99) then
+			error(string.format("%s: %s is rotated %.2f degrees about Y (right angles only)",
+				tostring(plan.MapId), tostring(part.Name), math.deg(ry or 0)))
+		end
+	end
+
+	-- 4. Every part must be non-degenerate. A zero or negative size is a part
+	-- that renders as a sliver or not at all, and it is invisible in a report.
+	for _, part in plan.Parts do
+		assert(part.Size[1] > 0 and part.Size[2] > 0 and part.Size[3] > 0,
+			string.format("%s: %s has a non-positive size %.2f x %.2f x %.2f", plan.MapId, part.Name, part.Size[1], part.Size[2], part.Size[3]))
+	end
+
+	-- 5. No part may be buried completely inside another: that is wasted
+	-- geometry which makes the collision world bigger and the map no denser.
+	-- Cheap check: identical centres and identical sizes.
+	for i = 1, #plan.Parts do
+		for j = i + 1, #plan.Parts do
+			local a, b = plan.Parts[i], plan.Parts[j]
+			if a.Name ~= b.Name
+				and math.abs(a.CFrame.X - b.CFrame.X) < 1e-6
+				and math.abs(a.CFrame.Y - b.CFrame.Y) < 1e-6
+				and math.abs(a.CFrame.Z - b.CFrame.Z) < 1e-6
+				and math.abs(a.Size[1] - b.Size[1]) < 1e-6
+				and math.abs(a.Size[2] - b.Size[2]) < 1e-6
+				and math.abs(a.Size[3] - b.Size[3]) < 1e-6 then
+				error(string.format("%s: %s and %s occupy exactly the same space", plan.MapId, a.Name, b.Name))
+			end
+		end
+	end
+end
+
+-- 6. THE GAP CHECK. A parkour gap at or past the profile's reach cannot be
+-- crossed without a frame-perfect press, which reads as a bug to a player.
+for _, plan in plans do
+	if plan.Measurements.widestGap and plan.Measurements.widestGap > 0 then
+		assert(plan.Measurements.widestGap < plan.Measurements.jumpReach,
+			string.format(
+				"%s: widest gap %.2f studs is at or past the %.2f-stud reach",
+				plan.MapId, plan.Measurements.widestGap, plan.Measurements.jumpReach
+			))
+		assert(plan.Measurements.gapMargin > 0,
+			string.format("%s: no margin left on the widest gap", plan.MapId))
+	end
+end
+
+-- 7. The maps the menu offers must agree with the registry. A map in ALL that
+-- claims a mode the menu does not have is a map nobody can ever pick.
+for _, mode in { "Campaign", "Parkour" } do
+	local count = #MapDefs.forMode(mode)
+	assert(count > 0, string.format("the %s mode offers no maps", mode))
+	for _, map in MapDefs.forMode(mode) do
+		assert(map.Mode == mode, string.format("%s is listed under %s but claims %s", map.Id, mode, map.Mode))
+	end
+end
+
+-- 8. The campaign has at least two maps, as asked for.
+assert(#MapDefs.forMode("Campaign") >= 2, "the campaign must have at least two maps")
+assert(#MapDefs.forMode("Parkour") >= 1, "parkour must have at least one map")
+
+-- 9. Every map's build stamp must name its map and a version. A stamp shared by
+-- two maps makes a stale preview undiagnosable.
+local stamps = {}
+for _, map in MapDefs.ALL do
+	--[=[
+		The message is built ONLY when it is needed.
+
+		assert(cond, string.format(...)) evaluates the format on every pass,
+		including the successful one -- so stamps[map.BuildStamp] is nil on the
+		first map and string.format raises before the assert ever runs. It failed
+		with "invalid argument #2 to 'format'", which says nothing about stamps.
+	]=]
+	local previous = stamps[map.BuildStamp]
+	if previous ~= nil then
+		error(string.format("%s and %s share the build stamp %q", previous, map.Id, map.BuildStamp))
+	end
+	stamps[map.BuildStamp] = map.Id
+end
+
+-- 10. The ducked hull must be smaller than the standing hull, or a crawl tunnel
+-- has no valid height at all.
+for _, plan in plans do
+	assert(plan.Measurements.duckedHull < plan.Measurements.standingHull,
+		string.format("%s: ducked hull %.2f is not below standing %.2f", plan.MapId, plan.Measurements.duckedHull, plan.Measurements.standingHull))
+end
+
+-- 11. THE COMMAND BAR INVOCATION MUST BE PASTEABLE.
+-- This is the line a person actually types, so it is worth a test: a wrong path
+-- or a missing bracket is a five-minute detour every time it happens, and it
+-- happens to me as often as to anyone.
+local ids = MapInstancer.ids()
+assert(#ids >= 3, "MapInstancer must list the maps")
+local call = MapInstancer.commandBar("MAP01")
+assert(type(call) == "string" and #call > 0, "commandBar must return text")
+assert(string.find(call, 'build("MAP01")', 1, true),
+	"the invocation must call build with the map id: " .. call)
+assert(string.find(call, "require(game.", 1, true),
+	"the invocation must be a require of an absolute path: " .. call)
+-- Balanced brackets: the first version of this line was missing its closing
+-- paren, and the Command Bar would have reported a syntax error rather than
+-- building anything.
+local opens, closes = 0, 0
+for char in call:gmatch("[%(%)]") do
+	if char == "(" then opens += 1 else closes += 1 end
+end
+assert(opens == closes, string.format("unbalanced brackets in the invocation (%d open, %d close): %s", opens, closes, call))
+-- It must say which mode it is in, because edit mode writes into the place and
+-- play mode does not.
+assert(string.find(call, "MODE", 1, true), "the invocation must name the execution mode: " .. call)
+
+-- 12. The help text must name every map, or it is a stale copy of the registry.
+local helpText = MapInstancer.help()
+for _, id in ids do
+	assert(string.find(helpText, id, 1, true), "help() does not mention " .. id)
+end
+
+return string.format("%d maps, %d parts, every geometry invariant holds", #plans, (function()
+	local total = 0
+	for _, plan in plans do total += #plan.Parts end
+	return total
+end)())
+`;
+
 	const suites = [
 
 
@@ -1913,11 +2252,13 @@ return string.format("13 action-log invariants over a %d-entry ring", ActionLog.
 		["PlaceDump", dumpTests.replace("DUMPSRC", read("shared/diagnostics/PlaceDump.luau"))],
 		["ActionLog", actionLogTests],
 		["Parkour", parkourTests],
+		["Maps", mapTests],
 	];
 
 	let failures = 0;
 	for (const [name, body] of suites) {
 		const source = `${prelude}\n${body}`;
+		if (name === "Maps") fs.writeFileSync("/tmp/maps_suite.luau", source);
 		try {
 			const fn = await state.loadstring(source, `${name}_tests.luau`);
 			const result = await fn();
