@@ -276,8 +276,26 @@ local function environmentSection(): { string }
 		lines[#lines + 1] = string.format("  %-26s %s", label, tostring(value))
 	end
 
-	add("Workspace.Gravity", workspace.Gravity)
-	add("Workspace.Gravity (engine units)", workspace.Gravity * 13.2)
+	--[=[
+		Read everything tolerantly, one property at a time.
+
+		`Lighting.Technology` is restricted to RobloxScript and THROWS when this
+		module reads it from a normal client script. Because the whole section
+		was collected in one pcall, that single refusal erased the other eight
+		lines -- including the gravity, which is the first thing anyone checks.
+		A dump must degrade field by field, never section by section.
+	]=]
+	local function safe(label: string, read: () -> any)
+		local ok, value = pcall(read)
+		add(label, if ok then tostring(value) else "(restricted)")
+	end
+
+	safe("Workspace.Gravity", function()
+		return workspace.Gravity
+	end)
+	safe("Workspace.Gravity (engine units)", function()
+		return workspace.Gravity * 13.2
+	end)
 	local stepOk, stepping = pcall(function()
 		return (workspace :: any).PhysicsSteppingMethod
 	end)
@@ -285,18 +303,23 @@ local function environmentSection(): { string }
 		"PhysicsSteppingMethod",
 		if stepOk then tostring(stepping) else "not available in this build"
 	)
-	pcall(function()
-		add("StreamingEnabled", tostring(workspace.StreamingEnabled))
+	safe("StreamingEnabled", function()
+		return workspace.StreamingEnabled
 	end)
-	pcall(function()
-		add("FallenPartsDestroyHeight", tostring(workspace.FallenPartsDestroyHeight))
+	safe("FallenPartsDestroyHeight", function()
+		return workspace.FallenPartsDestroyHeight
 	end)
-	add("workspace descendants", #workspace:GetDescendants())
-	add("ReplicatedStorage descendants", #game:GetService("ReplicatedStorage"):GetDescendants())
-	add("Lighting.Technology", tostring(game:GetService("Lighting").Technology))
-	pcall(function()
-		local sound = game:GetService("SoundService")
-		add("SoundService.RespectFilteringEnabled", tostring(sound.RespectFilteringEnabled))
+	safe("workspace descendants", function()
+		return #workspace:GetDescendants()
+	end)
+	safe("ReplicatedStorage descendants", function()
+		return #game:GetService("ReplicatedStorage"):GetDescendants()
+	end)
+	safe("Lighting.Technology", function()
+		return game:GetService("Lighting").Technology
+	end)
+	safe("SoundService.RespectFilteringEnabled", function()
+		return game:GetService("SoundService").RespectFilteringEnabled
 	end)
 	return lines
 end
@@ -625,6 +648,33 @@ local function movementSection(context: any): { string }
 	add("feet offset (studs)", tostring(diag.feetOffset))
 	add("view offset (studs)", tostring(diag.viewOffsetStuds))
 
+	--[=[
+		THE RECONCILIATION. This is the line that was missing.
+
+		The engine keeps its own origin; the visible part is moved separately, by
+		code that copies the engine state. When those two disagree, everything
+		downstream looks wrong in a different way depending on which one each
+		check happens to read: the eye looks too high, the body looks sunk, the
+		ground trace looks broken. Printing both numbers and the DIFFERENCE makes
+		the disagreement itself the finding, instead of leaving it to be inferred
+		across three sections.
+
+		A non-zero delta means the body part is not on the hull: positive means
+		the part sits ABOVE the engine origin.
+	]=]
+	local root = context.Character and context.Character:FindFirstChild("HumanoidRootPart")
+	if diag.engine and root and root:IsA("BasePart") then
+		local engineY = diag.engine.originStuds.Y
+		local partY = root.Position.Y
+		local delta = partY - engineY
+		add("engine origin Y (studs)", string.format("%.4f", engineY))
+		add("body part Y (studs)", string.format("%.4f", partY))
+		add(
+			"DELTA part - engine",
+			string.format("%+.4f studs (%+.2f units)%s", delta, delta * 13.2, if math.abs(delta) > 0.02 then "  <-- MISMATCH" else "  ok")
+		)
+	end
+
 	lines[#lines + 1] = "  -- collision world"
 	if diag.world then
 		add("boxes", tostring(diag.world.boxes))
@@ -722,6 +772,15 @@ end
 	Nothing here throws: a section that fails becomes a one-line section saying
 	so, and the rest still runs.
 ]=]
+--[=[
+	Exposed for the offline suite. The environment section is the one that
+	silently lost most of its output to a single restricted property, and that
+	regression is worth a test that fails before a play-test has to discover it.
+]=]
+function PlaceDump.collectEnvironmentForTest(): { string }
+	return environmentSection()
+end
+
 function PlaceDump.collect(context: any): { { title: string, lines: { string } } }
 	local sections = {}
 	local function section(title: string, produce: () -> { string })

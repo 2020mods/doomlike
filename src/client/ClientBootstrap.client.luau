@@ -305,6 +305,9 @@ end
 ]=]
 local diagnosticsContext = {
 	Movement = movementController,
+	-- The dump reconciles the engine origin against this part's position. It
+	-- only needs the model, so it cannot fail because of a controller state.
+	Character = character,
 }
 local function runDump(reason: string)
 	if not PlaceDump then
