@@ -1201,6 +1201,60 @@ do
 	assertNear(floating[3], 100, 1e-6, "a hull with no floor below must not be moved")
 end
 
+-- 6d-2. THE SPAWN PLATE. This is the "it teleports me up when I move" bug.
+--
+-- Roblox spawns the R6 root at 3.68 studs over a plate whose top is at 1.00,
+-- so the standing hull (36 units = 2.7273 studs half-height) starts 2.9 units
+-- INSIDE the plate. The old settleToGround saw a start-solid down-trace, gave
+-- up, and returned the point unchanged. Nothing moved while the player stood
+-- still, because with no input PM_WalkMove never runs -- but the first
+-- movement command resolved the whole penetration in ONE 10 ms step and threw
+-- the body up by 0.2196 studs, instantly, with vz still 0. Players report
+-- exactly that as a teleport.
+--
+-- The fix mirrors PM_UnDuck's unstick that already exists for crouching: walk
+-- the hull up until it fits, then settle back down onto the surface.
+do
+	-- The real arena: floor top at 0, spawn plate 8x1x8 with its top at 1.0.
+	local plateTop = 1.0
+	local function arenaBox(id, sx, sy, sz, px, py, pz)
+		return {
+			id = id,
+			mins = { (px - sx / 2) * 13.2, (pz - sz / 2) * 13.2, (py - sy / 2) * 13.2 },
+			maxs = { (px + sx / 2) * 13.2, (pz + sz / 2) * 13.2, (py + sy / 2) * 13.2 },
+		}
+	end
+	local arena = CollisionWorld.new({
+		arenaBox(1, 180, 2, 180, 0, -1, 0),
+		arenaBox(2, 8, 1, 8, 0, 0.5, 10),
+	})
+
+	-- The R6 root at its spawn height, already inside the plate by 2.9 units.
+	local embedded = { 0, 10 * 13.2, 3.68 * 13.2 }
+	assert(not CollisionWorld.hullFits(arena, embedded, GoldSrcPlayerMove.STAND_HULL), "the test start must really be embedded")
+
+	local fixed = GoldSrcPlayerMove.settleToGround(arena, embedded, GoldSrcPlayerMove.STAND_HULL, 200)
+	local feetStuds = (fixed[3] - 36) / 13.2
+	assertNear(feetStuds, plateTop, 0.02, "settling must put the soles ON the plate, not inside it")
+
+	-- And the property that actually matters: a movement step must not change
+	-- the vertical position at all when the player is already standing on it.
+	local st = GoldSrcMovement.newState(0, 0, 0, false)
+	st.ox, st.oy, st.oz = fixed[1], fixed[2], fixed[3]
+	st.onGround = true
+	local before = st.oz
+	for _ = 1, 10 do
+		st = GoldSrcPlayerMove.step(
+			arena,
+			st,
+			{ forward = 400, side = 0, yaw = 0, jump = false, duck = false },
+			vars,
+			0.01
+		).state
+	end
+	assertNear(st.oz, before, 1e-6, "walking must not move the body vertically on flat ground")
+end
+
 -- 6f. The PROFILE must produce the same jump as the CS 1.6 reference.
 --
 -- Test 3 below asserts a 45-unit apex, but it runs on defaultVars(), which
