@@ -527,6 +527,99 @@ check(
 	);
 }
 
+// The action log must be wired into the controller AND printed by the dump.
+//
+// A log that is recorded but never printed is the same as no log: the whole
+// point of it is to reach the report, and that link is a single field in
+// GetDiagnostics plus a single section in the dump. Both are one-line
+// regressions that no offline test can see, because they are Roblox-side.
+{
+	const controller = fs.readFileSync(
+		path.join(SRC, "client", "movement", "GoldSrcController.luau"),
+		"utf8",
+	);
+	check(
+		controller.includes('require') && controller.includes('"ActionLog"'),
+		"the controller requires the action log",
+		"without it nothing records what the player did",
+	);
+	check(
+		controller.includes("NoteJump") && controller.includes("NoteLand"),
+		"the controller records jumps and landings",
+		"these are the two events every play-test report asks about",
+	);
+	check(
+		controller.includes("NoteLook"),
+		"the controller records mouse movement",
+		"reconstructing a camera bug needs the look input, not just the yaw",
+	);
+	check(
+		controller.includes("actions ="),
+		"the action log reaches GetDiagnostics",
+		"a log that never leaves the controller is invisible in the dump",
+	);
+	const dump = fs.readFileSync(path.join(SRC, "shared", "diagnostics", "PlaceDump.luau"), "utf8");
+	check(
+		dump.includes('section("ACTIONS"'),
+		"the dump prints an ACTIONS section",
+		"the log has to appear in the report to be worth recording",
+	);
+	check(
+		dump.includes("actionsSection"),
+		"the ACTIONS section has a body",
+		"an empty section would print a header and no entries",
+	);
+	check(
+		controller.includes("SetActionSummaryCallback"),
+		"the controller exposes a summary callback",
+		"the summary has to leave the controller to be visible",
+	);
+	const bootstrap = fs.readFileSync(path.join(SRC, "client", "ClientBootstrap.client.luau"), "utf8");
+	check(
+		bootstrap.includes("[godlike act]"),
+		"the summary is printed with a fixed short tag",
+		"a stable tag is what makes the Output filter useful",
+	);
+	check(
+		bootstrap.includes("SetActionSummaryCallback"),
+		"the bootstrap wires the summary up",
+		"without the wiring the log is recorded and never seen",
+	);
+	const log = fs.readFileSync(path.join(SRC, "shared", "diagnostics", "ActionLog.luau"), "utf8");
+	check(
+		log.includes("TakeSummary") && log.includes("_summaryEveryTicks"),
+		"the action log emits on a window, not per action",
+		"printing per action is the console spam this exists to avoid",
+	);
+	check(
+		log.includes("didSomething"),
+		"an idle window emits nothing",
+		"a player standing still must not fill the Output",
+	);
+	// Block comments span many lines, so a line-by-line filter cannot tell a
+	// mention from a call. Remove the block comments first, then look.
+	const logCode = log
+		.replace(/--\[=\[[\s\S]*?\]=]/g, "")
+		.split("\n")
+		.filter((line) => !line.trim().startsWith("--"))
+		.join("\n");
+	check(
+		!/\bprint\s*\(/.test(logCode),
+		"the action log never prints by itself",
+		"a module that prints cannot be tested for silence; the caller decides",
+	);
+	check(
+		/ActionLog\.__index = ActionLog/.test(log),
+		"the action log sets __index on itself",
+		"without it every method call fails at runtime and the compiler stays silent",
+	);
+	check(
+		log.includes("CAPACITY"),
+		"the action log is a bounded ring",
+		"an unbounded log across a multi-hour session is a memory leak",
+	);
+}
+
 const total = checksRun;
 console.log(`\nChecked ${total} structural invariants.`);
 if (failures > 0) {

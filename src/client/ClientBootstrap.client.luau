@@ -221,6 +221,22 @@ movementController:SetStateCallback(function(horizontalSpeed: number, isGrounded
 	cameraController:SetMovementState(horizontalSpeed, isGrounded)
 end)
 
+--[=[
+	ONE LINE PER WINDOW, NOT ONE PER ACTION.
+
+	Roblox's optimisation guide: printing is slow, `print()` costs memory, and
+	a stream of it hurts lower-end devices. So the movement log is silent by
+	design and reports a summary at most once every ten seconds -- and only
+	when something actually happened in that window.
+
+	The tag is fixed and short so the Output filter can find or hide it in one
+	click. Kept to a single `print` per call: a summary split across lines
+	would defeat the purpose.
+]=]
+movementController:SetActionSummaryCallback(function(summary: string)
+	print(string.format("[godlike act] %s", summary))
+end)
+
 local debugHud = if MovementDebugHud
 	then MovementDebugHud.new(function()
 		local telemetry = movementController:GetTelemetry()

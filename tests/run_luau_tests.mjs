@@ -40,6 +40,7 @@ const PURE_MODULES = [
 	["shared/data/LevelData_MAP01.luau", "LevelData_MAP01"],
 	["shared/data/LevelData_MAP02.luau", "LevelData_MAP02"],
 	["shared/config/UiConfig.luau", "UiConfig"],
+	["shared/diagnostics/ActionLog.luau", "ActionLog"],
 ];
 
 function buildPrelude() {
@@ -1631,6 +1632,165 @@ assert(blob:find("(restricted)", 1, true), "the refused property is not reported
 return string.format("%d environment lines survive a restricted property", #lines)
 `
 
+	// ACTION LOG.
+//
+// The dump's other sections are a snapshot: they cannot tell a player who stood
+// still from one who ran, jumped and landed. This suite pins the log that can,
+// because its whole point is to be read days later by someone who was not there.
+const actionLogTests = `
+local function near(a, b, eps, what)
+	if math.abs(a - b) > (eps or 1e-6) then
+		error(string.format("%s: expected %.4f, got %.4f", what, b, a))
+	end
+end
+
+-- 1. The metatable must expose the methods. This is the bug that was caught
+-- while writing the module: without __index every call fails at runtime and
+-- the compiler says nothing.
+do
+	local log = ActionLog.new()
+	assert(type(log.AdvanceTick) == "function", "AdvanceTick is not reachable from an instance")
+	assert(type(log.NoteJump) == "function", "NoteJump is not reachable from an instance")
+	assert(type(log.Entries) == "function", "Entries is not reachable from an instance")
+end
+
+-- 2. Ticks advance, entries carry the tick they happened on.
+do
+	local log = ActionLog.new()
+	for _ = 1, 25 do log:AdvanceTick() end
+	log:Note({ 0, 0, 0 }, { 0, 1, 10 }, "marker")
+	local e = log:Entries()[1]
+	near(e.tick, 25, 0, "the entry must be stamped with the current tick")
+	near(e.pos[2], 1, 0, "the entry must carry its position")
+end
+
+-- 3. Only EDGES of a key are recorded. Holding W for a hundred frames is one
+-- fact, and a hundred copies of it would flush the ring.
+do
+	local log = ActionLog.new()
+	local P = { 0, 1, 10 }
+	log:NoteInput(1, 0, false, false, P)
+	log:NoteInput(1, 0, false, false, P)
+	log:NoteInput(1, 0, false, false, P)
+	near(#log:Entries(), 1, 0, "holding a key must produce exactly one entry")
+	log:NoteInput(0, 0, false, false, P)
+	near(#log:Entries(), 2, 0, "releasing it must produce a second")
+end
+
+-- 4. A jump records the impulse the ENGINE applied, not a constant.
+do
+	local log = ActionLog.new()
+	log:NoteJump({ 0, 1, 10 }, 199.5, 250.0, false)
+	assert(
+		string.find(log:Entries()[1].text, "199.50", 1, true),
+		"the jump entry must report the impulse it was given"
+	)
+end
+
+-- 5. A landing derives the fall distance from the take-off height. The first
+-- version took it as an argument and every landing printed "fell 0.00".
+do
+	local log = ActionLog.new()
+	for _ = 1, 10 do log:AdvanceTick() end
+	log:NoteJump({ 0, 6.0, 10 }, 268.3282, 0, false)
+	for _ = 1, 60 do log:AdvanceTick() end
+	log:NoteLand({ 0, 1.0, 10 }, 0)
+	local e = log:Entries()[#log:Entries()]
+	assert(string.find(e.text, "fell 5.00", 1, true), "landing must report the real fall: " .. e.text)
+	near(e.data.airTicks, 60, 0, "landing must report the air time")
+end
+
+-- 6. The ring drops the OLDEST entries and keeps the newest, in order.
+do
+	local log = ActionLog.new()
+	local total = ActionLog.CAPACITY + 25
+	for i = 1, total do
+		log:AdvanceTick()
+		log:Note({ 0, 0, 0 }, { 0, 0, i }, "e" .. tostring(i))
+	end
+	local entries = log:Entries()
+	near(#entries, ActionLog.CAPACITY, 0, "the ring must hold exactly its capacity")
+	near(log:Dropped(), 25, 0, "it must report what fell off")
+	near(entries[1].pos[3], 26, 0, "the oldest surviving entry must be 26")
+	near(entries[#entries].pos[3], total, 0, "the newest entry must be the last one written")
+end
+
+-- 7. AN IDLE WINDOW PRINTS NOTHING. This is the whole point of windowing:
+-- a player standing in a menu for a minute must not produce six lines.
+do
+	local log = ActionLog.new()
+	local printed = 0
+	for i = 1, 3000 do
+		log:AdvanceTick()
+		if i % 10 == 0 then
+			log:NotePosition({ 500, 1, 10 }, 0, true, 10)
+		end
+		if log:TakeSummary() then
+			printed += 1
+		end
+	end
+	near(printed, 0, 0, "30 idle seconds must print nothing at all")
+end
+
+-- 8. A BUSY window prints ONCE per window, not once per action.
+do
+	local log = ActionLog.new()
+	local printed = 0
+	local summaries = {}
+	for i = 1, 1000 do
+		log:AdvanceTick()
+		log:NotePosition({ i * 0.189, 1, 10 }, 18.9, true, 10)
+		if i % 100 == 0 then
+			log:NoteInput(1, 0, true, false, { i * 0.189, 1, 10 })
+			log:NoteJump({ i * 0.189, 1, 10 }, 268.3282, 250.0, false)
+		end
+		local text = log:TakeSummary()
+		if text then
+			printed += 1
+			summaries[#summaries + 1] = text
+		end
+	end
+	near(printed, 1, 0, "ten busy seconds must print exactly one line")
+	local text = summaries[1] or ""
+	assert(string.find(text, "10s", 1, true), "the summary must state its window: " .. text)
+	assert(string.find(text, "jump", 1, true), "the summary must count the jumps: " .. text)
+	assert(string.find(text, "moved", 1, true), "the summary must report the distance: " .. text)
+end
+
+-- 9. The distance in the window is the distance TRAVELLED IN IT.
+-- 10 s at 18.9 studs/s is 189 studs; a run that happened before the window
+-- must not be counted again, which the first implementation did.
+do
+	local log = ActionLog.new()
+	local travelled = 0
+	local x = 0
+	for i = 1, 1000 do
+		log:AdvanceTick()
+		x += 0.189
+		travelled = x
+		log:NotePosition({ x, 1, 10 }, 18.9, true, 10)
+	end
+	local text = log:TakeSummary() or ""
+	local reported = tonumber(string.match(text, "moved (%d+) studs") or "0")
+	near(reported, math.floor(travelled), 1, "the window must report the distance it actually covered")
+end
+
+-- 10. Nothing is lost: the summary is a digest, the ring keeps the detail.
+do
+	local log = ActionLog.new()
+	for i = 1, 1000 do
+		log:AdvanceTick()
+		log:Note({ 0, 0, 0 }, { 0, 0, i }, "detail" .. tostring(i))
+	end
+	local entries = #log:Entries()
+	assert(entries > 0, "the ring must still hold the individual entries after a summary")
+	log:TakeSummary()
+	near(#log:Entries(), entries, 0, "summarising must not clear the ring")
+end
+
+return string.format("9 action-log invariants over a %d-entry ring", ActionLog.CAPACITY)
+`;
+
 	const suites = [
 
 
@@ -1647,6 +1807,7 @@ return string.format("%d environment lines survive a restricted property", #line
 		["UiConfig", uiTests.replaceAll("PICKUP_DATA", "PickupData")],
 		["GoldSrcMovement", goldSrcTests],
 		["PlaceDump", dumpTests.replace("DUMPSRC", read("shared/diagnostics/PlaceDump.luau"))],
+		["ActionLog", actionLogTests],
 		["Parkour", parkourTests],
 	];
 

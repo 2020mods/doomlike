@@ -553,6 +553,79 @@ local function scriptsSection(): { string }
 	return lines
 end
 
+--[=[
+	WHAT THE PLAYER DID, in order.
+
+	Every other section is a SNAPSHOT and cannot distinguish a player who stood
+	still from one who ran, jumped and landed a second earlier. This is the only
+	section that can answer "why am I here", which is the question every
+	play-test report actually asks.
+
+	Printed oldest first, with the tick, so a jump can be matched against the
+	landing that followed it. Positions are in studs because that is what the
+	reporter sees on screen; map units are for the engine.
+]=]
+local function actionsSection(context: any): { string }
+	local lines = {}
+	local diag = context and context.movementDiagnostics
+	local actions = diag and diag.actions
+	if not actions then
+		lines[#lines + 1] = "(no action log; the controller is not attached)"
+		return lines
+	end
+
+	local entries = actions.entries or {}
+	lines[#lines + 1] = string.format(
+		"tick %d   entries %d   dropped %d (ring holds %d)",
+		actions.tick or 0,
+		#entries,
+		actions.dropped or 0,
+		512
+	)
+	--[=[
+		Say HOW the log reaches Output, not just what it holds.
+
+		The log prints one summary line per window and nothing per action, so a
+		reader who expects a line per jump will think it is broken. Stating the
+		cadence here answers that before the question is asked.
+	]=]
+	lines[#lines + 1] = "prints one summary line per window; idle windows print nothing"
+	if #entries == 0 then
+		lines[#lines + 1] = "(nothing recorded yet: no input, no movement)"
+		return lines
+	end
+
+	--[=[
+		Show the TAIL, not the head.
+
+		The ring drops the oldest entries first, so the last few seconds are the
+		part that matters when someone reports "I pressed space and it did not
+		jump". A 60-entry window is roughly the last two seconds of play at 100
+		Hz with input changes in it.
+	]=]
+	local limit = 60
+	local first = 1
+	if #entries > limit then
+		first = #entries - limit + 1
+		lines[#lines + 1] = string.format("(showing the last %d of %d)", limit, #entries)
+	end
+
+	for i = first, #entries do
+		local e = entries[i]
+		local pos = e.pos or { 0, 0, 0 }
+		lines[#lines + 1] = string.format(
+			"  %6d  %-5s  (%.1f, %.1f, %.1f)  %s",
+			e.tick or 0,
+			tostring(e.kind),
+			pos[1] or 0,
+			pos[2] or 0,
+			pos[3] or 0,
+			tostring(e.text)
+		)
+	end
+	return lines
+end
+
 local function inputSection(context: any): { string }
 	local lines = {}
 	local pressed = {}
@@ -905,6 +978,9 @@ function PlaceDump.collect(context: any): { { title: string, lines: { string } }
 	section("SCREEN", screenSection)
 	section("MOVEMENT", function()
 		return movementSection(context)
+	end)
+	section("ACTIONS", function()
+		return actionsSection(context)
 	end)
 	section("INPUT", function()
 		return inputSection(context)
