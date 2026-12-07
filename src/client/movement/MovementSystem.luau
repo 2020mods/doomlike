@@ -633,8 +633,24 @@ function MovementSystem.TeleportTo(self: InternalMovementController, target: Vec
 	local studsPerUnit = ScaleConfig.StudsPerMapUnit
 	local mapUnits = Vector3.new(target.X / studsPerUnit, target.Z / studsPerUnit, target.Y / studsPerUnit)
 
+	--[=[
+		newState TAKES VELOCITIES, NOT A POSITION.
+
+		This is the second bug in the same function, and it produced the first
+		one's worth of damage: `newState(vx, vy, vz, onGround)` builds a state
+		whose `ox/oy/oz` are NIL, because position is assigned afterwards by
+		the caller (AttachCharacter does exactly that, three lines after it
+		calls this). Passing the destination as if it were a velocity left the
+		position nil, and the first step died in CollisionWorld's `sub3` with
+		"attempt to perform arithmetic (sub) on nil" -- which the controller
+		then reported as "movement step FAILED and is now disabled".
+
+		So: zero velocity, then the position, in that order.
+	]=]
 	local wasGrounded = self._engineState ~= nil and self._engineState.onGround
-	self._engineState = GoldSrcMovement.newState(mapUnits.X, mapUnits.Z, mapUnits.Y, wasGrounded)
+	local fresh = GoldSrcMovement.newState(0, 0, 0, wasGrounded)
+	fresh.ox, fresh.oy, fresh.oz = mapUnits.X, mapUnits.Y, mapUnits.Z
+	self._engineState = fresh
 	self._accumulator = 0
 	self._vx, self._vz = 0, 0
 	self._airborne = false
