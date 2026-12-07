@@ -470,7 +470,7 @@ local function runSelfCheck()
 	if root and root:IsA("BasePart") and root:GetAttribute("GodlikeBody") then
 		pass(
 			string.format(
-				"body is ONE part: %.2f x %.2f x %.2f studs, CanCollide = %s",
+				"body is ONE anchored part: %.2f x %.2f x %.2f studs, CanCollide = %s",
 				root.Size.X,
 				root.Size.Y,
 				root.Size.Z,
@@ -491,16 +491,26 @@ local function runSelfCheck()
 				)
 			end
 		end
-		if not root.CanCollide then
+		--[=[
+			Anchored is REQUIRED, not a fault.
+
+			An unanchored body is integrated by the Roblox solver at 240 Hz
+			beside our 100 Hz writes, and when it starts inside geometry the
+			solver resolves that overlap with an upward impulse. That is the
+			"it throws me high into the air the moment I move" report. World
+			collision is decided by GoldSrcPlayerMove, so the part does not
+			need to be solid for the player to be blocked by walls.
+		]=]
+		if not root.Anchored then
 			fail(
-				"the body does NOT collide",
-				"you will walk through walls; the body was created non-colliding -- this is a code bug, send the Output"
+				"the body is NOT anchored",
+				"Roblox physics would integrate it beside the controller and launch you out of the floor -- this is a code bug, send the Output"
 			)
 		end
-		if root.Anchored then
+		if root.CanCollide then
 			fail(
-				"the body is ANCHORED",
-				"you will not move at all; the body must be unanchored -- this is a code bug, send the Output"
+				"the body CAN collide",
+				"an unanchored or solid body makes the Roblox solver resolve contacts we already resolve ourselves; CanCollide must be off -- this is a code bug, send the Output"
 			)
 		end
 	else

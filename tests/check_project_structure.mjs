@@ -456,6 +456,41 @@ check(
 	[...missingTelemetry].join(", "),
 );
 
+// The one-part body must be ANCHORED and non-colliding.
+//
+// This is the bug that took three play-tests to find: an unanchored part is
+// integrated by the Roblox solver at 240 Hz beside our 100 Hz controller
+// writes, and when it starts inside geometry the solver resolves the overlap
+// with an upward impulse. Players report it as "it throws me into the air the
+// moment I move". `Humanoid.EvaluateStateMachine = false` does NOT stop the
+// solver; anchoring does. Anyone "fixing" this back to unanchored will
+// reintroduce the launch, so the source is pinned here.
+{
+	const bodyPath = path.join(SRC, "client", "movement", "SinglePartBody.luau");
+	const bodySource = fs.readFileSync(bodyPath, "utf8");
+	check(
+		/\bbody\.Anchored\s*=\s*true\b/.test(bodySource),
+		"the one-part body is anchored (Roblox must not integrate it)",
+		"SinglePartBody must set body.Anchored = true, or the solver launches the player",
+	);
+	check(
+		!/\bbody\.Anchored\s*=\s*false\b/.test(bodySource),
+		"the one-part body is never unanchored",
+		"SinglePartBody sets body.Anchored = false somewhere",
+	);
+	check(
+		/\bbody\.CanCollide\s*=\s*false\b/.test(bodySource),
+		"the one-part body does not collide in the Roblox solver",
+		"world collision is resolved by GoldSrcPlayerMove, not by the engine",
+	);
+	const selfCheckSource = fs.readFileSync(path.join(SRC, "client", "ClientBootstrap.client.luau"), "utf8");
+	check(
+		selfCheckSource.includes("the body is NOT anchored"),
+		"the self-check faults an unanchored body",
+		"the runtime check must agree with the source, or a play-test reports a false fault",
+	);
+}
+
 const total = checksRun;
 console.log(`\nChecked ${total} structural invariants.`);
 if (failures > 0) {

@@ -689,9 +689,18 @@ function GoldSrcController._simulateStep(
 	local worldY = state.oz * studsPerUnit
 
 	rootPart.CFrame = CFrame.new(Vector3.new(worldX, worldY, worldZ)) * CFrame.Angles(0, yaw, 0)
+	--[=[
+		Velocity is NOT written here any more, and that is deliberate.
+
+		The body is anchored (see SinglePartBody), so the solver never integrates
+		it and a velocity vector on it is inert -- it would look like it drives
+		the body while doing nothing at all, which is the kind of lie that costs
+		a play-test to disprove. The engine's own velocity lives in
+		`self._engineState` and reaches the HUD through telemetry. If the body
+		ever has to become unanchored again (a ragdoll, a vehicle seat), the
+		velocity write has to come back WITH the unanchoring, together.
+	]=]
 	rootPart.AssemblyAngularVelocity = Vector3.zero
-	rootPart.AssemblyLinearVelocity =
-		Vector3.new(state.vx * studsPerUnit, state.vz * studsPerUnit, state.vy * studsPerUnit)
 
 	local collider = self._bodyCollider
 	if collider then
