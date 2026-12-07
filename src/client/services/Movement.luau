@@ -95,8 +95,20 @@ function Movement.setProfile(id: string): boolean
 	if not controller then
 		return false
 	end
+	--[=[
+		A NO-OP IS NOT AN EVENT.
+
+		The settings screen applies every value at startup, so this is called
+		with whatever the player already has. Printing "mode -> CS_PARKOUR" on
+		a boot where nothing changed reads as a profile switch in the log, and
+		the log is what we read when a switch is suspected.
+	]=]
+	local before = controller:GetProfileId()
 	if not controller:SetProfile(id) then
 		return false
+	end
+	if before == id then
+		return true
 	end
 	local telemetry = controller:GetTelemetry()
 	print(string.format("[godlike] mode -> %s (%.0f Hz model)", telemetry.ProfileId, telemetry.SimulationHz))

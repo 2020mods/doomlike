@@ -648,9 +648,7 @@ function MovementSystem.TeleportTo(self: InternalMovementController, target: Vec
 		So: zero velocity, then the position, in that order.
 	]=]
 	local wasGrounded = self._engineState ~= nil and self._engineState.onGround
-	local fresh = GoldSrcMovement.newState(0, 0, 0, wasGrounded)
-	fresh.ox, fresh.oy, fresh.oz = mapUnits.X, mapUnits.Y, mapUnits.Z
-	self._engineState = fresh
+	self._engineState = GoldSrcMovement.atPosition(mapUnits.X, mapUnits.Y, mapUnits.Z, wasGrounded)
 	self._accumulator = 0
 	self._vx, self._vz = 0, 0
 	self._airborne = false
@@ -1223,11 +1221,25 @@ function MovementSystem._setProfileInternal(
 )
 	self._profile = profile
 	self._moveVars = MovementProfiles.toMoveVars(profile)
-	-- A profile swap mid-run changes hull, jump and friction, so the engine
-	-- state must not carry a half-finished duck or a stale fatigue timer into
-	-- the new rules.
+	--[=[
+		A PROFILE SWAP KEEPS WHERE THE BODY IS.
+
+		A new profile changes hull, jump and friction, so the engine state must
+		not carry a half-finished duck or a stale fatigue timer into the new
+		rules. It must carry the POSITION, though, and this line used to throw
+		it away: `newState` does not place the body, so the state arrived with
+		ox/oy/oz nil, and the next stream refresh called `hullFits` on it and
+		crashed in `sub3`.
+
+		That is how changing the movement profile in the settings screen
+		disabled movement for the rest of the session. The fix is `atPosition`,
+		which cannot forget.
+	]=]
 	local wasGrounded = self._engineState ~= nil and self._engineState.onGround
-	self._engineState = GoldSrcMovement.newState(0, 0, 0, wasGrounded)
+	local ox = if self._engineState then self._engineState.ox else 0
+	local oy = if self._engineState then self._engineState.oy else 0
+	local oz = if self._engineState then self._engineState.oz else 0
+	self._engineState = GoldSrcMovement.atPosition(ox, oy, oz, wasGrounded)
 	self._hullHeightUnits = GoldSrcMovement.STANDING_HULL
 	self._vx = 0
 	self._vz = 0

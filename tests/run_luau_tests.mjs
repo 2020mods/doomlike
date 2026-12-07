@@ -1153,6 +1153,24 @@ end
 assert(math.abs(G.STATUS_JUMP_VELOCITY - 268.3281572999747) < 1e-9, "jump velocity is not PM_JumpHeight")
 assert(math.abs(G.jumpVelocity(vars) - G.STATUS_JUMP_VELOCITY) < 1e-9, "jumpVelocity disagrees with the constant")
 
+-- 1b. atPosition PLACES THE BODY, IN THE ENGINE'S AXIS ORDER.
+--
+-- This is the constructor the controller must use, and it exists because
+-- newState leaves ox/oy/oz nil: three separate call sites built a state that
+-- way and every one of them crashed the first step with "arithmetic (sub) on
+-- nil" and disabled movement for the rest of the session.
+--
+-- The order is the part nobody remembers: the state stores y = world Z and
+-- z = world Y. Getting that backwards puts the body at the right height and
+-- the wrong place, which reads as a collision bug rather than an axis bug.
+local placed = G.atPosition(10, 20, 30, true)
+assert(placed.ox == 10 and placed.oy == 20 and placed.oz == 30,
+	"atPosition assigns x, y, z in the state's own order")
+assert(placed.vx == 0 and placed.vy == 0 and placed.vz == 0,
+	"and leaves no velocity behind, so a teleport does not fling the body")
+assert(placed.onGround == true, "and carries the ground flag it was given")
+assert(G.atPosition(1, 2, 3, false).onGround == false, "including false")
+
 -- 2. The knife's 250 u/s is the steady-state ground speed (sv_accelerate 5).
 local st = G.newState(0, 0, 0, true)
 st = run(st, { forward = 400, side = 0, yaw = 0, jump = false, duck = false }, world, 300)
