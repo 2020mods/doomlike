@@ -170,33 +170,114 @@ for (const file of walk(path.join(SRC, "client"))) {
 		`${rel} ends with a return statement`);
 }
 
-// 7b. The arena builder must be version-stamped. Without a stamp it returned
-//     early whenever a folder of the right name existed, so an arena built by an
-//     older config never updated -- the test course then disagreed with the
-//     physics that was running.
+// 7b. THE MAP PIPELINE REPLACED THE AUTO-BUILDER.
+//     The old arena built itself into the workspace on every Play, which made
+//     the place file a cache of generated content: "what is in this level" had
+//     two answers that could disagree, and a stale folder silently won.
+//     A map is now DATA. What must hold structurally is that the pipeline is
+//     split so the geometry can be checked offline -- the format knows nothing
+//     about Instances, the builder produces a plan, and only one module creates
+//     parts.
 {
-	const builder = path.join(SRC, "server", "world", "TestArenaBuilder.server.luau");
-	check(fs.existsSync(builder), "the arena builder exists");
-	if (fs.existsSync(builder)) {
-		const source = fs.readFileSync(builder, "utf8");
+	const mapsDir = path.join(SRC, "shared", "maps");
+	for (const file of ["MapKit", "MapDefs", "MapBuilder", "MapReport", "MapInstancer"]) {
+		check(fs.existsSync(path.join(mapsDir, file + ".luau")), `maps/${file}.luau exists`);
+	}
+
+	// The format and the builder must NOT touch Instances: that is what makes
+	// them testable without Studio, and it is the reason the offline suite can
+	// assert every step height and every gap.
+	for (const file of ["MapKit", "MapBuilder", "MapReport"]) {
+		const source = fs.readFileSync(path.join(mapsDir, file + ".luau"), "utf8");
+		const withoutComments = source.replace(/--\[=\[[\s\S]*?\]=]/g, "").split("\n")
+			.filter((line) => !line.trimStart().startsWith("--")).join("\n");
 		check(
-			/ARENA_BUILD_STAMP\s*=\s*"[^"]+"/.test(source),
-			"the arena builder declares a build stamp",
+			!withoutComments.includes("Instance.new") && !withoutComments.includes(":Destroy()"),
+			`maps/${file}.luau stays free of Instances`,
+			"the geometry has to be checkable offline; an Instance in the builder makes that impossible",
 		);
-		check(
-			/SetAttribute\("BuildStamp"/.test(source),
-			"the arena folder records its build stamp",
-		);
-		// The stamp in the builder and the one the client checks must agree, or
-		// every spawn reports a stale arena forever.
-		const bootstrapPath = path.join(SRC, "client", "ClientBootstrap.client.luau");
-		const bootstrap = fs.readFileSync(bootstrapPath, "utf8");
-		const builderStamp = source.match(/ARENA_BUILD_STAMP\s*=\s*"([^"]+)"/)?.[1];
-		check(
-			typeof builderStamp === "string" && bootstrap.includes(`"${builderStamp}"`),
-			"the client self-check uses the same arena build stamp",
-			`builder says ${builderStamp}`,
-		);
+	}
+
+	// Only the instancer may create parts, and every map must carry a stamp.
+	const instancer = fs.readFileSync(path.join(mapsDir, "MapInstancer.luau"), "utf8");
+	check(instancer.includes('Instance.new("Part")'), "the instancer is what creates parts");
+	check(instancer.includes("SetAttribute(\"Purpose\""),
+		"every built part carries its purpose",
+		"a part without its reason is a part nobody can safely change");
+
+	for (const file of ["Map01", "Map02", "Parkour01"]) {
+		const source = fs.readFileSync(path.join(mapsDir, file + ".luau"), "utf8");
+		check(/BuildStamp\s*=\s*"[^"]+"/.test(source), `${file} declares a build stamp`);
+		// Count rooms against purposes: one purpose at the top of the file would
+		// satisfy a simple "includes" check while every room in it is a mystery.
+		//[=[
+		// Count ROOM AND PROP identifiers specifically. A bare `Id =` count
+		// catches ProfileId too, and a bare `Purpose =` count is satisfied by
+		// one purpose at the top of the file -- so neither number means what it
+		// looks like. The pair (Id followed within a few lines by Purpose) is
+		// the shape every room and prop actually has.
+		//]=]
+		//[=[
+		// Rooms and props sit at THREE tabs (inside MapDefs.Rooms / .Props).
+		// The map's own Id is at one tab, so counting every `Id =` made the
+		// map's own name look like an undocumented room -- a false failure that
+		// would have been "fixed" by adding a bogus purpose to the header.
+		//]=]
+		const blocks = source.split(/\n\t\t\{\n/);
+		let documented = 0;
+		let total = 0;
+		for (const block of blocks) {
+			if (/^\t\t\tId\s*=\s*"/m.test(block)) {
+				total += 1;
+				if (/^\t\t\tPurpose\s*=/m.test(block)) {
+					documented += 1;
+				}
+			}
+		}
+		check(total > 0 && documented === total,
+			`${file} states a purpose for every room and prop`,
+			`${total} declared, ${documented} with a purpose`);
+	}
+
+	// The builder must REFUSE rotated geometry rather than emit it: that is the
+	// class of part the collision adapter silently skips.
+	const builder = fs.readFileSync(path.join(mapsDir, "MapBuilder.luau"), "utf8");
+	// The check must be a real guard, not a mention: the code has to compute
+	// quarter turns and REPORT a problem whose code is `non_axis_aligned`.
+	check(/quarterTurns\s*=\s*yaw\s*\/\s*90/.test(builder) && builder.includes("\"non_axis_aligned\""),
+		"the builder rejects geometry the movement core cannot see",
+		"four rotated parts shipped in the old arena and the player walked through all of them");
+	check(builder.includes("if false then") === false,
+		"the rotation guard is not disabled",
+		"a guard can be present and switched off, which is the same as absent");
+	check(builder.includes("gap_too_wide"), "the builder measures gaps against the jump reach");
+	check(builder.includes("unreachable_room"), "the builder checks that every room can be entered");
+
+	// A server must own map loading; a client that built its own map would have
+	// a collision world that agreed with nobody.
+	const service = path.join(SRC, "server", "world", "MapService.server.luau");
+	check(fs.existsSync(service), "a server-side map service owns loading");
+	if (fs.existsSync(service)) {
+		const source = fs.readFileSync(service, "utf8");
+		check(source.includes("OnServerInvoke"), "map loading is a server-side remote handler");
+		check(source.includes("MapInstancer.clear"), "loading a map replaces the previous one");
+	}
+
+	// The menu must exist, and must drive itself from the registry rather than
+	// from a hard-coded list.
+	const menuPath = path.join(SRC, "client", "ui", "MainMenu.luau");
+	check(fs.existsSync(menuPath), "the main menu exists");
+	if (fs.existsSync(menuPath)) {
+		const source = fs.readFileSync(menuPath, "utf8");
+		check(source.includes("MapDefs.forMode"),
+			"the menu lists maps from the registry",
+			"a hard-coded menu list silently hides every map added after it was written");
+		// A registry call next to a literal list is a registry call that is not
+		// used. The menu must not name a specific map at all.
+		check(!/MapDefs\.MAP0\d/.test(source) && !/MapDefs\.PARKOUR/.test(source),
+			"the menu names no map explicitly",
+			"naming one map means the list is partly hard-coded");
+		check(source.includes("SetOnDeploy"), "the menu reports a choice instead of loading a map itself");
 	}
 }
 

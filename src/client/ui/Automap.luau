@@ -199,7 +199,7 @@ end
 function Automap._collectArenaSegments(self: InternalAutomap)
 	table.clear(self._segments)
 
-	local arena = workspace:FindFirstChild("GodlikeTestArena")
+	local arena = workspace:FindFirstChild("GodlikeMap")
 	if not arena then
 		return
 	end
@@ -209,7 +209,7 @@ function Automap._collectArenaSegments(self: InternalAutomap)
 			child:IsA("BasePart")
 			and child.CanCollide
 			and child.Name ~= "Floor"
-			and child.Name ~= "ArenaSpawn"
+			and child.Name ~= "MapSpawn"
 		then
 			local halfX = child.Size.X * 0.5
 			local halfZ = child.Size.Z * 0.5
