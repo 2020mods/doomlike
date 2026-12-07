@@ -130,6 +130,20 @@ function Menu.Debug(_self: any, _manager: any): { [string]: any }
 	}
 end
 
+--[=[
+	SHOW THE MENU FROM SOMEWHERE ELSE.
+
+	The settings screen offers "leave to menu", and the menu is the thing that
+	owns the mode. This is the whole of that path: the menu comes up and sets
+	the mode as `Start` does, so there is one writer of "we are at the front
+	door" and it is not the settings module.
+]=]
+function Menu.show()
+	if menu then
+		menu:Show()
+	end
+end
+
 function Menu.instance(): any
 	return menu
 end

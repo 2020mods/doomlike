@@ -265,6 +265,26 @@ function Run.enterMap(id: string)
 	beginRun(id)
 end
 
+--[=[
+	LEFT THE MAP -- stop the clock and forget the run.
+
+	This is what "leave to menu" is for the run: without it the mode says Menu
+	and the stopwatch keeps counting behind the menu, so the next map opens with
+	a total inherited from a run nobody finished. `beginRun` would fix the clock
+	on the next deploy, but the stale total is on screen until then.
+]=]
+function Run.leave()
+	mapId = ""
+	state = RunCore.forMap("")
+	accumulator = 0
+	leftPlate = true
+	if timer then
+		timer:SetVisible(false)
+		timer:SetTotal(RunCore.format(0))
+		timer:SetSplits({})
+	end
+end
+
 --- Press R. The body is moved by the server, so the clock waits for the answer.
 function Run.restart()
 	local remote = ReplicatedStorage:FindFirstChild("GodlikeRestartMap")

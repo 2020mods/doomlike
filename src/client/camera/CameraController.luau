@@ -65,6 +65,13 @@ export type CameraController = {
 	IsMouseLocked: (self: CameraController) -> boolean,
 	IsLookActive: (self: CameraController) -> boolean,
 	SetMovementState: (self: CameraController, horizontalSpeed: number, isGrounded: boolean) -> (),
+	-- The settings screen drives these. They exist because the config module is
+	-- frozen and shared: a setting is a per-player override of it, not an
+	-- edit to it.
+	SetFieldOfView: (self: CameraController, fieldOfView: number) -> (),
+	SetSensitivity: (self: CameraController, sensitivity: number) -> (),
+	SetInvertY: (self: CameraController, invertY: boolean) -> (),
+	SetViewBob: (self: CameraController, enabled: boolean) -> (),
 	Destroy: (self: CameraController) -> (),
 }
 
@@ -85,6 +92,10 @@ type InternalCameraController = CameraController & {
 	_horizontalSpeed: number,
 	_isGrounded: boolean,
 	_bobPhase: number,
+	_fieldOfView: number,
+	_sensitivity: number,
+	_invertY: boolean,
+	_viewBob: boolean,
 	_connections: { RBXScriptConnection },
 	_characterConnections: { RBXScriptConnection },
 	_destroyed: boolean,
@@ -116,6 +127,10 @@ function CameraController.new(): CameraController
 			_horizontalSpeed = 0,
 			_isGrounded = true,
 			_bobPhase = 0,
+			_fieldOfView = CameraConfig.FieldOfView,
+			_sensitivity = CameraConfig.SensitivityX,
+			_invertY = CameraConfig.InvertY,
+			_viewBob = CameraConfig.ViewBobEnabled,
 			_connections = {},
 			_characterConnections = {},
 			_destroyed = false,
@@ -278,7 +293,7 @@ function CameraController.AttachCharacter(
 	local camera = workspace.CurrentCamera
 	if camera then
 		camera.CameraType = Enum.CameraType.Scriptable
-		camera.FieldOfView = CameraConfig.FieldOfView
+		camera.FieldOfView = self._fieldOfView
 	end
 
 	self:_updateMouseLock()
@@ -320,9 +335,9 @@ function CameraController.StepLook(
 		self._pitch,
 		deltaX,
 		deltaY,
-		CameraConfig.SensitivityX,
-		CameraConfig.SensitivityY,
-		CameraConfig.InvertY,
+		self._sensitivity,
+		self._sensitivity,
+		self._invertY,
 		CameraConfig.MinPitchDeg,
 		CameraConfig.MaxPitchDeg
 	)
@@ -387,8 +402,8 @@ function CameraController._onRenderStep(self: InternalCameraController, dt: numb
 	if camera.CameraType ~= Enum.CameraType.Scriptable then
 		camera.CameraType = Enum.CameraType.Scriptable
 	end
-	if camera.FieldOfView ~= CameraConfig.FieldOfView then
-		camera.FieldOfView = CameraConfig.FieldOfView
+	if camera.FieldOfView ~= self._fieldOfView then
+		camera.FieldOfView = self._fieldOfView
 	end
 
 	--[=[
@@ -428,7 +443,7 @@ function CameraController._onRenderStep(self: InternalCameraController, dt: numb
 	end
 
 	-- Optional view bobbing (disabled by default so raw movement stays readable).
-	if CameraConfig.ViewBobEnabled and self._isGrounded and self._horizontalSpeed > 1 then
+	if self._viewBob and self._isGrounded and self._horizontalSpeed > 1 then
 		self._bobPhase += dt * CameraConfig.ViewBobFrequency
 		local bobY = math.sin(self._bobPhase * 2) * CameraConfig.ViewBobAmplitudeY
 		local bobX = math.cos(self._bobPhase) * CameraConfig.ViewBobAmplitudeX
@@ -440,6 +455,33 @@ function CameraController._onRenderStep(self: InternalCameraController, dt: numb
 	camera.CFrame = CFrame.new(eyePosition)
 		* CFrame.Angles(0, self._yaw, 0)
 		* CFrame.Angles(self._pitch, 0, 0)
+end
+
+--[=[
+	THE SETTING SETTERS.
+
+	FOV is written to the camera immediately as well as stored, so a change is
+	visible on the next frame rather than at the next character attach. The
+	other three are read per step and need only be stored.
+]=]
+function CameraController.SetFieldOfView(self: InternalCameraController, fieldOfView: number)
+	self._fieldOfView = math.clamp(fieldOfView, 1, 179)
+	local camera = workspace.CurrentCamera
+	if camera then
+		camera.FieldOfView = self._fieldOfView
+	end
+end
+
+function CameraController.SetSensitivity(self: InternalCameraController, sensitivity: number)
+	self._sensitivity = math.max(0.0001, sensitivity)
+end
+
+function CameraController.SetInvertY(self: InternalCameraController, invertY: boolean)
+	self._invertY = invertY
+end
+
+function CameraController.SetViewBob(self: InternalCameraController, enabled: boolean)
+	self._viewBob = enabled
 end
 
 function CameraController.Destroy(self: InternalCameraController)
