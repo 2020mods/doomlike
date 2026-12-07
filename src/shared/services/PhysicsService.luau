@@ -28,7 +28,7 @@
 local RunService = game:GetService("RunService")
 
 local PhysicsService = {
-	Name = "Physics",
+	Name = "PhysicsService",
 	Dependencies = { "MovementConfig" },
 }
 

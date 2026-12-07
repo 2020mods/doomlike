@@ -64,7 +64,6 @@ local UserInputService = game:GetService("UserInputService")
 local shared = ReplicatedStorage:WaitForChild("Shared")
 local mapsFolder = shared:WaitForChild("maps")
 local MapDefs = require(mapsFolder:WaitForChild("MapDefs"))
-local MapKit = require(mapsFolder:WaitForChild("MapKit"))
 --[=[
 	UiRegistry IS ADDRESSED BY PATH, NOT BY SIBLING LOOKUP.
 
@@ -297,6 +296,20 @@ end
 	looks broken even when every hole is intentional.
 ]=]
 function MainMenu._buildRows(self: InternalMainMenu)
+	--[=[
+		RE-READ THE WORLD BEFORE DRAWING IT.
+
+		The list is whatever folders called MAPnn are in Workspace, and that can
+		change while the menu is open: a map added by a teammate, a folder
+		renamed, a plot moved. Rebuilding the rows from a stale array is how the
+		menu ends up offering a map the server cannot find -- the two would be
+		reading different snapshots of the same place.
+
+		MapDefs.refresh is cheap (one GetChildren plus a measurement per map) and
+		this runs when the list actually changes: on open, and on a mode switch.
+	]=]
+	MapDefs.refresh()
+
 	for _, row in self._rows do
 		row.button:Destroy()
 	end
@@ -365,6 +378,22 @@ function MainMenu._buildRows(self: InternalMainMenu)
 		end)
 		table.insert(self._rows, { kind = "map", index = index, button = row, baseText = row.Text })
 		table.insert(self._mapButtons, row)
+		gap(36)
+	end
+
+	--[=[
+		AN EMPTY MODE SAYS SO.
+
+		Parkour has no maps in the list -- the ten plots are the campaign, and a
+		course is one row to add when there is one. An empty section with no
+		explanation reads as a broken menu, and the player has no way to tell
+		"nothing here yet" from "the list failed to load".
+	]=]
+	if #maps == 0 then
+		local none = makeRow(list, "NoMaps", "нет карт", y)
+		none.TextColor3 = COLORS.textDim
+		none.TextSize = 17
+		none.Active = false
 		gap(36)
 	end
 
@@ -453,6 +482,18 @@ end
 --- Create the menu only if it does not already exist. The bootstrap's
 --- ownership check: a second call on a respawn returns the live menu instead of
 --- building a second one.
+--- Re-read the map list and redraw, if the screen exists.
+---
+--- Called by MenuService when the world changes underneath an open menu. The
+--- menu is the only thing on screen before a map is chosen, so "the list is
+--- stale" and "the game is broken" look identical to the player.
+function MainMenu.Refresh(self: MainMenu)
+	local internal = self :: any
+	if internal._gui and internal._gui.Parent then
+		internal:_buildRows()
+	end
+end
+
 function MainMenu.new(): MainMenu
 	local playerGui, gui = UiRegistry.claim("GodlikeMainMenu")
 	assert(playerGui and gui, "MainMenu.new needs a PlayerGui")

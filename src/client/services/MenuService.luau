@@ -19,7 +19,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Players = game:GetService("Players")
 
 local Menu = {
-	Name = "Menu",
+	Name = "MenuService",
 	Dependencies = { "GameMode", "Menu" },
 }
 
