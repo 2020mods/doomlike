@@ -527,6 +527,61 @@ check(
 	);
 }
 
+// The action log must be wired into the controller AND printed by the dump.
+//
+// A log that is recorded but never printed is the same as no log: the whole
+// point of it is to reach the report, and that link is a single field in
+// GetDiagnostics plus a single section in the dump. Both are one-line
+// regressions that no offline test can see, because they are Roblox-side.
+{
+	const controller = fs.readFileSync(
+		path.join(SRC, "client", "movement", "GoldSrcController.luau"),
+		"utf8",
+	);
+	check(
+		controller.includes('require') && controller.includes('"ActionLog"'),
+		"the controller requires the action log",
+		"without it nothing records what the player did",
+	);
+	check(
+		controller.includes("NoteJump") && controller.includes("NoteLand"),
+		"the controller records jumps and landings",
+		"these are the two events every play-test report asks about",
+	);
+	check(
+		controller.includes("NoteLook"),
+		"the controller records mouse movement",
+		"reconstructing a camera bug needs the look input, not just the yaw",
+	);
+	check(
+		controller.includes("actions ="),
+		"the action log reaches GetDiagnostics",
+		"a log that never leaves the controller is invisible in the dump",
+	);
+	const dump = fs.readFileSync(path.join(SRC, "shared", "diagnostics", "PlaceDump.luau"), "utf8");
+	check(
+		dump.includes('section("ACTIONS"'),
+		"the dump prints an ACTIONS section",
+		"the log has to appear in the report to be worth recording",
+	);
+	check(
+		dump.includes("actionsSection"),
+		"the ACTIONS section has a body",
+		"an empty section would print a header and no entries",
+	);
+	const log = fs.readFileSync(path.join(SRC, "shared", "diagnostics", "ActionLog.luau"), "utf8");
+	check(
+		/ActionLog\.__index = ActionLog/.test(log),
+		"the action log sets __index on itself",
+		"without it every method call fails at runtime and the compiler stays silent",
+	);
+	check(
+		log.includes("CAPACITY"),
+		"the action log is a bounded ring",
+		"an unbounded log across a multi-hour session is a memory leak",
+	);
+}
+
 const total = checksRun;
 console.log(`\nChecked ${total} structural invariants.`);
 if (failures > 0) {

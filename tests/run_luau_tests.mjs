@@ -40,6 +40,7 @@ const PURE_MODULES = [
 	["shared/data/LevelData_MAP01.luau", "LevelData_MAP01"],
 	["shared/data/LevelData_MAP02.luau", "LevelData_MAP02"],
 	["shared/config/UiConfig.luau", "UiConfig"],
+	["shared/diagnostics/ActionLog.luau", "ActionLog"],
 ];
 
 function buildPrelude() {
@@ -1631,6 +1632,92 @@ assert(blob:find("(restricted)", 1, true), "the refused property is not reported
 return string.format("%d environment lines survive a restricted property", #lines)
 `
 
+	// ACTION LOG.
+//
+// The dump's other sections are a snapshot: they cannot tell a player who stood
+// still from one who ran, jumped and landed. This suite pins the log that can,
+// because its whole point is to be read days later by someone who was not there.
+const actionLogTests = `
+local function near(a, b, eps, what)
+	if math.abs(a - b) > (eps or 1e-6) then
+		error(string.format("%s: expected %.4f, got %.4f", what, b, a))
+	end
+end
+
+-- 1. The metatable must expose the methods. This is the bug that was caught
+-- while writing the module: without __index every call fails at runtime and
+-- the compiler says nothing.
+do
+	local log = ActionLog.new()
+	assert(type(log.AdvanceTick) == "function", "AdvanceTick is not reachable from an instance")
+	assert(type(log.NoteJump) == "function", "NoteJump is not reachable from an instance")
+	assert(type(log.Entries) == "function", "Entries is not reachable from an instance")
+end
+
+-- 2. Ticks advance, entries carry the tick they happened on.
+do
+	local log = ActionLog.new()
+	for _ = 1, 25 do log:AdvanceTick() end
+	log:Note({ 0, 0, 0 }, { 0, 1, 10 }, "marker")
+	local e = log:Entries()[1]
+	near(e.tick, 25, 0, "the entry must be stamped with the current tick")
+	near(e.pos[2], 1, 0, "the entry must carry its position")
+end
+
+-- 3. Only EDGES of a key are recorded. Holding W for a hundred frames is one
+-- fact, and a hundred copies of it would flush the ring.
+do
+	local log = ActionLog.new()
+	local P = { 0, 1, 10 }
+	log:NoteInput(1, 0, false, false, P)
+	log:NoteInput(1, 0, false, false, P)
+	log:NoteInput(1, 0, false, false, P)
+	near(#log:Entries(), 1, 0, "holding a key must produce exactly one entry")
+	log:NoteInput(0, 0, false, false, P)
+	near(#log:Entries(), 2, 0, "releasing it must produce a second")
+end
+
+-- 4. A jump records the impulse the ENGINE applied, not a constant.
+do
+	local log = ActionLog.new()
+	log:NoteJump({ 0, 1, 10 }, 199.5, 250.0, false)
+	assert(
+		string.find(log:Entries()[1].text, "199.50", 1, true),
+		"the jump entry must report the impulse it was given"
+	)
+end
+
+-- 5. A landing derives the fall distance from the take-off height. The first
+-- version took it as an argument and every landing printed "fell 0.00".
+do
+	local log = ActionLog.new()
+	for _ = 1, 10 do log:AdvanceTick() end
+	log:NoteJump({ 0, 6.0, 10 }, 268.3282, 0, false)
+	for _ = 1, 60 do log:AdvanceTick() end
+	log:NoteLand({ 0, 1.0, 10 }, 0)
+	local e = log:Entries()[#log:Entries()]
+	assert(string.find(e.text, "fell 5.00", 1, true), "landing must report the real fall: " .. e.text)
+	near(e.data.airTicks, 60, 0, "landing must report the air time")
+end
+
+-- 6. The ring drops the OLDEST entries and keeps the newest, in order.
+do
+	local log = ActionLog.new()
+	local total = ActionLog.CAPACITY + 25
+	for i = 1, total do
+		log:AdvanceTick()
+		log:Note({ 0, 0, 0 }, { 0, 0, i }, "e" .. tostring(i))
+	end
+	local entries = log:Entries()
+	near(#entries, ActionLog.CAPACITY, 0, "the ring must hold exactly its capacity")
+	near(log:Dropped(), 25, 0, "it must report what fell off")
+	near(entries[1].pos[3], 26, 0, "the oldest surviving entry must be 26")
+	near(entries[#entries].pos[3], total, 0, "the newest entry must be the last one written")
+end
+
+return string.format("5 action-log invariants over a %d-entry ring", ActionLog.CAPACITY)
+`;
+
 	const suites = [
 
 
@@ -1647,6 +1734,7 @@ return string.format("%d environment lines survive a restricted property", #line
 		["UiConfig", uiTests.replaceAll("PICKUP_DATA", "PickupData")],
 		["GoldSrcMovement", goldSrcTests],
 		["PlaceDump", dumpTests.replace("DUMPSRC", read("shared/diagnostics/PlaceDump.luau"))],
+		["ActionLog", actionLogTests],
 		["Parkour", parkourTests],
 	];
 

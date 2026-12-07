@@ -60,6 +60,7 @@ GoldSrcPlayerMove.init(CollisionWorld, GoldSrcMovement)
 -- wrong world until you can see which of the two was missing.
 local PLAYER_MOVE_INJECTED = true
 local MathUtil = require(sharedRoot:WaitForChild("util"):WaitForChild("MathUtil"))
+local ActionLog = require(sharedRoot:WaitForChild("diagnostics"):WaitForChild("ActionLog"))
 
 --[=[
 	The camera side of the look loop. The movement controller calls `StepLook`
@@ -170,6 +171,8 @@ type InternalMovementController = MovementController & {
 	},
 	_pendingMouseX: number,
 	_pendingMouseY: number,
+	-- WHAT the player did, not just where they ended up. See ActionLog.
+	_actionLog: any,
 	_walkHeld: boolean,
 	_jumpHeld: boolean,
 	_onStateUpdated: ((horizontalSpeed: number, isGrounded: boolean) -> ())?,
@@ -253,6 +256,7 @@ function GoldSrcController.new(): MovementController
 			),
 			_pendingMouseX = 0,
 			_pendingMouseY = 0,
+			_actionLog = ActionLog.new(),
 			_walkHeld = false,
 			_jumpHeld = false,
 			_onStateUpdated = nil,
@@ -676,11 +680,43 @@ function GoldSrcController._simulateStep(
 	-- 4. Run the engine step. `state.oz` is the hull CENTRE in map units, so the
 	-- feet are at oz - hullHeight/2 and the body's centre is the same point.
 	local stepStart = os.clock()
+	-- Captured BEFORE the step: "did the step start on the ground" is what
+	-- distinguishes a jump from a landing, and after the step the answer has
+	-- already changed.
+	local onGroundBefore = state.onGround
 	local result = GoldSrcPlayerMove.step(world, state, cmd, vars, dt)
 	self._lastStepSeconds = os.clock() - stepStart
 	self._tracesLastStep = if world.lastTraceCount then world.lastTraceCount else 0
 	state = result.state
 	self._engineState = state
+
+	--[=[
+		ACTION LOG, per step.
+
+		The tick advances here rather than per frame: a frame runs 0..8 steps and
+		a log stamped with frame numbers cannot be compared between a session at
+		17 FPS and one at 60. Ticks are the engine's own clock, so the numbers
+		mean the same thing in every report.
+	]=]
+	local log = self._actionLog
+	--[=[
+		Declared OUTSIDE the `if log` so the jump and landing entries below can
+		use it. It was inside at first and the compiler did not object -- Luau
+		would have failed at runtime instead, on the first jump, which is
+		exactly the part of the log that matters most.
+	]=]
+	local posStuds = {
+		state.ox * studsPerUnit,
+		state.oz * studsPerUnit,
+		state.oy * studsPerUnit,
+	}
+	if log then
+		log:AdvanceTick()
+		local speedStuds = math.sqrt(self._vx * self._vx + self._vz * self._vz) * studsPerUnit
+		-- Every 10 ticks = 10 Hz sampling: a 5-second window fits in the ring
+		-- and a straight sprint still reads as a line, not as noise.
+		log:NotePosition(posStuds, speedStuds, state.onGround, 10)
+	end
 	-- The visual body follows the collision hull. The core already moved the
 	-- origin for the duck (it is the engine's own PM_Duck), so the body only has
 	-- to change height; moving it too would double the shift.
@@ -693,6 +729,27 @@ function GoldSrcController._simulateStep(
 	end
 	self._isGrounded = state.onGround
 	self._lastModel = if state.onGround then "GoldSrcGround" else "GoldSrcAir"
+
+	--[=[
+		JUMP AND LAND, logged where the engine itself decides them.
+
+		Reading `state.onGround` here rather than inferring it from the body's
+		height is the whole point: the body is a visual follower, and a log that
+		watched it would report the animation, not the physics. `jumpedThisStep`
+		comes from the core, so a jump that the oldbuttons gate refused is not
+		logged as a jump.
+	]=]
+	if log and result.jumped then
+		-- `state.vz` right after PM_Jump IS the impulse the engine applied,
+		-- so it is read rather than assumed: it already includes
+		-- PM_PreventMegaBunnyJumping's scaling when the player was moving.
+		local speedStuds = math.sqrt(state.vx * state.vx + state.vy * state.vy) * studsPerUnit
+		log:NoteJump(posStuds, state.vz, speedStuds, self._jumpsThisAirborne > 0)
+	end
+	if log and not onGroundBefore and state.onGround then
+		local speedStuds = math.sqrt(state.vx * state.vx + state.vy * state.vy) * studsPerUnit
+		log:NoteLand(posStuds, speedStuds)
+	end
 
 	if state.onGround then
 		self._airborne = false
@@ -922,6 +979,24 @@ function GoldSrcController._onPreSimulation(self: InternalMovementController, fr
 	self._duckHeld = snapshot.duckHeld
 
 	--[=[
+		KEY EDGES, once per frame.
+
+		Only a CHANGE is logged. Held state is already in the dump under INPUT,
+		and logging it every frame would push the interesting entries out of the
+		ring within a second.
+	]=]
+	local log = self._actionLog
+	if log then
+		local state = self._engineState
+		local studsPerUnit = ScaleConfig.StudsPerMapUnit
+		log:NoteInput(snapshot.forward, snapshot.strafe, snapshot.jumpHeld, snapshot.duckHeld, {
+			if state then state.ox * studsPerUnit else 0,
+			if state then state.oz * studsPerUnit else 0,
+			if state then state.oy * studsPerUnit else 0,
+		})
+	end
+
+	--[=[
 		Accumulate the frame's mouse delta so nothing is lost on frames that run
 		zero steps (for example when the renderer is faster than 120 Hz).
 
@@ -952,6 +1027,23 @@ function GoldSrcController._onPreSimulation(self: InternalMovementController, fr
 
 	if ticks <= 0 then
 		return
+	end
+
+	--[=[
+		LOOK, once per frame.
+
+		Logged BEFORE the delta is split across steps. After the split each step
+		sees 1/Nth of a flick, and recording those would turn one 40-degree
+		snap into seven unreadable fragments.
+	]=]
+	if log and (self._pendingMouseX ~= 0 or self._pendingMouseY ~= 0) then
+		local state = self._engineState
+		local studsPerUnit = ScaleConfig.StudsPerMapUnit
+		log:NoteLook(self._pendingMouseX, self._pendingMouseY, {
+			if state then state.ox * studsPerUnit else 0,
+			if state then state.oz * studsPerUnit else 0,
+			if state then state.oy * studsPerUnit else 0,
+		}, math.deg(CameraConfig.SensitivityX))
 	end
 
 	local stepMouseX = self._pendingMouseX / ticks
@@ -1068,6 +1160,21 @@ function GoldSrcController.GetDiagnostics(self: InternalMovementController): any
 		hullHeightUnits = self._hullHeightUnits,
 		feetOffset = self._feetOffset,
 		viewOffsetStuds = self._viewOffsetStuds,
+		--[=[
+			WHAT THE PLAYER DID, in order.
+
+			`world` and `engine` above are a snapshot: they say where the body is
+			now, and they are identical for a player who stood still and one who
+			just ran, jumped and landed. This is the only part of the dump that
+			can answer "why did I end up here".
+		]=]
+		actions = if self._actionLog
+			then {
+				tick = self._actionLog:Tick(),
+				dropped = self._actionLog:Dropped(),
+				entries = self._actionLog:Entries(),
+			}
+			else nil,
 		world = {
 			boxes = if self._collisionWorld then self._collisionWorld.count else 0,
 			converted = adapterStats and adapterStats.converted or 0,
