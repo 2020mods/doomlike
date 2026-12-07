@@ -690,6 +690,56 @@ local function movementSection(context: any): { string }
 		]=]
 		add("streamed-in collidable", tostring(diag.world.StreamedIn or "n/a"))
 		add("StreamingEnabled", tostring(workspace.StreamingEnabled))
+		add("Terrain skipped", tostring(diag.world.SkippedTerrain))
+		--[=[
+			THE VERDICT, not just the numbers.
+
+			"degenerate" means some brush contains the hull at every height, so
+			`hullFits` is false everywhere and no unstick can ever find a free
+			spot. That is the Terrain bug, and it used to print as an innocent
+			`origin Y 3.5100` with the report saying ALL GOOD. Naming the state
+			is what turns a five-play-test hunt into one line.
+		]=]
+		local settleReason = diag.world.SettleReasonAtSpawn
+		add(
+			"settle at spawn",
+			if settleReason then tostring(settleReason) else "n/a"
+		)
+		if settleReason == "degenerate" then
+			add(
+				"  !! WORLD DEGENERATE",
+				"a brush contains the hull at every height (Terrain?); the body cannot be lifted"
+			)
+		end
+		add("settle last frame", tostring(diag.world.LastSettleReason or "n/a"))
+
+		--[=[
+			GEOMETRY HEALTH, in one block.
+
+			Every number above means nothing without the other three. A world
+			with 43 boxes and no Terrain is fine; 43 boxes WITH Terrain is
+			degenerate; 33 boxes without Terrain is just an incomplete stream.
+			Printing the verdict saves having to reconstruct it from numbers
+			scattered across two sections, which is exactly the mistake that
+			let this bug survive five play-tests.
+		]=]
+		lines[#lines + 1] = "  -- geometry health"
+		local boxes = diag.world.boxes or 0
+		local streamed = diag.world.StreamedIn
+		local terrainSkipped = diag.world.SkippedTerrain
+		local verdict
+		if settleReason == "degenerate" then
+			verdict = "DEGENERATE -- a brush contains the hull at every height"
+		elseif terrainSkipped ~= true then
+			verdict = "TERRAIN PRESENT -- its box may swallow the playfield"
+		elseif streamed and boxes < streamed then
+			verdict = string.format("INCOMPLETE -- %d of %d parts converted", boxes, streamed)
+		elseif boxes == 0 then
+			verdict = "EMPTY -- no collision geometry at all"
+		else
+			verdict = "ok"
+		end
+		add("verdict", verdict)
 		add("traces last step", tostring(diag.world.tracesLastStep))
 		add("last step seconds", tostring(diag.world.lastStepSeconds))
 	end

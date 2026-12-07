@@ -491,6 +491,42 @@ check(
 	);
 }
 
+// Terrain must never become one axis-aligned brush.
+//
+// A 2044x252x2044 Terrain instance spans the whole playfield vertically once
+// converted to a box. Every trace from inside it reports startSolid, so
+// hullFits is false everywhere, settleToGround can never lift the spawn hull,
+// and the body stays embedded and is ejected on every movement step. This is
+// pinned at the source because the failure is invisible at runtime: the world
+// simply looks "solid" and no unstick can succeed.
+{
+	const adapterSource = fs.readFileSync(
+		path.join(SRC, "client", "movement", "WorldCollisionAdapter.luau"),
+		"utf8",
+	);
+	check(
+		/IsA\("Terrain"\)/.test(adapterSource) && /continue/.test(adapterSource),
+		"the collision adapter excludes Terrain explicitly",
+		"Terrain must be skipped by class, or its box swallows the whole playfield",
+	);
+	check(
+		!/IsA\("BasePart"\) and descendant\.Anchored/.test(adapterSource),
+		"the adapter does not accept Terrain through the BasePart branch",
+		"Terrain inherits from BasePart, so a BasePart-only test silently includes it",
+	);
+	const moveSource = fs.readFileSync(path.join(SRC, "shared", "movement", "GoldSrcPlayerMove.luau"), "utf8");
+	check(
+		moveSource.includes("settleToGroundDiagnose"),
+		"settleToGround reports why it could not settle",
+		"a silent give-up is what made this bug survive five play-tests",
+	);
+	check(
+		moveSource.includes('"degenerate"'),
+		'a degenerate world is named, not implied',
+		"returning the input unchanged must be distinguishable from a successful settle",
+	);
+}
+
 const total = checksRun;
 console.log(`\nChecked ${total} structural invariants.`);
 if (failures > 0) {

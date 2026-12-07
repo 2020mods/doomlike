@@ -231,8 +231,19 @@ function GoldSrcPlayerMove.settleToGround(
 				return { lifted[1], lifted[2], lifted[3] }
 			end
 		end
-		-- Nothing above fits either: leave the caller's point alone rather than
-		-- inventing a position. The dump will show the penetration.
+		--[=[
+			NOTHING ABOVE FITS EITHER -- and that is the Terrain bug.
+
+			When some box contains the hull at EVERY height (a 2044x252x2044
+			Terrain converted to one brush does exactly that), no lift ever
+			finds a free spot and this loop falls through. The old code returned
+			the point unchanged and said nothing, so the caller could not tell
+			"settled, nothing to do" from "the world is degenerate". Five
+			play-tests were spent on that silence.
+
+			`Diagnose` reports the reason; the plain function stays silent so
+			the hot path keeps its shape.
+		]=]
 		return { originIn[1], originIn[2], originIn[3] }
 	end
 
@@ -242,6 +253,48 @@ function GoldSrcPlayerMove.settleToGround(
 		return { originIn[1], originIn[2], originIn[3] }
 	end
 	return { trace.endPos[1], trace.endPos[2], trace.endPos[3] }
+end
+
+--[=[
+	settleToGround, but it tells you WHY when it cannot help.
+
+	Returns (position, reason) where reason is one of:
+	  "ok"          -- the hull was moved to a surface
+	  "already"     -- the hull already fitted and was resting; nothing to do
+	  "no-geometry" -- the world is empty under the hull
+	  "degenerate"  -- the hull is embedded and no height above it fits either
+
+	Only "degenerate" means the collision world is poisoned by a box that
+	contains the whole playfield. That is the state that produced the endless
+	"it throws me upward" reports, and it must be visible, not silent.
+]=]
+function GoldSrcPlayerMove.settleToGroundDiagnose(
+	world: any,
+	originIn: { number },
+	hull: any,
+	maxDrop: number
+): ({ number }, string)
+	if CollisionWorld.hullFits(world, originIn, hull) then
+		local down = { originIn[1], originIn[2], originIn[3] - (maxDrop or 200) }
+		local trace = CollisionWorld.trace(world, originIn, down, hull)
+		if trace.allSolid or trace.fraction == 1 then
+			return { originIn[1], originIn[2], originIn[3] }, "no-geometry"
+		end
+		return { trace.endPos[1], trace.endPos[2], trace.endPos[3] }, "ok"
+	end
+
+	for _, lift in ipairs({ 1, 2, 4, 8, 16, 18, 24, 32, 48, 64 }) do
+		local lifted = { originIn[1], originIn[2], originIn[3] + lift }
+		if CollisionWorld.hullFits(world, lifted, hull) then
+			local drop = { lifted[1], lifted[2], lifted[3] - (maxDrop or 200) }
+			local dropTrace = CollisionWorld.trace(world, lifted, drop, hull)
+			if not dropTrace.startSolid and not dropTrace.allSolid and dropTrace.fraction < 1 then
+				return { dropTrace.endPos[1], dropTrace.endPos[2], dropTrace.endPos[3] }, "ok"
+			end
+			return { lifted[1], lifted[2], lifted[3] }, "ok"
+		end
+	end
+	return { originIn[1], originIn[2], originIn[3] }, "degenerate"
 end
 
 --[=[
