@@ -146,7 +146,7 @@ for (const file of walk(SRC)) {
 // 6. THE CLIENT INITIALIZER NAMES FOLDERS BY STRING. A rename shows up only at
 //    runtime, as a WaitForChild timing out inside Studio -- the least
 //    informative failure there is. Every folder name it asks for must exist.
-const bootstrap = path.join(SRC, "client", "Init.client.luau");
+const bootstrap = path.join(SRC, "client", "init.client.luau");
 if (fs.existsSync(bootstrap)) {
 	const source = fs.readFileSync(bootstrap, "utf8");
 	const referenced = [...source.matchAll(/WaitForChild\("([a-zA-Z_]+)"\)/g)].map((m) => m[1]);
@@ -893,8 +893,8 @@ check(
 	check(managed.length >= 9, `found ${managed.length} managed modules`, "the scan below must not pass vacuously");
 
 	// Widgets and factories are addressed by name from the initializer.
-	const init = fs.readFileSync(path.join(SRC, "client", "Init.client.luau"), "utf8")
-		+ fs.readFileSync(path.join(SRC, "server", "Init.server.luau"), "utf8");
+	const init = fs.readFileSync(path.join(SRC, "client", "init.client.luau"), "utf8")
+		+ fs.readFileSync(path.join(SRC, "server", "init.server.luau"), "utf8");
 
 	//[=[
 	// THREE WAYS A MODULE CAN BE REACHED, and all three are legitimate:
@@ -913,7 +913,7 @@ check(
 		if (!file.endsWith(".luau")) continue;
 		const rel = path.relative(ROOT, file);
 		const base = path.basename(file).replace(/\.(client|server)\.luau$/, "").replace(/\.luau$/, "");
-		if (base === "Init") continue;
+		if (base.toLowerCase() === "init") continue;
 		if (init.includes(`"${base}"`)) continue;
 
 		// Loaded wholesale by a loadManifest folder.
@@ -1099,7 +1099,7 @@ check(
 
 	const problems = [];
 	for (const side of ["server", "client"]) {
-		const initFile = path.join(SRC, side, side === "server" ? "Init.server.luau" : "Init.client.luau");
+		const initFile = path.join(SRC, side, side === "server" ? "init.server.luau" : "init.client.luau");
 		const { names, loadedFolders } = manifestOf(initFile);
 
 		const dirsFor = (folderName) =>
@@ -1306,7 +1306,7 @@ check(
 		if (!file.endsWith(".luau")) continue;
 
 		const fileBase = path.basename(file).replace(/\.(client|server)\.luau$/, "").replace(/\.luau$/, "");
-		if (fileBase === "Init") continue;
+		if (fileBase.toLowerCase() === "init") continue;
 
 		const source = fs.readFileSync(file, "utf8");
 
@@ -1325,6 +1325,112 @@ check(
 		}
 	}
 	check(problems.length === 0, "every module's Name equals its filename", problems.join(" | "));
+}
+
+// A METHOD CALLED ON A WIDGET INSTANCE MUST EXIST ON THE WIDGET.
+//
+// This is the bug that broke the self-check in the third Studio run:
+//
+//     local hudInstance = hud.instance()
+//     hudInstance:IsVisible()          -- attempt to call missing method
+//
+// DebugHudPanel had SetVisible and Destroy, and no getter. A panel you can
+// only set is a panel every reader has to keep its own copy of "is it up",
+// and that copy is what drifts.
+//
+// Two hops are followed, because that is how the widgets are used here:
+//
+//     local factory = manager:get("DebugHudPanel")   -- the module
+//     local panel = factory.new(...)                 -- the instance
+//     panel:IsVisible()                              -- must exist on the module
+//
+// Both `panel.Method(` and `panel:Method(` count; the method table is shared
+// by the instance and the module.
+{
+	const exportsOf = (file) => {
+		const source = fs.readFileSync(file, "utf8");
+		const methods = new Set();
+		for (const m of source.matchAll(/^function\s+[A-Za-z_][A-Za-z0-9_]*\.([A-Za-z_][A-Za-z0-9_]*)\s*\(/gm)) {
+			methods.add(m[1]);
+		}
+		// The instance table often gets its methods by hand (`function self:X()`),
+		// which is the same namespace as far as a caller is concerned.
+		for (const m of source.matchAll(/function\s+self:([A-Za-z_][A-Za-z0-9_]*)\s*\(/g)) {
+			methods.add(m[1]);
+		}
+		return methods;
+	};
+
+	const fileOf = new Map();
+	for (const dir of ["client/ui", "client/services", "client/core", "shared/core"]) {
+		const full = path.join(SRC, dir);
+		if (!fs.existsSync(full)) continue;
+		for (const entry of fs.readdirSync(full)) {
+			if (entry.endsWith(".luau")) fileOf.set(entry.replace(/\.luau$/, ""), path.join(full, entry));
+		}
+	}
+
+	const problems = [];
+	for (const [name, file] of fileOf) {
+		const source = fs.readFileSync(file, "utf8");
+		const code = source.replace(/--\[=\[[\s\S]*?\]=]/g, "").split("\n")
+			.filter((line) => !line.trimStart().startsWith("--")).join("\n");
+
+		// factory = manager:get("Widget")   ...   instance = factory.new(...)
+		for (const m of code.matchAll(/([A-Za-z_][A-Za-z0-9_]*)\s*=\s*manager:get\("([^"]+)"\)/g)) {
+			const [, factory, widget] = m;
+			const widgetFile = fileOf.get(widget);
+			if (!widgetFile) continue;
+			const methods = exportsOf(widgetFile);
+
+			// Direct use of the module's own methods is checked elsewhere.
+			// Here: what is called on the INSTANCE the factory built.
+			const made = code.match(new RegExp("([A-Za-z_][A-Za-z0-9_]*)\\s*=\\s*" + factory + "\\.new\\("));
+			if (!made) continue;
+			const instance = made[1];
+
+			for (const call of code.matchAll(new RegExp("\\b" + instance + "[:.]([A-Za-z_][A-Za-z0-9_]*)\\s*\\(", "g"))) {
+				if (!methods.has(call[1])) {
+					problems.push(
+						name + ': calls "' + instance + ":" + call[1] + '()", which ' + widget + " does not define"
+					);
+				}
+			}
+		}
+	}
+	check(problems.length === 0, "every method called on a widget instance exists on that widget", problems.join(" | "));
+}
+
+// THE ENTRY SCRIPTS ARE NAMED `init`, AND THE CASE IS LOAD-BEARING.
+//
+// Rojo turns a folder containing a file whose name (without extension) equals
+// the folder's name into that CLASS, with the folder's children inside. The
+// scripts here were called `Init.client.luau`, so Rojo made the folder ITSELF a
+// LocalScript and `script.Parent` became StarterPlayerScripts instead of the
+// `Client` folder. The result in Studio:
+//
+//     Infinite yield possible on 'PlayerScripts:WaitForChild("movement")'
+//
+// -- the manifest asking a folder that is a script for a child that is a
+// sibling. Lowercase `init` is Rojo's documented name for "this folder is a
+// script", and it is the only spelling that keeps `script.Parent` meaning the
+// folder.
+{
+	for (const [dir, suffix] of [["client", "client"], ["server", "server"]]) {
+		const full = path.join(SRC, dir);
+		const entries = fs.readdirSync(full);
+		check(entries.includes("init." + suffix + ".luau"),
+			dir + "/ is initialised by init." + suffix + ".luau",
+			"Rojo only treats `init` as the folder's script; any other name becomes a sibling ModuleScript");
+		const wrong = entries.filter((f) => f.toLowerCase() === "init." + suffix + ".luau" && f !== "init." + suffix + ".luau");
+		check(wrong.length === 0, dir + "/ has no wrongly-cased init script", wrong.join(", "));
+	}
+
+	// The client manifest reaches its children through script.Parent, which is
+	// only correct while the script IS the folder. Assert the code still does it
+	// that way: a rewrite to a path would hide the moment this breaks.
+	const clientInit = fs.readFileSync(path.join(SRC, "client", "init.client.luau"), "utf8");
+	check(clientInit.includes("script.Parent"), "the client manifest addresses its folder through script.Parent");
 }
 
 const total = checksRun;

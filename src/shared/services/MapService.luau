@@ -268,7 +268,50 @@ function MapService.Start(_self: any, _manager: any)
 		task.spawn(holdPlayer, player)
 	end)
 
-	print(string.format("[godlike map] MapService ready; %d maps, waiting for a choice", #defs.ALL))
+	--[=[
+		SAY WHAT WAS FOUND, NOT JUST HOW MANY.
+
+		"0 maps" is a fact with no next step. Every reason it can be zero is
+		visible from here, so print them: the folders that exist, the ones that
+		looked like maps but could not be used and why, and whether Workspace
+		has anything in it at all. The alternative is a person staring at a
+		Workspace full of geometry while the menu says there are no maps.
+	]=]
+	local ids: { string } = {}
+	for _, map in defs.ALL do
+		table.insert(ids, map.Id)
+	end
+
+	local nonEmpty = 0
+	local names: { string } = {}
+	for _, child in workspace:GetChildren() do
+		nonEmpty += 1
+		if #names < 12 then
+			table.insert(names, string.format("%s (%s)", child.Name, child.ClassName))
+		end
+	end
+
+	print(string.format(
+		"[godlike map] MapService ready; %d maps [%s], %d folder(s) in Workspace [%s]",
+		#defs.ALL,
+		table.concat(ids, ", "),
+		nonEmpty,
+		table.concat(names, ", ")
+	))
+
+	if #defs.SKIPPED > 0 then
+		for _, skip in defs.SKIPPED do
+			warn(string.format(
+				"[godlike map] %s was skipped: %s. A map needs a SpawnLocation, or at least one Part to put a player above",
+				skip.Name,
+				skip.Reason
+			))
+		end
+	end
+
+	if #defs.ALL == 0 and #defs.SKIPPED == 0 then
+		warn("[godlike map] no MAPnn folder found in Workspace. Name the map's folder exactly MAP01, MAP02, ... and the menu will list it")
+	end
 end
 
 function MapService.Stop(_self: any, _manager: any)

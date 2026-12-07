@@ -32,6 +32,16 @@ export type TelemetryProvider = (
 }
 
 export type DebugHud = {
+	--[=[
+		IsVisible EXISTS SO THE SELF-CHECK CAN ASK.
+
+		The panel had SetVisible and no getter, so Diagnostics -- which asks
+		"is the HUD on screen?" -- called a method that was not there and
+		raised "attempt to call missing method 'IsVisible' of table" inside the
+		self-check. A settable-only object forces every reader to keep its own
+		copy of the answer, and that copy is what drifts.
+	]=]
+	IsVisible: (self: DebugHud) -> boolean,
 	SetVisible: (self: DebugHud, visible: boolean) -> (),
 	Destroy: (self: DebugHud) -> (),
 }
@@ -231,6 +241,10 @@ function DebugHudPanel.new(provider: TelemetryProvider): DebugHud
 	)
 
 	return self
+end
+
+function DebugHudPanel.IsVisible(self: InternalDebugHud): boolean
+	return self._visible
 end
 
 function DebugHudPanel.SetVisible(self: InternalDebugHud, visible: boolean)
