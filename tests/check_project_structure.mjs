@@ -1370,6 +1370,54 @@ check(
 	check(problems.length === 0, "a module depending on a factory does not call service methods on it", problems.join(" | "));
 }
 
+// A MODULE'S DECLARED NAME MUST EQUAL ITS FILENAME.
+//
+// This is the bug that killed the client boot: MenuService.luau declared
+//
+//     Name = "Menu",
+//
+// left over from the rename that turned modules/Menu into services/MenuService.
+// The manager registered it as "Menu", Diagnostics asked for "MenuService", and
+// the graph failed to resolve -- so the ENTIRE client manifest died on one
+// stale string. Two more were sitting in the same tree: PhysicsService called
+// itself "Physics" and PlaytimeService called itself "Playtime".
+//
+// The loader knows the filename and the module knows its Name, and until now
+// nothing compared them. They must agree, because a manifest names modules by
+// file and a dependency names them by Name, and a mismatch means one of the two
+// is wrong in a way no error message points at.
+//
+// The comparison is only made for modules that declare a top-level `Name` in
+// their exported table. Data modules and map definitions do not: a map has
+// `Id = "PARKOUR01"` and `NameEn` inside it, and those are map metadata, not
+// module identity.
+{
+	const problems = [];
+	for (const file of walk(SRC)) {
+		if (!file.endsWith(".luau")) continue;
+
+		const fileBase = path.basename(file).replace(/\.(client|server)\.luau$/, "").replace(/\.luau$/, "");
+		if (fileBase === "Init") continue;
+
+		const source = fs.readFileSync(file, "utf8");
+
+		// The module table: `local Foo = {` ... `Name = "Bar",` within the first
+		// few lines of the table. Anything deeper (a map's ExitPad, a GUI row)
+		// is not module identity.
+		const tableMatch = source.match(/^local\s+[A-Za-z_][A-Za-z0-9_]*\s*=\s*\{\s*\n((?:[^}]*?\n)?)/m);
+		if (!tableMatch) continue;
+		const head = tableMatch[1].split("\n").slice(0, 8).join("\n");
+		const nameMatch = head.match(/^\tName\s*=\s*"([^"]+)",?$/m);
+		if (!nameMatch) continue;
+
+		const declared = nameMatch[1];
+		if (declared !== fileBase) {
+			problems.push(path.relative(ROOT, file) + ' is named "' + declared + '" but the file is ' + fileBase + ".luau");
+		}
+	}
+	check(problems.length === 0, "every module's Name equals its filename", problems.join(" | "));
+}
+
 const total = checksRun;
 console.log(`\nChecked ${total} structural invariants.`);
 if (failures > 0) {

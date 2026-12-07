@@ -25,7 +25,7 @@
 local Players = game:GetService("Players")
 
 local PlaytimeService = {
-	Name = "Playtime",
+	Name = "PlaytimeService",
 	Dependencies = {} :: { string },
 }
 
