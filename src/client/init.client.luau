@@ -110,6 +110,14 @@ add(clientRoot:WaitForChild("ui"), "DebugHudPanel")
 add(clientRoot:WaitForChild("ui"), "TimerPanel")
 add(clientRoot:WaitForChild("ui"), "Automap")
 add(clientRoot:WaitForChild("ui"), "LeaderboardPanel")
+-- The settings screen. A widget like the ones above, and a factory for the
+-- same reason: SettingsService decides when it exists and what a press means.
+add(clientRoot:WaitForChild("ui"), "SettingsPanel")
+
+-- The settings model. Shared, because the values are validated the same way
+-- whoever reads them, and loadable without a place so the rules can be tested
+-- offline -- which is where the clamping and the row order are checked.
+table.insert(modules, Bootstrap.requireModule(Shared:WaitForChild("settings"), "SettingsCore"))
 
 --[=[
 	THE DATA MODULES, WIRED IN EXPLICITLY.

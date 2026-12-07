@@ -15,9 +15,17 @@
 	behaviour of its own, it gets its own module and this one calls it.
 ]=]
 
+--[=[
+	SETTINGS IS A DEPENDENCY, NOT A LUXURY.
+
+	The leaderboard must not open under the settings modal, and the only thing
+	that knows whether the modal is up is the service that owns it. Asking it
+	through a dependency means the two cannot be constructed in an order where
+	the question has no answer.
+]=]
 local Overlays = {
 	Name = "Overlays",
-	Dependencies = { "Camera", "Movement", "Automap", "LeaderboardPanel" },
+	Dependencies = { "Camera", "Movement", "SettingsService", "Automap", "LeaderboardPanel" },
 }
 
 local automap: any = nil
@@ -27,7 +35,10 @@ function Overlays.Start(_self: any, manager: any)
 	local camera = manager:get("Camera")
 	local player = game:GetService("Players").LocalPlayer
 
-	leaderboard = manager:get("LeaderboardPanel").new()
+	local settings = manager:get("SettingsService")
+	leaderboard = manager:get("LeaderboardPanel").new(function()
+		return settings.isOpen()
+	end)
 
 	local factory = manager:get("Automap")
 	automap = factory.new(function(): BasePart?

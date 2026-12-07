@@ -987,8 +987,14 @@ function MovementSystem._readInputs(self: InternalMovementController): InputSnap
 	return {
 		forward = forward,
 		strafe = strafe,
-		walkKeyHeld = UserInputService:IsKeyDown(Enum.KeyCode.LeftShift)
-			or UserInputService:IsKeyDown(Enum.KeyCode.RightShift),
+		--[=[
+			LEFTSHIFT ONLY. RightShift is the settings key.
+
+			It used to be "either shift", which meant the settings modal opened
+			while the player was also walking -- and in a game where walking is
+			a movement skill, a modal on a movement key is a modal in the way.
+		]=]
+		walkKeyHeld = UserInputService:IsKeyDown(Enum.KeyCode.LeftShift),
 		jumpHeld = UserInputService:IsKeyDown(Enum.KeyCode.Space),
 		-- Ctrl is duck in CS; LeftControl is also Roblox's default crouch, so
 		-- muscle memory from either game works.

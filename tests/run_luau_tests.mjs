@@ -49,6 +49,7 @@ const PURE_MODULES = [
 	["shared/maps/MapDefs.luau", "MapDefs"],
 	["shared/maps/RunCore.luau", "RunCore"],
 	["shared/maps/ZoneTest.luau", "ZoneTest"],
+	["shared/settings/SettingsCore.luau", "SettingsCore"],
 	["shared/core/GameMode.luau", "GameMode"],
 ];
 
@@ -120,6 +121,7 @@ __shared.maps = __node("maps")
 __shared.core = __node("core")
 __shared.diagnostics = __node("diagnostics")
 __shared.movement = __node("movement")
+__shared.settings = __node("settings")
 local __rs = __node("ReplicatedStorage")
 __rs.Shared = __shared
 game = {
@@ -339,7 +341,9 @@ workspace.Name = "Workspace"
 					? "diagnostics"
 					: file.startsWith("shared/movement/")
 						? "movement"
-						: "maps";
+						: file.startsWith("shared/settings/")
+							? "settings"
+							: "maps";
 		lines.push(`do`);
 		//[=[
 		// GetFullName is needed by MapParts.commandBar, which builds the
@@ -2987,6 +2991,160 @@ end
 return "10 detector invariants: edges count, seams are decided, the end plate is entered by the feet"
 `;
 
+	const settingsTests = String.raw`
+-- ===========================================================================
+-- SETTINGS: the rules, not the screen.
+--
+-- The panel draws whatever it is handed; everything that can go wrong with a
+-- setting is here -- a value past its bound, a step that drifts in floating
+-- point, a saved file from an older version, a profile that no longer exists.
+-- None of it needs a place, which is why it is testable at all.
+-- ===========================================================================
+
+local function row(id)
+	for _, candidate in SettingsCore.ROWS do
+		if candidate.Id == id then
+			return candidate
+		end
+	end
+	error("no row " .. id)
+end
+
+-- 1. THE ROWS ARE A DECLARATION, IN READING ORDER.
+--
+-- The order on screen is the definition -- a list that depends on how a table
+-- happens to iterate is a screen that rearranges itself between sessions.
+do
+	assert(#SettingsCore.ROWS >= 5, "there are rows to draw")
+	local ids = {}
+	for _, r in SettingsCore.ROWS do
+		assert(not ids[r.Id], "row id " .. r.Id .. " is unique")
+		ids[r.Id] = true
+		assert(type(r.Label) == "string" and #r.Label > 0, r.Id .. " has a label")
+		assert(r.Kind == "number" or r.Kind == "toggle" or r.Kind == "choice" or r.Kind == "action",
+			r.Id .. " has a kind the panel knows how to draw")
+	end
+	assert(SettingsCore.ROWS[1].Id == "FieldOfView", "the first row is the FOV -- the order is data, not luck")
+end
+
+-- 2. A NUMBER STOPS AT ITS BOUNDS, IN BOTH DIRECTIONS.
+do
+	local fov = row("FieldOfView")
+	assert(SettingsCore.step(fov, 110, 1) == 110, "at the maximum, pressing right does nothing")
+	assert(SettingsCore.step(fov, 60, -1) == 60, "at the minimum, pressing left does nothing")
+	assert(SettingsCore.step(fov, 105, 1) == 110, "and one step below it lands exactly on the bound")
+end
+
+-- 3. STEPS DO NOT DRIFT.
+--
+-- 0.1 is not representable in binary, so a naive loop gives 1.0000000000000002
+-- and the panel prints it. The value is snapped to six decimals.
+do
+	local sensitivity = row("Sensitivity")
+	local value = 1.0
+	for _ = 1, 10 do
+		value = SettingsCore.step(sensitivity, value, 1)
+	end
+	assert(math.abs(value - 2.0) < 1e-9, "ten steps of 0.1 is 2.0, not 2.0000000000000004 (got " .. tostring(value) .. ")")
+	assert(SettingsCore.format(sensitivity, value) == "2.0x", "and it prints as 2.0x")
+end
+
+-- 4. THE FORMATTER SAYS WHAT THE PLAYER READS.
+do
+	assert(SettingsCore.format(row("FieldOfView"), 90) == "90°", "whole numbers print without a decimal")
+	assert(SettingsCore.format(row("FieldOfView"), 95) == "95°", "and a whole-number step never grows a decimal")
+	-- The sensitivity row is the one with 0.1 steps, so it is the one that must
+	-- keep a decimal even at a whole value: "2" and "2.0" are the same number
+	-- but a label that changes width as the player steps reads as a glitch.
+	assert(SettingsCore.format(row("Sensitivity"), 2.0) == "2.0x", "a 0.1 step keeps one decimal at a round value")
+	assert(SettingsCore.format(row("Sensitivity"), 2.5) == "2.5x", "and at a half")
+	assert(SettingsCore.format(row("InvertY"), true) == "ВКЛ", "a toggle says on")
+	assert(SettingsCore.format(row("InvertY"), false) == "ВЫКЛ", "or off")
+	assert(SettingsCore.format(row("MovementProfile"), "Q3") == "Q3", "a choice shows its own name")
+	assert(SettingsCore.format(row("LeaveToMenu"), nil) == "", "an action has no value")
+end
+
+-- 5. A TOGGLE ALWAYS CHANGES; AN ACTION NEVER DOES.
+do
+	local on, changed = SettingsCore.adjust(row("InvertY"), false, 1)
+	assert(on == true and changed, "off goes on")
+	local off, changedAgain = SettingsCore.adjust(row("InvertY"), true, 1)
+	assert(off == false and changedAgain, "and back")
+
+	local value, moved = SettingsCore.adjust(row("Close"), nil, 1)
+	assert(value == nil and moved == false, "an action row has no value to adjust")
+end
+
+-- 6. A CHOICE CLAMPS RATHER THAN WRAPS.
+--
+-- Wrapping from DOOM back to CS_PARKOUR on one press reads as a bug, not as a
+-- choice: the player sees the list jump past two options they did not look at.
+do
+	local profile = row("MovementProfile")
+	assert(SettingsCore.adjust(profile, "CS_PARKOUR", -1) == "CS_PARKOUR", "the first option stays put")
+	assert(SettingsCore.adjust(profile, "DOOM", 1) == "DOOM", "the last option stays put")
+	local nextProfile, changed = SettingsCore.adjust(profile, "CS_PARKOUR", 1)
+	assert(nextProfile == "Q3" and changed, "one press moves one option")
+end
+
+-- 7. A SAVED FILE FROM ANOTHER VERSION CANNOT BREAK THE SESSION.
+--
+-- This is the one that ships: a value from a build that had different rows, a
+-- hand edit, a write truncated mid-table. Every field is validated against its
+-- row and falls back, and an unknown key is dropped rather than propagated.
+do
+	local values = SettingsCore.fromSaved({
+		FieldOfView = 99999,          -- past the maximum
+		Sensitivity = "fast",         -- the wrong type entirely
+		InvertY = true,               -- and one that is fine
+		MovementProfile = "PROFILE_FROM_THE_FUTURE",
+		RetiredSetting = 12,          -- a row that no longer exists
+	})
+	assert(values.FieldOfView == 110, "a number is clamped to its row, not trusted")
+	assert(type(values.Sensitivity) == "number", "a wrong type falls back to a number")
+	assert(values.InvertY == true, "a valid value is kept")
+	assert(values.MovementProfile == "CS_PARKOUR",
+		"an option that no longer exists falls back to the first, not to nil")
+	assert(values.RetiredSetting == nil, "an unknown key is dropped")
+	assert(values.LeaveToMenu == nil, "an action row has no stored value at all")
+end
+
+-- 8. A MISSING VALUE IS THE DEFAULT, NOT NIL.
+do
+	local values = SettingsCore.fromSaved(nil)
+	for _, r in SettingsCore.ROWS do
+		if r.Kind ~= "action" then
+			assert(values[r.Id] ~= nil, r.Id .. " has a value on a fresh install")
+		end
+	end
+	assert(values.MovementProfile == "CS_PARKOUR", "and the movement profile is the one the game ships with")
+	assert(values.FieldOfView == SettingsCore.DEFAULTS.FieldOfView, "and the FOV is the configured one")
+end
+
+-- 9. WHAT IS SAVED IS ONLY WHAT CAN BE CHANGED.
+do
+	local saved = SettingsCore.toSaved(SettingsCore.fromSaved(nil))
+	for _, r in SettingsCore.ROWS do
+		if r.Kind == "action" then
+			assert(saved[r.Id] == nil, r.Id .. " is not persisted -- it is a button")
+		else
+			assert(saved[r.Id] ~= nil, r.Id .. " is persisted")
+		end
+	end
+end
+
+-- 10. A NON-TABLE IN THE SAVE IS NOT AN ERROR.
+--
+-- DataStore returns nil for a player with no data, and a decode failure can
+-- hand back a string. Both mean "defaults", and neither may raise.
+do
+	assert(SettingsCore.fromSaved("corrupt").FieldOfView == SettingsCore.DEFAULTS.FieldOfView, "a string is defaults")
+	assert(SettingsCore.fromSaved(42).FieldOfView == SettingsCore.DEFAULTS.FieldOfView, "so is a number")
+end
+
+return "10 settings invariants: rows are ordered data, bounds clamp, a bad save cannot break the session"
+`;
+
 	const moduleManagerTests = String.raw`
 --[=[
 	THE MANAGER IS THE FOUNDATION, SO IT IS TESTED FIRST AND HARDEST.
@@ -3267,6 +3425,7 @@ return "mode defaults to Menu, Loading is not Playing, set/get round trips"
 		["MapDefs", mapDefsTests],
 		["RunCore", runCoreTests],
 		["ZoneTest", zoneTestTests],
+		["SettingsCore", settingsTests],
 		["ModuleManager", moduleManagerTests],
 		["GameMode", gameModeTests],
 	];

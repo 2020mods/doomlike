@@ -1829,6 +1829,83 @@ check(
 	check(!/ZoneTest\.atEnd\(map\.End/.test(run), "the centre-in-box test is no longer what decides a finish");
 }
 
+// EVERY .luau FILE PARSES, INCLUDING THE COMMENTS.
+//
+// A long comment that opens with three dashes instead of two is not a comment:
+// `---[=[` starts an ordinary line comment, so the block below it becomes CODE
+// and the file dies on "Incomplete statement". It happened twice while writing
+// the settings modules, both times inside prose, and both times the compiler's
+// message pointed at the prose rather than at the dashes.
+{
+	const broken = [];
+	for (const file of walk(path.join(SRC))) {
+		if (!file.endsWith(".luau")) continue;
+		const source = fs.readFileSync(file, "utf8");
+		if (/^---\[=\[/m.test(source)) {
+			broken.push(path.relative(ROOT, file));
+		}
+	}
+	check(broken.length === 0, "no file opens a long comment with three dashes", broken.join(", "));
+}
+
+// THE SETTINGS SCREEN MUST NOT BE THE MEMORY OF THE SESSION.
+//
+// The camera reads sensitivity every step and cannot depend on a ScreenGui
+// still existing. If the panel ever becomes the owner of the values, the first
+// person to close it loses their FOV -- and it will look like a camera bug.
+{
+	const settings = fs.readFileSync(path.join(SRC, "client", "services", "SettingsService.luau"), "utf8");
+	check(/local values\b/.test(settings), "the service owns the values, not the panel");
+	check(/function SettingsService\.get\(/.test(settings) && /function SettingsService\.all\(/.test(settings),
+		"and exposes them without the panel");
+
+	const panel = fs.readFileSync(path.join(SRC, "client", "ui", "SettingsPanel.luau"), "utf8");
+	check(!/DEFAULTS|CameraConfig|MovementProfiles/.test(panel),
+		"the panel has no opinion about what a setting IS",
+		"a screen that both draws and decides cannot be tested, and its halves drift");
+
+	// RightShift opens it, and it is no longer a movement key.
+	const system = fs.readFileSync(path.join(SRC, "client", "movement", "MovementSystem.luau"), "utf8");
+	check(!/KeyCode\.RightShift/.test(system),
+		"RightShift is not a walk key any more",
+		"a key that both slows the player and opens a modal does neither reliably");
+	check(/KeyCode\.LeftShift/.test(system), "LeftShift still is");
+	check(/KeyCode\.RightShift/.test(settings), "and RightShift opens the settings screen");
+}
+
+// THE LEADERBOARD STARTS CLOSED AND ASKS BEFORE IT OPENS.
+{
+	const leaderboard = fs.readFileSync(path.join(SRC, "client", "ui", "LeaderboardPanel.luau"), "utf8");
+	check(/gui\.Enabled = false/.test(leaderboard), "the leaderboard starts hidden",
+		"it was opening on spawn, over a map the player had not looked at yet");
+	check(/_visible = false/.test(leaderboard), "and its own flag agrees, so the first Tab cannot do nothing");
+	check(/isBlocked/.test(leaderboard), "and Tab asks before it opens",
+		"a list sliding in under the settings modal reads as the modal being broken");
+
+	const overlays = fs.readFileSync(path.join(SRC, "client", "services", "Overlays.luau"), "utf8");
+	check(/settings\.isOpen\(\)/.test(overlays), "the gate is the settings service's own answer");
+	check(/"SettingsService"/.test(overlays), "and it is a declared dependency, not a global lookup");
+}
+
+// THE SETTINGS ROWS MUST BE WIRED TO SOMETHING THAT CAN CHANGE.
+//
+// A settings screen that lists options it cannot apply is worse than none: the
+// player hunts for the effect and concludes the game is broken.
+{
+	const camera = fs.readFileSync(path.join(SRC, "client", "camera", "CameraController.luau"), "utf8");
+	for (const setter of ["SetFieldOfView", "SetSensitivity", "SetInvertY", "SetViewBob"]) {
+		check(new RegExp("function CameraController\\." + setter + "\\(").test(camera),
+			"the camera has " + setter);
+	}
+	check(/_fieldOfView/.test(camera) && /self\._fieldOfView/.test(camera),
+		"and the FOV it draws with is the setting, not the frozen config",
+		"CameraConfig is table.freeze'd: a setting is a per-player override of it, not an edit to it");
+
+	const movement = fs.readFileSync(path.join(SRC, "client", "services", "Movement.luau"), "utf8");
+	check(/function Movement\.setProfile\(/.test(movement), "movement can be told a profile by name");
+	check(/function Movement\.profileId\(/.test(movement), "and can report the one in force");
+}
+
 const total = checksRun;
 console.log(`\nChecked ${total} structural invariants.`);
 if (failures > 0) {

@@ -4,7 +4,24 @@
 	Custom leaderboard replacing the default Roblox PlayerList.
 	Matches the user's wireframe: dark header ("PLAYER" / "PLAYTIME")
 	with white player rows showing username and decimal hours ("X.XX hrs").
-	Press Tab to toggle visibility.
+
+	TAB TOGGLES IT, AND IT STARTS CLOSED.
+
+	It used to start open, which is why the first thing a player saw on
+	spawning was a list of names over a map they had not looked at yet. A
+	leaderboard is something you ASK for; a screen that shows it unasked is a
+	screen with a hole in the middle.
+
+	Tab is refused while the settings modal is up -- the panel navigates with
+	arrows and Enter, and a list sliding in underneath a modal reads as the
+	modal being broken.
+
+	WHY THE CONSTRUCTOR TAKES A PREDICATE RATHER THAN REQUIRING THE SETTINGS
+	SERVICE.
+
+	It is a widget: it is constructed by `Overlays` and must not join the
+	module graph to ask one question. The predicate is `Settings.isOpen`,
+	passed in by the thing that already depends on both.
 ]=]
 
 local Players = game:GetService("Players")
@@ -64,7 +81,9 @@ local function formatPlaytimeHours(seconds: number): string
 	return string.format("%.2f hrs", hours)
 end
 
-function LeaderboardPanel.new(): Leaderboard
+---@param isBlocked (() -> boolean)? extra gate for Tab, e.g. "a modal is open"
+---@return Leaderboard
+function LeaderboardPanel.new(isBlocked: (() -> boolean)?): Leaderboard
 	-- Disable default Roblox PlayerList (retry briefly in case CoreGui is still initializing).
 	task.spawn(function()
 		for _ = 1, 10 do
@@ -89,6 +108,9 @@ function LeaderboardPanel.new(): Leaderboard
 	assert(playerGui and gui, "LeaderboardPanel.new needs a PlayerGui")
 	gui.IgnoreGuiInset = false
 	gui.DisplayOrder = 50
+	-- Closed until asked for. `_visible` is set from the same line below so the
+	-- GUI and the flag cannot disagree on the first Tab.
+	gui.Enabled = false
 	gui.Parent = playerGui
 
 	local container = Instance.new("Frame")
@@ -155,7 +177,7 @@ function LeaderboardPanel.new(): Leaderboard
 			_gui = gui,
 			_listFrame = listFrame,
 			_rows = {},
-			_visible = true,
+			_visible = false,
 			_connections = {},
 			_playerConnections = {},
 			_destroyed = false,
@@ -186,9 +208,13 @@ function LeaderboardPanel.new(): Leaderboard
 			if gameProcessed or UserInputService:GetFocusedTextBox() ~= nil then
 				return
 			end
-			if input.KeyCode == Enum.KeyCode.Tab then
-				self:SetVisible(not self._visible)
+			if input.KeyCode ~= Enum.KeyCode.Tab then
+				return
 			end
+			if isBlocked and isBlocked() then
+				return
+			end
+			self:SetVisible(not self._visible)
 		end)
 	)
 

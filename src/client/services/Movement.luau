@@ -81,6 +81,37 @@ function Movement.Start(_self: any, manager: any)
 	end)
 end
 
+--[=[
+	SET THE PROFILE BY NAME, not by cycling.
+
+	`cycleProfile` walks a list, which is fine for a key that steps through
+	them and useless for a settings screen that names one. Both go through
+	`controller:SetProfile`, so there is one place that can refuse a profile
+	the core does not know.
+]=]
+---@param id string
+---@return boolean
+function Movement.setProfile(id: string): boolean
+	if not controller then
+		return false
+	end
+	if not controller:SetProfile(id) then
+		return false
+	end
+	local telemetry = controller:GetTelemetry()
+	print(string.format("[godlike] mode -> %s (%.0f Hz model)", telemetry.ProfileId, telemetry.SimulationHz))
+	return true
+end
+
+--- The profile in force, for a settings screen that has to draw it.
+---@return string
+function Movement.profileId(): string
+	if not controller then
+		return ""
+	end
+	return controller:GetProfileId()
+end
+
 function Movement.cycleProfile()
 	local current = controller:GetProfileId()
 	local index = table.find(profileOrder, current) or 1

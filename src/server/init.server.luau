@@ -70,6 +70,11 @@ for _, name in { "ScaleConfig", "MovementConfig", "MovementProfiles" } do
 	table.insert(modules, Bootstrap.requireModule(Shared:WaitForChild("config"), name))
 end
 
+-- Settings persistence has no dependencies and publishes the remote the
+-- client waits for. It goes in explicitly so the manifest says what it is,
+-- not merely that something in the services folder happened to load.
+table.insert(modules, Bootstrap.requireModule(Shared:WaitForChild("services"), "SettingsServer"))
+
 for _, module in Bootstrap.loadManifest(Shared:WaitForChild("services")) do
 	table.insert(modules, module)
 end
