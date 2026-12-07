@@ -91,4 +91,14 @@ function Hud.Debug(_self: any, _manager: any): { [string]: any }
 	}
 end
 
+--- The panel this service created, or nil before Start.
+---
+--- The self-check asks "is the HUD on screen?", and it must ask the thing that
+--- OWNS the HUD. It used to ask `manager:get("DebugHudPanel")`, which is the
+--- factory -- a table with `new` and nothing else -- so the answer was nil and
+--- the check silently skipped itself. A silent check is worse than none.
+function Hud.instance(): any
+	return hud
+end
+
 return Hud
