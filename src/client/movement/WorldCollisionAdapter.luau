@@ -45,6 +45,7 @@ export type Adapter = typeof(setmetatable(
 		_maxDistanceStuds: number,
 		_streamedIn: number,
 		_destroyed: boolean,
+		_skippedTerrain: boolean,
 		_stats: { converted: number, skipped: number, culled: number },
 	},
 	WorldCollisionAdapter
@@ -96,6 +97,7 @@ function WorldCollisionAdapter.new(root: Instance, filter: ((BasePart) -> boolea
 	self._maxDistanceStuds = math.huge
 	self._streamedIn = 0
 	self._destroyed = false
+	self._skippedTerrain = false
 	self._stats = { converted = 0, skipped = 0, culled = 0 }
 	self._root = root
 	self._filter = filter
@@ -132,7 +134,34 @@ function WorldCollisionAdapter.refresh(self: Adapter): ()
 	]=]
 	self._streamedIn = 0
 	for _, descendant in self._root:GetDescendants() do
-		if descendant:IsA("BasePart") and descendant.Anchored and descendant.CanCollide then
+		if not descendant:IsA("BasePart") then
+			continue
+		end
+		--[=[
+			TERRAIN IS NOT A BRUSH. This is the bug that cost five play-tests.
+
+			The place has a `Terrain` instance: anchored, `CanCollide = true`,
+			2044 x 252 x 2044 studs centred on the origin. Converting it with
+			`partToBox` produces one box spanning z from -1663 to +1663 map
+			units -- i.e. it contains the entire playable volume, always.
+
+			Every trace from inside that box therefore reports `startSolid`.
+			`hullFits` becomes false EVERYWHERE, so `settleToGround`'s unstick
+			loop never finds a free spot, gives up, and returns the point
+			unchanged. The hull stayed at 3.51 studs, 2.87 units inside the
+			spawn plate, and every movement step resolved that overlap by
+			ejecting the player. The physics was never wrong -- the world it
+			was given was poisoned by one box.
+
+			Terrain needs its own voxel-aware handling (or `ReadVoxels`) to be
+			represented as boxes at all, and this arena does not use it. Skip
+			it explicitly rather than pretending it is a brush.
+		]=]
+		if descendant:IsA("Terrain") then
+			self._skippedTerrain = true
+			continue
+		end
+		if descendant.Anchored and descendant.CanCollide then
 			if self._filter == nil or self._filter(descendant) then
 				local box = partToBox(descendant, #boxes + 1)
 				if box then
@@ -166,6 +195,11 @@ end
 --- How many anchored+collidable parts the client has actually streamed in.
 function WorldCollisionAdapter.StreamedInCount(self: Adapter): number
 	return self._streamedIn
+end
+
+--- True when a Terrain instance was present and deliberately excluded.
+function WorldCollisionAdapter.SkippedTerrain(self: Adapter): boolean
+	return self._skippedTerrain
 end
 
 --- Converts a Roblox position to movement-core map units.

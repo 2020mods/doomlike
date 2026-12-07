@@ -182,6 +182,8 @@ type InternalMovementController = MovementController & {
 	_engineState: any,
 	_collisionWorld: any,
 	_disconnectStreaming: (() -> ())?,
+	_settleReasonAtSpawn: string?,
+	_lastSettleReason: string?,
 	_worldAdapter: any,
 	_moveVars: any,
 	_hullHeightUnits: number,
@@ -258,6 +260,8 @@ function GoldSrcController.new(): MovementController
 			_engineState = GoldSrcMovement.newState(0, 0, 0, true),
 			_collisionWorld = nil,
 			_disconnectStreaming = nil,
+			_settleReasonAtSpawn = nil,
+			_lastSettleReason = nil,
 			_worldAdapter = nil,
 			_moveVars = MovementProfiles.toMoveVars(
 				MovementProfiles.get(DEFAULT_PROFILE) :: MovementProfiles.MovementProfile
@@ -500,12 +504,15 @@ function GoldSrcController.AttachCharacter(self: InternalMovementController, cha
 		"eye 8.12, body top 6.40" report). The engine never sees this because a
 		player always falls into contact first.
 	]=]
-	local settled = GoldSrcPlayerMove.settleToGround(
+	local settled, settleReason = GoldSrcPlayerMove.settleToGroundDiagnose(
 		self._collisionWorld,
 		{ startMap.X, startMap.Z, startMap.Y },
 		GoldSrcPlayerMove.STAND_HULL,
 		200
 	)
+	-- Remembered for the dump: "settled" and "gave up because the world is
+	-- degenerate" are completely different states and used to print the same.
+	self._settleReasonAtSpawn = settleReason
 	self._engineState.ox, self._engineState.oy, self._engineState.oz =
 		settled[1], settled[2], settled[3]
 	self._engineState.onGround = false
@@ -840,6 +847,11 @@ end
 	not, lift it out. It costs one trace per frame while healthy, because
 	`hullFits` short-circuits on the first box that contains the hull.
 ]=]
+--- True when a Terrain instance was deliberately left out of the world.
+function GoldSrcController.IsTerrainSkipped(self: InternalMovementController): boolean
+	return self._worldAdapter ~= nil and self._worldAdapter:SkippedTerrain()
+end
+
 function GoldSrcController._resettleAfterStream(self: InternalMovementController): ()
 	local state = self._engineState
 	if not state or not self._collisionWorld then
@@ -874,12 +886,13 @@ function GoldSrcController._resettleAfterStream(self: InternalMovementController
 	-- The guard above already refuses a ducked or transitioning body, so the
 	-- standing hull is the correct one here. Using a made-up "current hull"
 	-- field would be a lie: the only two hulls are standing and ducked.
-	local settled = GoldSrcPlayerMove.settleToGround(
+	local settled, reason = GoldSrcPlayerMove.settleToGroundDiagnose(
 		self._collisionWorld,
 		{ state.ox, state.oy, state.oz },
 		GoldSrcPlayerMove.STAND_HULL,
 		200
 	)
+	self._lastSettleReason = reason
 	state.ox, state.oy, state.oz = settled[1], settled[2], settled[3]
 end
 
@@ -1067,6 +1080,11 @@ function GoldSrcController.GetDiagnostics(self: InternalMovementController): any
 			StreamedIn = if self._worldAdapter
 				then self._worldAdapter:StreamedInCount()
 				else nil,
+			SkippedTerrain = if self._worldAdapter
+				then self._worldAdapter:SkippedTerrain()
+				else nil,
+			SettleReasonAtSpawn = self._settleReasonAtSpawn,
+			LastSettleReason = self._lastSettleReason,
 		},
 		input = {
 			forward = self._forwardInput,

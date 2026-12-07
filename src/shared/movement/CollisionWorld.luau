@@ -114,6 +114,21 @@ CollisionWorld.STOP_EPSILON = STOP_EPSILON
 	is tens or hundreds of brushes, and a linear scan over an array of number
 	pairs is faster in Luau than any table-of-tables index at this size.
 ]=]
+--[=[
+	NO SIZE HEURISTIC LIVES HERE, AND THAT IS DELIBERATE.
+
+	The obvious fix for the Terrain bug -- "reject boxes thicker than a hull" --
+	is wrong in both directions. A legitimate stone ceiling is 164 units thick
+	and a legitimate floor is 16000 units wide; rejecting either breaks real
+	maps. Meanwhile a box only becomes poison when the HULL IS INSIDE IT at
+	every height, which is a property of the hull and the world, not of the box
+	in isolation.
+
+	So the exclusion belongs where the Instances are known, in the adapter: a
+	`Terrain` instance is not a brush and is skipped by class. And the engine
+	gets a guard that answers the question that actually matters -- see
+	`CollisionWorld.containsPoint` below, used to detect a degenerate world.
+]=]
 function CollisionWorld.new(boxes: { Box }): any
 	local self = {
 		boxes = boxes,
@@ -124,6 +139,31 @@ function CollisionWorld.new(boxes: { Box }): any
 	}
 	setmetatable(self, { __index = CollisionWorld })
 	return self
+end
+
+--[=[
+	True when `point` is inside some brush at EVERY height the hull can occupy.
+
+	This is the Terrain signature: a volume that spans the whole map vertically,
+	so a hull anywhere inside it is start-solid forever and no unstick can ever
+	find a free spot. Detecting it by BEHAVIOUR rather than by size means the
+	engine can report it instead of silently refusing to lift the player.
+]=]
+function CollisionWorld.containsPoint(self: any, point: { number }): boolean
+	for i = 1, self.count do
+		local box = self.boxes[i]
+		if
+			point[1] > box.mins[1]
+			and point[1] < box.maxs[1]
+			and point[2] > box.mins[2]
+			and point[2] < box.maxs[2]
+			and point[3] > box.mins[3]
+			and point[3] < box.maxs[3]
+		then
+			return true
+		end
+	end
+	return false
 end
 
 --[=[

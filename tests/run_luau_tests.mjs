@@ -1322,6 +1322,63 @@ do
 	assertNear((out[3] - 36) / 13.2, 1.0, 0.02, "settling must lift a sunk hull onto the plate")
 end
 
+-- 6d-5. THE TERRAIN BOX. This is the bug that took five play-tests.
+--
+-- The place has a Terrain instance, 2044 x 252 x 2044 studs, anchored and
+-- CanCollide. Converted to one axis-aligned brush it spans z from -1663 to
+-- +1663 map units, so the hull is inside it at EVERY height in the arena.
+-- hullFits is then false everywhere, the spawn unstick never finds a free
+-- spot, and the body stays embedded -- ejected on every movement step.
+--
+-- The adapter now skips Terrain by class, and settleToGroundDiagnose names
+-- the state instead of returning silently.
+do
+	local function b(id, sx, sy, sz, px, py, pz)
+		return {
+			id = id,
+			mins = { (px - sx / 2) * 13.2, (pz - sz / 2) * 13.2, (py - sy / 2) * 13.2 },
+			maxs = { (px + sx / 2) * 13.2, (pz + sz / 2) * 13.2, (py + sy / 2) * 13.2 },
+		}
+	end
+	local start = { 0, 10 * 13.2, 3.51 * 13.2 }
+	local HULL = GoldSrcPlayerMove.STAND_HULL
+
+	-- With the Terrain brush present the world is degenerate.
+	local poisoned = CollisionWorld.new({
+		b(1, 2044, 252, 2044, 0, 0, 0),
+		b(2, 8, 1, 8, 0, 0.5, 10),
+		b(3, 180, 2, 180, 0, -1, 0),
+	})
+	local pos, reason = GoldSrcPlayerMove.settleToGroundDiagnose(poisoned, start, HULL, 200)
+	assert(reason == "degenerate", "a brush swallowing the hull at every height must report degenerate, got " .. tostring(reason))
+	assertNear(pos[3], start[3], 1e-9, "a degenerate world must leave the hull unchanged, not invent a position")
+
+	-- Without it the same spawn settles correctly.
+	local healthy = CollisionWorld.new({ b(2, 8, 1, 8, 0, 0.5, 10), b(3, 180, 2, 180, 0, -1, 0) })
+	local hp, hr = GoldSrcPlayerMove.settleToGroundDiagnose(healthy, start, HULL, 200)
+	assert(hr == "ok", "a healthy world must settle, got " .. tostring(hr))
+	assertNear((hp[3] - 36) / 13.2, 1.0, 0.02, "settling must put the soles on the plate")
+
+	-- And an empty world is a distinct state, not a false success.
+	local _, er = GoldSrcPlayerMove.settleToGroundDiagnose(CollisionWorld.new({}), start, HULL, 200)
+	assert(er == "no-geometry", "an empty world must report no-geometry, got " .. tostring(er))
+
+	-- A real arena with Terrain present must still settle, because the adapter
+	-- excludes it. The core itself cannot know about Instances, so what is
+	-- pinned here is the box world the adapter is expected to hand it.
+	local fullArena = CollisionWorld.new({
+		b(1, 8, 1, 8, 0, 0.5, 10),
+		b(2, 180, 2, 180, 0, -1, 0),
+		b(3, 2, 14, 180, 90, 7, 0),
+		b(4, 2, 14, 180, -90, 7, 0),
+		b(5, 180, 14, 2, 0, 7, -90),
+		b(6, 180, 14, 2, 0, 7, 90),
+	})
+	local fp, fr = GoldSrcPlayerMove.settleToGroundDiagnose(fullArena, start, HULL, 200)
+	assert(fr == "ok", "the real arena must settle once Terrain is excluded, got " .. tostring(fr))
+	assertNear((fp[3] - 36) / 13.2, 1.0, 0.02, "the body must rest ON the spawn plate")
+end
+
 -- 6f. The PROFILE must produce the same jump as the CS 1.6 reference.
 --
 -- Test 3 below asserts a 45-unit apex, but it runs on defaultVars(), which

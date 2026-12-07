@@ -664,6 +664,33 @@ local function runSelfCheck()
 			It is also a one-line answer in every future report: either the
 			geometry guarantee is in place or it is not.
 		]=]
+		--[=[
+			TERRAIN MUST NOT BE IN THE COLLISION WORLD.
+
+			Terrain inherits from BasePart, is anchored and CanCollide, and is
+			2044 x 252 x 2044 studs. As one axis-aligned brush it contains the
+			hull at every height in the arena, so `hullFits` is false everywhere,
+			the spawn unstick can never succeed, and the player is ejected on
+			every step. Printing whether it was excluded turns the single most
+			expensive bug in this project into one line of the report.
+		]=]
+		local terrain = workspace:FindFirstChildOfClass("Terrain")
+		if terrain then
+			local okTerrain, skipped = pcall(function()
+				return movementController:IsTerrainSkipped()
+			end)
+			if okTerrain and skipped then
+				pass("Terrain is excluded from the collision world")
+			else
+				fail(
+					"Terrain is IN the collision world",
+					"its box spans the whole playfield, so the hull can never fit anywhere and the player is ejected; send the Output"
+				)
+			end
+		else
+			info("no Terrain in this place; nothing to exclude")
+		end
+
 		local mode = (arena :: any).ModelStreamingMode
 		if mode == Enum.ModelStreamingMode.Persistent then
 			pass("the arena is Persistent (cannot be streamed out from under the player)")
