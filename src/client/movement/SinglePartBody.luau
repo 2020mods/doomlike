@@ -147,8 +147,31 @@ function SinglePartBody.Apply(
 	body.Transparency = 0.75
 	body.Color = Color3.fromRGB(90, 120, 170)
 	body.Material = Enum.Material.SmoothPlastic
-	body.Anchored = false
-	body.CanCollide = true
+	--[=[
+		ANCHORED. This looks wrong and is the single most important line here.
+
+		`Humanoid.EvaluateStateMachine = false` stops the HUMANOID, but it does
+		not stop Roblox PHYSICS: an unanchored part is still integrated by the
+		solver every substep, still resolves its own contacts against the world,
+		and still gets the depenetration impulse when it starts inside geometry.
+		Our controller writes `CFrame` and `AssemblyLinearVelocity` once per
+		10 ms step; the solver writes them at 240 Hz in between. Two integrators
+		driving one body is what threw the player high into the air the moment
+		they touched a key: the body overlapped the spawn plate, the solver
+		resolved that overlap with an UPWARD impulse, and our next write
+		"teleported" the part back -- repeatedly.
+
+		TZ 4.5 already states the contract: "Roblox does not integrate the
+		player's movement". Anchoring is how that contract is actually enforced.
+		Collision against the world is decided by GoldSrcPlayerMove through
+		WorldCollisionAdapter, not by the engine, so CanCollide is no longer
+		what makes the player solid -- and the visual body is not the thing
+		other players collide with either way (see R6BodyCollider for the
+		alternative path).
+	]=]
+	body.Anchored = true
+	body.CanCollide = false
+	body.Massless = true
 	body.CanQuery = true
 	body.CanTouch = false
 	body.TopSurface = Enum.SurfaceType.Smooth
