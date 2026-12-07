@@ -726,20 +726,52 @@ local function movementSection(context: any): { string }
 		lines[#lines + 1] = "  -- geometry health"
 		local boxes = diag.world.boxes or 0
 		local streamed = diag.world.StreamedIn
+		local skipped = diag.world.skipped or 0
 		local terrainSkipped = diag.world.SkippedTerrain
 		local verdict
 		if settleReason == "degenerate" then
 			verdict = "DEGENERATE -- a brush contains the hull at every height"
 		elseif terrainSkipped ~= true then
 			verdict = "TERRAIN PRESENT -- its box may swallow the playfield"
-		elseif streamed and boxes < streamed then
-			verdict = string.format("INCOMPLETE -- %d of %d parts converted", boxes, streamed)
+		elseif streamed and (boxes + skipped) < streamed then
+			--[=[
+				Converted PLUS deliberately skipped, against what streamed in.
+
+				The first version compared `boxes` alone and printed
+				"INCOMPLETE -- 42 of 46" on a world that was in fact complete:
+				the 4 missing ones were rotated parts the adapter drops on
+				purpose. A verdict that cries wolf on a healthy world is worse
+				than no verdict, because the next real alarm gets ignored.
+			]=]
+			verdict = string.format(
+				"INCOMPLETE -- %d converted + %d skipped, of %d parts (%d unaccounted)",
+				boxes,
+				skipped,
+				streamed,
+				streamed - boxes - skipped
+			)
 		elseif boxes == 0 then
 			verdict = "EMPTY -- no collision geometry at all"
+		elseif boxes + skipped == streamed and skipped > 0 then
+			--[=[
+				Everything is accounted for, but not everything is SOLID.
+				A rotated part cannot be one axis-aligned box, so it is
+				dropped and the player passes through it. Saying plain "ok"
+				here would hide that the surf ramp does not exist -- which is
+				the next thing anyone would try to test.
+			]=]
+			verdict = string.format(
+				"COMPLETE, but %d part(s) are NOT SOLID (rotated)",
+				skipped
+			)
 		else
 			verdict = "ok"
 		end
 		add("verdict", verdict)
+		local skippedNames = diag.world.SkippedNames
+		if skipped and skipped > 0 and skippedNames and #skippedNames > 0 then
+			add("  not solid", table.concat(skippedNames, ", "))
+		end
 		add("traces last step", tostring(diag.world.tracesLastStep))
 		add("last step seconds", tostring(diag.world.lastStepSeconds))
 	end

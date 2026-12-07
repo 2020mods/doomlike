@@ -1083,6 +1083,9 @@ function GoldSrcController.GetDiagnostics(self: InternalMovementController): any
 			SkippedTerrain = if self._worldAdapter
 				then self._worldAdapter:SkippedTerrain()
 				else nil,
+			SkippedNames = if self._worldAdapter
+				then self._worldAdapter:SkippedNames()
+				else nil,
 			SettleReasonAtSpawn = self._settleReasonAtSpawn,
 			LastSettleReason = self._lastSettleReason,
 		},
