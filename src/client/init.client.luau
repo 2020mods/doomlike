@@ -77,7 +77,25 @@ add(Shared:WaitForChild("movement"), "CollisionWorld")
 add(Shared:WaitForChild("movement"), "GoldSrcMovement")
 add(Shared:WaitForChild("movement"), "GoldSrcPlayerMove")
 
-local clientRoot = script.Parent
+--[=[
+	`script` IS THE FOLDER. NOT `script.Parent`.
+
+	Rojo's `init` convention makes this file the class the folder would
+	otherwise have had: `Client` becomes a LocalScript and the modules beside
+	this file become its CHILDREN. So the folder's contents are reached through
+	`script`, and `script.Parent` is `StarterPlayerScripts`.
+
+	This is the exact mistake the previous rename introduced and did not finish.
+	`script.Parent:WaitForChild("movement")` asked StarterPlayerScripts for a
+	child that is inside this script, and the line below is the one that
+	reported it:
+
+	    Infinite yield possible on 'PlayerScripts:WaitForChild("movement")'
+
+	It is worth stating plainly because `script.Parent` looks more like "the
+	folder" than `script` does, and it is the version a reader will guess.
+]=]
+local clientRoot = script
 add(clientRoot:WaitForChild("movement"), "CollisionAdapter")
 add(clientRoot:WaitForChild("movement"), "CharacterBody")
 add(clientRoot:WaitForChild("movement"), "CharacterCollider")
