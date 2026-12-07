@@ -50,6 +50,8 @@ const PURE_MODULES = [
 	["shared/maps/Map02.luau", "Map02"],
 	["shared/maps/Parkour01.luau", "Parkour01"],
 	["shared/maps/MapDefs.luau", "MapDefs"],
+	["shared/maps/MapReport.luau", "MapReport"],
+	["shared/maps/MapInstancer.luau", "MapInstancer"],
 ];
 
 //[=[
@@ -121,7 +123,19 @@ __shared.diagnostics = __node("diagnostics")
 __shared.movement = __node("movement")
 local __rs = __node("ReplicatedStorage")
 __rs.GodlikeShared = __shared
-game = { GetService = function() return __rs end }
+game = {
+	GetService = function(_, name)
+		--[=[
+			RunService answers IsRunning: the offline VM is never "running", which
+			is exactly the EDIT MODE the Command Bar starts in -- so the generated
+			invocation is exercised in the mode people actually use.
+		]=]
+		if name == "RunService" then
+			return { IsRunning = function() return false end }
+		end
+		return __rs
+	end,
+}
 workspace = __node("Workspace")
 -- The VM has no loader; this is the only place a global is replaced, and it is
 -- replaced with a lookup rather than a fake that always succeeds.
@@ -184,7 +198,13 @@ Enum = { Material = setmetatable({}, { __index = function(_, k) return k end }) 
 						? "movement"
 						: "maps";
 		lines.push(`do`);
-		lines.push(`local __node = { Parent = __shared.${folder}, Name = "${name}" }`);
+		//[=[
+		// GetFullName is needed by MapInstancer.commandBar, which builds the
+		// Command Bar line from where the module actually is. The node carries
+		// its own path, so the generated line is checked against the real tree
+		// rather than against a hard-coded string.
+		//]=]
+		lines.push(`local __node = { Parent = __shared.${folder}, Name = "${name}", GetFullName = function(self) return "ReplicatedStorage.GodlikeShared.${folder}." .. self.Name end }`);
 		lines.push(`__shared.${folder}.${name} = __node`);
 		lines.push(`__REGISTRY.${name} = (function(script)`);
 		lines.push(read(file));
@@ -2175,6 +2195,36 @@ end
 for _, plan in plans do
 	assert(plan.Measurements.duckedHull < plan.Measurements.standingHull,
 		string.format("%s: ducked hull %.2f is not below standing %.2f", plan.MapId, plan.Measurements.duckedHull, plan.Measurements.standingHull))
+end
+
+-- 11. THE COMMAND BAR INVOCATION MUST BE PASTEABLE.
+-- This is the line a person actually types, so it is worth a test: a wrong path
+-- or a missing bracket is a five-minute detour every time it happens, and it
+-- happens to me as often as to anyone.
+local ids = MapInstancer.ids()
+assert(#ids >= 3, "MapInstancer must list the maps")
+local call = MapInstancer.commandBar("MAP01")
+assert(type(call) == "string" and #call > 0, "commandBar must return text")
+assert(string.find(call, 'build("MAP01")', 1, true),
+	"the invocation must call build with the map id: " .. call)
+assert(string.find(call, "require(game.", 1, true),
+	"the invocation must be a require of an absolute path: " .. call)
+-- Balanced brackets: the first version of this line was missing its closing
+-- paren, and the Command Bar would have reported a syntax error rather than
+-- building anything.
+local opens, closes = 0, 0
+for char in call:gmatch("[%(%)]") do
+	if char == "(" then opens += 1 else closes += 1 end
+end
+assert(opens == closes, string.format("unbalanced brackets in the invocation (%d open, %d close): %s", opens, closes, call))
+-- It must say which mode it is in, because edit mode writes into the place and
+-- play mode does not.
+assert(string.find(call, "MODE", 1, true), "the invocation must name the execution mode: " .. call)
+
+-- 12. The help text must name every map, or it is a stale copy of the registry.
+local helpText = MapInstancer.help()
+for _, id in ids do
+	assert(string.find(helpText, id, 1, true), "help() does not mention " .. id)
 end
 
 return string.format("%d maps, %d parts, every geometry invariant holds", #plans, (function()

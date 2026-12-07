@@ -201,6 +201,32 @@ for (const file of walk(path.join(SRC, "client"))) {
 	// Only the instancer may create parts, and every map must carry a stamp.
 	const instancer = fs.readFileSync(path.join(mapsDir, "MapInstancer.luau"), "utf8");
 	check(instancer.includes('Instance.new("Part")'), "the instancer is what creates parts");
+
+	//[=[
+	// THE COMMAND BAR LINE IS A PRODUCT SURFACE.
+	//
+	// It is the first thing anyone types, and a wrong path or a missing bracket
+	// is a detour every single time. The path must be DERIVED from the module's
+	// location rather than written out, because a hard-coded path is a second
+	// copy of the project layout that drifts on its own.
+	//]=]
+	check(instancer.includes("GetFullName"),
+		"the Command Bar invocation is built from the module's real path",
+		"a hard-coded path is a second copy of the layout that will drift");
+	check(!/require\(game\.ReplicatedStorage\.GodlikeShared\.maps\.MapInstancer\)\"\.\./.test(instancer),
+		"the invocation path is not hard-coded");
+	check(instancer.includes("IsRunning"),
+		"the invocation reports whether it will persist",
+		"edit mode writes into the place, play mode does not -- silently is how work is lost");
+	check(instancer.includes("function MapInstancer.help"),
+		"the module can print its own usage");
+	// The instancer is the only file allowed to create Instances, and it must
+	// not need a player: it runs in edit mode from the Command Bar.
+	const instancerNoComments = instancer.replace(/--\[=\[[\s\S]*?\]=]/g, "").split("\n")
+		.filter((line) => !line.trimStart().startsWith("--")).join("\n");
+	check(!instancerNoComments.includes("LocalPlayer"),
+		"the instancer does not need a player",
+		"the Command Bar runs in edit mode, where Players.LocalPlayer does not exist");
 	check(instancer.includes("SetAttribute(\"Purpose\""),
 		"every built part carries its purpose",
 		"a part without its reason is a part nobody can safely change");

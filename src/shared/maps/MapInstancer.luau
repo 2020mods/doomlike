@@ -28,6 +28,7 @@
 ]=]
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
 
 local MapKit = require(script.Parent.MapKit)
 local MapBuilder = require(script.Parent.MapBuilder)
@@ -179,6 +180,82 @@ function MapInstancer.ids(): { string }
 		table.insert(out, map.Id)
 	end
 	return out
+end
+
+--[=[
+	THE COMMAND BAR SCRIPT.
+
+	Command Bar is a one-line window: it evaluates one statement and shows the
+	result. Everyone I have seen use it -- including me -- pastes a line, watches
+	it fail, and then spends ten minutes working out which of the three things
+	was wrong: the path, the API, or the execution context.
+
+	So the module ships its own invocation. `MapInstancer.commandBar("MAP01")`
+	returns the text a person can paste, with the correct path already resolved
+	from where this module actually is:
+
+	    require(game.ReplicatedStorage.GodlikeShared.maps.MapInstancer).build("MAP01")
+
+	Built from `script:GetFullName()` rather than hard-coded, because a hard-coded
+	path is a second copy of the project layout that drifts the moment anything
+	moves -- and it would be my own drift, not the reader's.
+
+	ONE CAVEAT THAT MATTERS MORE THAN THE SCRIPT ITSELF.
+
+	Command Bar evaluates in EDIT mode by default and in the Play-mode context if
+	you switch it. This builder works in both, but the workspace it writes to is
+	different:
+
+	  * Edit mode -- the parts are saved into the place file. That is how an
+	    authored map gets committed.
+	  * Play mode -- the parts are transient and vanish when the play-test ends.
+	    Good for inspecting geometry, useless if you forget and lose the work.
+
+	The returned text says which mode it is, so the answer is in the same line
+	rather than in a surprise an hour later.
+]=]
+---@param mapId string
+---@param verbose boolean?
+---@return string
+function MapInstancer.commandBar(mapId: string, verbose: boolean?): string
+	local path = script:GetFullName()
+	local call = string.format('require(game.%s).build("%s"', path, mapId)
+	if verbose then
+		call ..= ", true"
+	end
+	call ..= ")"
+
+	local running = RunService:IsRunning()
+	local where = if running
+		then "PLAY MODE: the parts are transient and vanish with the play-test"
+		else "EDIT MODE: the parts are written into the place file"
+
+	return string.format("%s\n-- %s", call, where)
+end
+
+--- The whole command bar helper, for pasting into a fresh session.
+---@return string
+function MapInstancer.help(): string
+	local ids = table.concat(MapInstancer.ids(), ", ")
+	return table.concat({
+		"[godlike map] paste into the Command Bar:",
+		"",
+		"  -- build a map (edit mode writes it into the place)",
+		'  require(game.ReplicatedStorage.GodlikeShared.maps.MapInstancer).build("MAP01")',
+		"",
+		"  -- same, with every part listed",
+		'  require(game.ReplicatedStorage.GodlikeShared.maps.MapInstancer).build("MAP02", true)',
+		"",
+		"  -- verify every map without touching the workspace",
+		"  require(game.ReplicatedStorage.GodlikeShared.maps.MapInstancer).check()",
+		"",
+		"  -- what can be built",
+		"  require(game.ReplicatedStorage.GodlikeShared.maps.MapInstancer).ids()",
+		"",
+		"  maps: " .. ids,
+		"",
+		"[godlike map] verbosity: build(id, true) prints every planned part with its purpose.",
+	}, "\n")
 end
 
 return MapInstancer
