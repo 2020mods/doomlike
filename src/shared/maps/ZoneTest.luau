@@ -81,4 +81,77 @@ function ZoneTest.atEnd(endPosition: Vector3?, endSize: Vector3?, point: Vector3
 	return ZoneTest.inside({ Position = endPosition, Size = size }, point)
 end
 
+--[=[
+	IS THE PLAYER STANDING ON THE PLATE?
+
+	THE BUG THIS EXISTS FOR, AND IT WAS THE WHOLE FINISH.
+
+	An Endpoint plate is a MARKER, not a level: the one in MAP01 is
+	0.9 x 1 x 0.9 with its top at Y = 2.4, so its box spans Y 1.4 ... 2.4.
+	The body standing on it has its FEET at 2.4 and its ROOT CENTRE at
+	5.127 -- 2.7 studs above the box, and 2.2 above it even lying down.
+
+	`atEnd` was handed `root.Position`, so it was asked "is the middle of the
+	player's body inside this knee-high slab", and the answer was always no.
+	The run could never finish, from any direction, on any plate. Standing
+	on the marker and standing ten studs away were indistinguishable.
+
+	So the test moves to the feet, and only in Y: the horizontal test stays
+	exactly as it was (the plate's own footprint), and touching is made a
+	little generous in Y because a plate is something you stand ON, not
+	something you pass through. The tolerance also rescues the case where
+	the feet are a fraction of a stud above the surface -- which is the
+	normal state of a settled body, not an error.
+]=]
+---@param endPosition Vector3? plate centre
+---@param endSize Vector3? plate size
+---@param feetPosition Vector3 feet (not the root centre)
+---@param toleranceStuds number? extra reach in Y, default PLATE_TOUCH_TOLERANCE
+---@return boolean
+function ZoneTest.onPlate(endPosition: Vector3?, endSize: Vector3?, feetPosition: Vector3, toleranceStuds: number?): boolean
+	if not endPosition then
+		return false
+	end
+	local size = endSize or Vector3.new(0, 0, 0.0)
+	local reach = toleranceStuds or ZoneTest.PLATE_TOUCH_TOLERANCE
+	-- Horizontally: the plate's footprint, unchanged.
+	local halfX = size.X * 0.5
+	local halfZ = size.Z * 0.5
+	if math.abs(feetPosition.X - endPosition.X) > halfX then
+		return false
+	end
+	if math.abs(feetPosition.Z - endPosition.Z) > halfZ then
+		return false
+	end
+	-- Vertically: at or below the top of the plate, and not through the floor.
+	-- The feet of a standing body sit ON the top, which is the boundary case
+	-- that the old centre test could not even approach.
+	local top = endPosition.Y + size.Y * 0.5
+	local bottom = endPosition.Y - size.Y * 0.5
+	return feetPosition.Y <= top + reach and feetPosition.Y >= bottom - reach
+end
+
+--[=[
+	WHERE THE FEET ARE, GIVEN WHERE THE BODY'S CENTRE IS.
+
+	The body is one part whose height IS the hull, so the feet are half a
+	height below its centre -- no table of character dimensions to keep in
+	sync, because the part is measured rather than described. In MAP01 that
+	is centre 5.127, height 5.45, feet 2.4: the top of the plate.
+
+	Kept here because it is the same fact as the plate test: a zone or a
+	plate is entered by the FEET, and every caller that passes a centre is
+	two and a half studs out.
+]=]
+---@param centre Vector3 body centre (HumanoidRootPart.Position)
+---@param bodyHeight number body height (the root part's Size.Y)
+function ZoneTest.feetOf(centre: Vector3, bodyHeight: number)
+	return Vector3.new(centre.X, centre.Y - bodyHeight * 0.5, centre.Z)
+end
+
+--- How far above/below a plate's top the feet may be and still count as
+--- standing on it. Small: this is for a settled body and a body that has just
+--- touched down, not for a player flying past.
+ZoneTest.PLATE_TOUCH_TOLERANCE = 0.5
+
 return ZoneTest
