@@ -2183,6 +2183,42 @@ return string.format("13 action-log invariants over a %d-entry ring", ActionLog.
 	past, so they are worth asserting: a command that returns a string nobody
 	can read is worse than no command, because it looks like the system is fine.
 ]=]
+-- A FROZEN MODULE MUST REGISTER BY NAME, NOT BY ASSIGNMENT.
+--
+-- This is the bug that took the whole client down: table.freeze(CameraConfig)
+-- is the right way for a data table to say "nobody mutates me", and the
+-- bootstrap then did "module.Name = name", which raises
+--
+--     attempt to modify a readonly table
+--
+-- at the call site -- in Init, naming no file. Fifteen modules freeze
+-- themselves, so the manifest died on the first config.
+--
+-- The regression test is the freeze itself: register a frozen table that has
+-- no Name, and require that it registers under the name given, that get()
+-- finds it, and that nothing tried to write to it.
+do
+	local frozen = table.freeze({ Dependencies = {} })
+	local manager = ModuleManager.new("test")
+	local ok, err = pcall(function()
+		manager:register(frozen, "FrozenConfig")
+	end)
+	assert(ok, "registering a frozen module must not raise: " .. tostring(err))
+	assert(manager:has("FrozenConfig"), "the frozen module is registered under the name it was given")
+	assert(manager:get("FrozenConfig") == frozen, "get returns the frozen table itself")
+	assert(manager:nameOf(frozen) == "FrozenConfig", "the manager can name a module it cannot write to")
+	assert(frozen.Name == nil, "register must not write to a frozen module")
+end
+
+-- A module that declares its own Name keeps it; the argument is a fallback.
+do
+	local manager = ModuleManager.new("test")
+	local declared = { Name = "Declared" }
+	manager:register(declared, "Ignored")
+	assert(manager:has("Declared"), "a declared Name wins over the argument")
+	assert(not manager:has("Ignored"), "the argument must not shadow a declared Name")
+end
+
 local function fakeManager()
 	local manager = ModuleManager.new("test")
 	manager:register({ Name = "A", Dependencies = {} })

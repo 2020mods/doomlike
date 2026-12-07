@@ -63,10 +63,8 @@ local UserInputService = game:GetService("UserInputService")
 
 local shared = ReplicatedStorage:WaitForChild("Shared")
 local mapsFolder = shared:WaitForChild("maps")
-local configFolder = shared:WaitForChild("config")
 local MapDefs = require(mapsFolder:WaitForChild("MapDefs"))
 local MapKit = require(mapsFolder:WaitForChild("MapKit"))
-local GameMode = require(configFolder:WaitForChild("GameMode"))
 --[=[
 	UiRegistry IS ADDRESSED BY PATH, NOT BY SIBLING LOOKUP.
 
@@ -80,12 +78,9 @@ local GameMode = require(configFolder:WaitForChild("GameMode"))
 	Dependencies, so they cannot ask the manager. The absolute path is the next
 	best thing: it is true from anywhere in the tree and it breaks loudly.
 ]=]
-local UiRegistry = require(
-	game:GetService("ReplicatedStorage")
-		:WaitForChild("Shared")
-		:WaitForChild("core")
-		:WaitForChild("UiRegistry")
-)
+local coreFolder = shared:WaitForChild("core")
+local GameMode = require(coreFolder:WaitForChild("GameMode"))
+local UiRegistry = require(coreFolder:WaitForChild("UiRegistry"))
 
 --[=[
 	THE PALETTE.

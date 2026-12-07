@@ -31,6 +31,27 @@
 local Bootstrap = {}
 
 --[=[
+	THE NAME A MODULE WAS LOADED UNDER.
+
+	Fifteen data modules end with `return table.freeze(CameraConfig)`. A frozen
+	table cannot be given a field, so "the module knows its own name" is not
+	true for them -- and writing to one raises "attempt to modify a readonly
+	table" in the CALLER, which is the bootstrap, with nothing naming the file.
+
+	The loader already knows the name: it is the file. Recorded here, keyed
+	weakly so requiring the same module twice does not leak, and read back by
+	the initializer when it registers.
+]=]
+local namesByModule: { [any]: string } = setmetatable({}, { __mode = "k" }) :: any
+
+--- The name a module was loaded under, or nil if it was not loaded here.
+---@param module any
+---@return string?
+function Bootstrap.nameOf(module: any): string?
+	return namesByModule[module]
+end
+
+--[=[
 	WAIT FOR A CHILD BY NAME, WITH A MESSAGE A HUMAN CAN ACT ON.
 
 	A bare `WaitForChild(name)` waits forever and says nothing. When a mapping in
@@ -97,6 +118,8 @@ function Bootstrap.requireModule(parent: Instance, name: string, required: { str
 		)
 	end
 
+	namesByModule[result] = name
+
 	for _, functionName in required or {} do
 		if type(result[functionName]) ~= "function" then
 			error(
@@ -137,7 +160,9 @@ function Bootstrap.loadManifest(folder: Instance, required: { string }?): { any 
 
 	for _, child in children do
 		if child:IsA("ModuleScript") and not string.find(child.Name, "^_") then
-			table.insert(modules, Bootstrap.requireModule(child.Parent, child.Name, required))
+			local module = Bootstrap.requireModule(child.Parent, child.Name, required)
+			namesByModule[module] = child.Name
+			table.insert(modules, module)
 		end
 	end
 

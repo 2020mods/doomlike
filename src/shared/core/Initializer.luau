@@ -31,6 +31,7 @@
 ]=]
 
 local ModuleManager = require(script.Parent.ModuleManager)
+local Bootstrap = require(script.Parent.Bootstrap)
 
 local Initializer = {}
 
@@ -49,8 +50,24 @@ local function boot(context: string, modules: { ModuleManager.Module }): ModuleM
 	managers[context] = manager
 
 	for _, module in modules do
-		if not manager:has(module.Name) then
+		--[=[
+			THE NAME COMES FROM THE LOADER FOR A FROZEN MODULE.
+
+			`return table.freeze(CameraConfig)` means the module cannot be told
+			its own name -- the assignment raises, and it raises HERE, in the
+			bootstrap, naming no file. Bootstrap records the name it loaded the
+			module under (it is the file name), so registration passes it
+			alongside instead of writing into the module.
+
+			A module that declares `Name` keeps it: that is how services are
+			written, and it lets the same table be registered under a chosen
+			name in a test.
+		]=]
+		local name = module.Name or Bootstrap.nameOf(module)
+		if name == nil then
 			manager:register(module)
+		elseif not manager:has(name) then
+			manager:register(module, name)
 		end
 	end
 

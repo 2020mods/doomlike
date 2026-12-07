@@ -1043,6 +1043,190 @@ check(
 	check(sideways.length === 0, "services and widgets never require by sibling lookup", sideways.join(", "));
 }
 
+// EVERY LOCAL require(...) MUST POINT AT A MODULE THAT EXISTS.
+//
+// This is the check whose absence shipped two broken files.
+//
+//   * `Menu` required `config.GameMode`; GameMode lives in `core`. Nothing
+//     loaded Menu statically, so no test ever ran that line -- and the menu
+//     would have failed on the first frame, after the cursor was already freed.
+//   * the server manifest listed seven map modules and not MapDefs, which
+//     `MapService` declares as a dependency. The manager caught that one, but
+//     only at boot, in Studio, on whoever pressed Play.
+//
+// A require path is a chain of folder names ending in a module name. Every
+// folder in the chain must exist under src/ holding that module -- checkable
+// without a Roblox Instance tree.
+{
+	const FOLDERS = new Map();
+	for (const file of walk(SRC)) {
+		if (!file.endsWith(".luau")) continue;
+		const dir = path.dirname(file);
+		const name = path.basename(dir);
+		if (!FOLDERS.has(name)) FOLDERS.set(name, new Set());
+		FOLDERS.get(name).add(path.basename(file).replace(/\.luau$/, ""));
+	}
+	const resolveFolder = (folderName, moduleName) =>
+		FOLDERS.has(folderName) && FOLDERS.get(folderName).has(moduleName);
+
+	// FINDING THE ARGUMENT OF require(...).
+	//
+	// A regex over /require\(([^()]*?)\)/ finds nothing useful: every real call
+	// is require(a:WaitForChild("b"):WaitForChild("c")), and the inner parens
+	// stop such a match at zero length. That is how the first version of this
+	// check reported OK on the line that was broken.
+	//
+	// So the scan is balanced: from the opening paren, walk forward counting
+	// parens and skipping string literals until the one that closes it.
+	const callArgs = (text, openParenIndex) => {
+		let depth = 0;
+		let quote = null;
+		for (let i = openParenIndex; i < text.length; i += 1) {
+			const ch = text[i];
+			if (quote) {
+				if (ch === "\\") { i += 1; continue; }
+				if (ch === quote) quote = null;
+				continue;
+			}
+			if (ch === '"' || ch === "'") { quote = ch; continue; }
+			if (ch === "(") depth += 1;
+			else if (ch === ")") {
+				depth -= 1;
+				if (depth === 0) return text.slice(openParenIndex + 1, i);
+			}
+		}
+		return null;
+	};
+
+	const broken = [];
+	for (const file of walk(SRC)) {
+		if (!file.endsWith(".luau")) continue;
+		const source = fs.readFileSync(file, "utf8");
+		// Strip block comments and whole-line comments so a require shown in an
+		// explanation is not mistaken for a real one.
+		const code = source.replace(/--\[=\[[\s\S]*?\]=]/g, "").split("\n")
+			.filter((line) => !line.trimStart().startsWith("--")).join("\n");
+
+		for (let at = code.indexOf("require("); at !== -1; at = code.indexOf("require(", at + 1)) {
+			const args = callArgs(code, at + 7);
+			if (!args) continue;
+			const names = [...args.matchAll(/WaitForChild\("([^"]+)"\)/g)].map((m) => m[1]);
+			if (names.length < 2) continue; // a local folder ref, or require(script.Parent.X)
+
+			const moduleName = names[names.length - 1];
+			const folderName = names[names.length - 2];
+			if (!resolveFolder(folderName, moduleName)) {
+				broken.push(path.relative(ROOT, file) + ": " + folderName + "." + moduleName + " does not exist");
+			}
+		}
+
+		// require(script.Parent:WaitForChild("X")) -- the sibling must exist.
+		for (const match of code.matchAll(/require\(script\.Parent:WaitForChild\("([^"]+)"\)\)/g)) {
+			const sibling = path.join(path.dirname(file), match[1] + ".luau");
+			if (!fs.existsSync(sibling)) broken.push(path.relative(ROOT, file) + ": sibling " + match[1] + " does not exist");
+		}
+	}
+	check(broken.length === 0, "every require path points at a module that exists", broken.join(" | "));
+}
+
+// EVERY DECLARED DEPENDENCY MUST BE REGISTERED WHERE THE MODULE IS LOADED.
+//
+// `MapService.Dependencies = { "MapDefs", ... }` while the server manifest
+// listed seven map modules without MapDefs. The manager reported it at boot --
+// correct, but only in Studio. The dependency is in the file, so it is
+// checkable here, before anyone presses Play.
+//
+// WHICH FOLDER BELONGS TO WHICH SIDE MATTERS. `shared/services` is not loaded
+// on the client: MapService builds geometry on the server and the client talks
+// to it over a RemoteFunction. Scanning shared/services against the client
+// manifest reports MapService's dependencies as missing, and a check that cries
+// wolf is a check that gets deleted. So loadManifest is matched to the root it
+// is called on: `Shared:WaitForChild("services")` is the shared folder,
+// `clientRoot:WaitForChild("services")` is the client one.
+{
+	const manifestOf = (initFile) => {
+		const source = fs.readFileSync(initFile, "utf8");
+		const names = new Set();
+		for (const m of source.matchAll(/requireModule\([^,]+,\s*"([^"]+)"/g)) names.add(m[1]);
+		for (const m of source.matchAll(/add\([^,]+,\s*"([^"]+)"/g)) names.add(m[1]);
+		for (const m of source.matchAll(/for _, name in \{([^}]*)\}/g)) {
+			for (const n of m[1].matchAll(/"([^"]+)"/g)) names.add(n[1]);
+		}
+
+		// loadManifest(folder) -- the argument is `Shared:WaitForChild("services")`,
+		// whose own parens defeat a [^)]*? regex, so the balanced walker is reused.
+		const loadedFolders = [];
+		for (let at = source.indexOf("loadManifest("); at !== -1; at = source.indexOf("loadManifest(", at + 1)) {
+			const args = (function balanced(text, openParenIndex) {
+				let depth = 0;
+				let quote = null;
+				for (let i = openParenIndex; i < text.length; i += 1) {
+					const ch = text[i];
+					if (quote) {
+						if (ch === "\\") { i += 1; continue; }
+						if (ch === quote) quote = null;
+						continue;
+					}
+					if (ch === '"' || ch === "'") { quote = ch; continue; }
+					if (ch === "(") depth += 1;
+					else if (ch === ")") {
+						depth -= 1;
+						if (depth === 0) return text.slice(openParenIndex + 1, i);
+					}
+				}
+				return null;
+			})(source, at + 12);
+			if (!args) continue;
+			const folder = args.match(/WaitForChild\("([a-z]+)"\)/);
+			if (folder) loadedFolders.push(folder[1]);
+		}
+		return { names, loadedFolders };
+	};
+
+	const SIDE_FOLDERS = {
+		server: [path.join(SRC, "shared", "services"), path.join(SRC, "shared", "core")],
+		client: [path.join(SRC, "client", "services"), path.join(SRC, "client", "core")],
+	};
+
+	const problems = [];
+	for (const side of ["server", "client"]) {
+		const initFile = path.join(SRC, side, side === "server" ? "Init.server.luau" : "Init.client.luau");
+		const { names, loadedFolders } = manifestOf(initFile);
+
+		const dirsFor = (folderName) =>
+			SIDE_FOLDERS[side].filter((folder) => path.basename(folder) === folderName);
+
+		// Modules inside a loadManifest folder ARE registered -- that is the
+		// whole point of loadManifest. They count as present.
+		for (const folderName of loadedFolders) {
+			for (const full of dirsFor(folderName)) {
+				if (!fs.existsSync(full)) continue;
+				for (const entry of fs.readdirSync(full).filter((f) => f.endsWith(".luau"))) {
+					names.add(entry.replace(/\.luau$/, ""));
+				}
+			}
+		}
+
+		for (const folderName of loadedFolders) {
+			for (const full of dirsFor(folderName)) {
+				if (!fs.existsSync(full)) continue;
+				for (const entry of fs.readdirSync(full).filter((f) => f.endsWith(".luau"))) {
+					const src = fs.readFileSync(path.join(full, entry), "utf8");
+					const code = src.replace(/--\[=\[[\s\S]*?\]=]/g, "").split("\n")
+						.filter((line) => !line.trimStart().startsWith("--")).join("\n");
+					const declared = code.match(/Dependencies = \{([^}]*)\}/);
+					if (!declared) continue;
+					for (const dep of declared[1].matchAll(/"([^"]+)"/g)) {
+						if (names.has(dep[1])) continue;
+						problems.push(entry + ' needs "' + dep[1] + '", the ' + side + " manifest does not register it");
+					}
+				}
+			}
+		}
+	}
+	check(problems.length === 0, "every declared Dependency is registered by the manifest that loads the module", problems.join(" | "));
+}
+
 const total = checksRun;
 console.log(`\nChecked ${total} structural invariants.`);
 if (failures > 0) {
