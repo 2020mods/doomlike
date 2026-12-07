@@ -877,19 +877,52 @@ check(
 	check(!/MapPlan|MapParts|MapReport/.test(mapService), "the service no longer drives a builder",
 		"a leftover builder call would rebuild over hand-made geometry");
 	check(!mapService.includes('Instance.new("Part")'), "the service creates no geometry")
-	// 7. The menu must be the CSS layout, not the card layout.
+	//[=[
+	// 7. THE MENU IS BLACK, AND IT IS A LIST OF MAPS.
+
+	// It has been two other things: a card layout with a scrolling map column,
+	// and then a Counter-Strike style full-bleed photograph with a skyline
+	// painted procedurally, two mode selectors and a quit button. Both were
+	// replaced at the owner's request ("delete everything and make a black
+	// background with a list of maps"), so what is checked here is the thing
+	// that was asked for, not a preference of mine.
+	//]=]
 	const menu = fs.readFileSync(path.join(uiDir, "Menu.luau"), "utf8");
-	check(menu.includes("paintBackground"), "the menu paints a full-bleed background", "the reference menu is a photograph with words on it");
-	check(
-		!/КАРТЫ/.test(menu),
-		"the card layout's map column is gone",
-		"a right-hand scrolling map panel is a website menu, not a game's front door",
-	);
-	check(
-		/makeRow\(list, "Mode_/.test(menu) && /makeRow\(list, "Quit"/.test(menu),
-		"the commands are one vertical list",
-		"modes, maps and quit must all live in the same left-aligned column",
-	);
+	const menuCode = menu.replace(/--\[=\[[\s\S]*?\]=]/g, "").split("\n")
+		.filter((line) => !line.trimStart().startsWith("--")).join("\n");
+
+	check(/background\s*=\s*Color3\.fromRGB\(0,\s*0,\s*0\)/.test(menuCode),
+		"the menu background is black, not a painted skyline",
+		"a picture behind the list is something to read past on the way to the list");
+	check(!/paintBackground|Skyline|Silhouettes/.test(menuCode),
+		"the procedural artwork is gone with it");
+	check(menuCode.includes("MapDefs.refresh()"),
+		"the list is read from the place every time it is drawn",
+		"a cached list is a menu that can offer a map the server cannot find");
+	check(/for index, map in maps do/.test(menuCode) && /rowText\(map\)/.test(menuCode),
+		"one row per map, built from the registry");
+
+	// The rows are the whole interface, so there must be no mode selector and no
+	// quit row left over: both were rows in the old list and both are decisions
+	// the player should not have to make before seeing a map.
+	check(!/makeRow\(list, "Mode_/.test(menuCode), "there is no mode selector",
+		"a mode is chosen before the player knows which maps exist");
+	check(!/Quit|ВЫХОД/.test(menuCode), "there is no quit row",
+		"the list of maps is the menu, so the list is what it offers");
+
+	// Keyboard and mouse must both drive the same two actions, and the keys must
+	// be gated on the menu actually being up -- Enter is a game key too.
+	check(/Enum\.KeyCode\.Down/.test(menuCode) && /Enum\.KeyCode\.Up/.test(menuCode),
+		"the arrow keys move the selection");
+	check(/GameMode\.isMenu/.test(menuCode),
+		"the keys are gated on the menu being up",
+		"a hidden menu that still answers Enter steals the key from the game");
+	check(/MouseButton1Click/.test(menuCode), "and the mouse works, row by row");
+
+	// An empty list has to say why: a black screen with a title and no rows is
+	// indistinguishable from a menu that failed to load.
+	check(menuCode.includes("NoMaps") && menuCode.includes("Spawnpoint"),
+		"an empty list names the folder and the parts a map needs");
 }
 
 // NO ORPHAN MODULES, AND THE ROLE IS VISIBLE IN THE PATH.
