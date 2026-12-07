@@ -90,6 +90,7 @@ export type Module = {
 export type Manager = {
 	_context: string,
 	_modules: { [string]: Module },
+	_names: { [Module]: string },
 	_order: { string },
 	_state: string,
 	_startedAt: number,
@@ -121,6 +122,7 @@ function ModuleManager.new(context: string): Manager
 		_context = context,
 		_modules = {},
 		_order = {},
+		_names = {},
 		_state = "empty",
 		_startedAt = 0,
 		_initSeconds = 0,
@@ -137,9 +139,35 @@ end
 	overwrite, because two modules claiming "Menu" means one of them is dead
 	code that still runs its Init.
 ]=]
-function ModuleManager.register(self: Manager, module: Module): Manager
+function ModuleManager.register(self: Manager, module: Module, name: string?): Manager
 	assert(type(module) == "table", self._context .. ": a module must be a table")
-	assert(type(module.Name) == "string" and #module.Name > 0, self._context .. ": a module must have a Name")
+
+	--[=[
+		THE NAME IS A PARAMETER, BECAUSE THE MODULE MAY BE FROZEN.
+
+		Fifteen files end with `return table.freeze(CameraConfig)`. That is how
+		a data table says "nobody mutates me", and it means the manager must
+		never name it by writing to it:
+
+		    if module.Name == nil then module.Name = name end
+
+		raises "attempt to modify a readonly table" AT THE CALL SITE -- in the
+		bootstrap, with no module named in the message. On the client it killed
+		the manifest on the first config file, and the stack pointed at line 51
+		of Init rather than at CameraConfig.
+
+		So a module that declares `Name` keeps it, and one that does not gets
+		the caller's name, which the manager stores in its own table. Nothing
+		outside a module ever writes to the module.
+	]=]
+	-- A module's own Name is its identity and always wins. The argument is a
+	-- FALLBACK, for the frozen tables that cannot declare one -- not an
+	-- override, so a typo in a manifest cannot silently rename a service and
+	-- leave every `manager:get("Camera")` looking for a module that is now
+	-- called something else.
+	local resolved = module.Name or name
+	assert(type(resolved) == "string" and #resolved > 0,
+		self._context .. ": a module must have a Name, or be registered with one")
 
 	--[=[
 		ARITY GUARD.
@@ -155,7 +183,7 @@ function ModuleManager.register(self: Manager, module: Module): Manager
 	for _, method in { "Init", "Start", "Stop", "Debug" } do
 		local fn = module[method]
 		if fn ~= nil then
-			assert(type(fn) == "function", string.format("%s: %s.%s must be a function", self._context, module.Name, method))
+			assert(type(fn) == "function", string.format("%s: %s.%s must be a function", self._context, resolved, method))
 			--[=[
 				debug.info(fn, "a") returns the ARITY as a NUMBER in this Luau,
 				not a table. Reading `.params` off it raised inside register and
@@ -167,9 +195,9 @@ function ModuleManager.register(self: Manager, module: Module): Manager
 					string.format(
 						"%s: %s.%s takes one parameter, so it would receive the MODULE as its argument instead of the manager. Declare it as function %s.%s(self, manager)",
 						self._context,
-						module.Name,
+						resolved,
 						method,
-						module.Name,
+						resolved,
 						method
 					),
 					2
@@ -178,18 +206,19 @@ function ModuleManager.register(self: Manager, module: Module): Manager
 		end
 	end
 
-	if self._modules[module.Name] then
+	if self._modules[resolved] then
 		error(
 			string.format(
 				"%s: two modules are both called %q. Rename one -- a duplicate name makes one of them unreachable while its Init still runs",
 				self._context,
-				module.Name
+				resolved
 			),
 			2
 		)
 	end
 
-	self._modules[module.Name] = module
+	self._modules[resolved] = module
+	self._names[module] = resolved
 	self._state = "registering"
 	return self
 end
@@ -199,6 +228,14 @@ function ModuleManager.registerMany(self: Manager, modules: { Module }): Manager
 		self:register(module)
 	end
 	return self
+end
+
+--- The name a module was registered under. For a frozen module this is the
+--- only place the name exists: the table cannot hold it.
+---@param module Module
+---@return string?
+function ModuleManager.nameOf(self: Manager, module: Module): string?
+	return self._names[module]
 end
 
 function ModuleManager.has(self: Manager, name: string): boolean

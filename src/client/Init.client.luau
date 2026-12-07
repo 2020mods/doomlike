@@ -45,11 +45,20 @@ local DebugMenu = require(Core:WaitForChild("DebugMenu"))
 ]=]
 local modules = {}
 
+--[=[
+	ADD A MODULE TO THE MANIFEST.
+
+	It does NOT stamp `module.Name = name`. Fifteen data modules end with
+	`return table.freeze(...)`, and writing to a frozen table raises "attempt to
+	modify a readonly table" at this line -- which is what took the whole client
+	down, with a stack that pointed here and named nothing.
+
+	Bootstrap already records the name it loaded the module under; the
+	initializer passes that to `register` as a parameter. Nothing writes to a
+	module from outside.
+]=]
 local function add(folder: Instance, name: string, required: { string }?)
 	local module = Bootstrap.requireModule(folder, name, required)
-	if module.Name == nil then
-		module.Name = name
-	end
 	table.insert(modules, module)
 	return module
 end
@@ -128,6 +137,24 @@ add(Shared:WaitForChild("diagnostics"), "ActionLog")
 	The manager does not care about this order; it sorts by Dependencies. The
 	order here is for the human reading the manifest.
 ]=]
+--[=[
+	THE MAP DEFINITIONS, BECAUSE THE MENU IS THE LIST OF THEM.
+
+	`Menu` requires MapDefs and MapKit to render the map list -- it is the one
+	widget that shows data rather than owning a screen's behaviour. Neither was
+	in this manifest: `Menu` is registered by name and required its own
+	dependencies by path, so nothing here ever noticed, and the menu would have
+	failed on the first frame with "MapDefs is not a valid member".
+
+	The server loads the same files for the builder. Both sides naming them is
+	honest: a map definition is shared data, and the client needs it to draw a
+	list even though it never builds geometry.
+]=]
+local mapsFolder = Shared:WaitForChild("maps")
+for _, name in { "MapKit", "MapDefs", "Map01", "Map02", "Parkour01" } do
+	table.insert(modules, Bootstrap.requireModule(mapsFolder, name))
+end
+
 for _, module in Bootstrap.loadManifest(clientRoot:WaitForChild("services")) do
 	table.insert(modules, module)
 end

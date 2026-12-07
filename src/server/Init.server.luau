@@ -45,7 +45,7 @@ local modules = {}
 -- The map pipeline. These are plain data modules with a Name bolted on; they
 -- have no Init of their own because they are definitions, not services.
 local mapsFolder = Shared:WaitForChild("maps")
-for _, name in { "MapKit", "Map01", "Map02", "Parkour01", "MapPlan", "MapReport", "MapParts" } do
+for _, name in { "MapKit", "MapDefs", "Map01", "Map02", "Parkour01", "MapPlan", "MapReport", "MapParts" } do
 	local module = Bootstrap.requireModule(mapsFolder, name)
 	--[=[
 		DEFINITION MODULES GET A NAME, NOT A LIFECYCLE.
@@ -54,9 +54,24 @@ for _, name in { "MapKit", "Map01", "Map02", "Parkour01", "MapPlan", "MapReport"
 		the manager can order it, report it, and hand it to MapDefs by name --
 		without every data file having to carry empty Init/Start functions.
 	]=]
-	if module.Name == nil then
-		module.Name = name
-	end
+	table.insert(modules, module)
+end
+
+--[=[
+	THE CONFIG THE SERVER'S SERVICES DEPEND ON.
+
+	PhysicsService declares `Dependencies = { "MovementConfig" }` and the
+	manifest never loaded it. That is not a subtle bug: the manager reported
+	"no module called MovementConfig" at boot, twice (once per visit through
+	the map pipeline), and the server came up with PhysicsService dead. Nobody
+	noticed because the offline tests run the manager on fake modules and the
+	structure test looked at the client's manifest only.
+
+	The client has always loaded these; the server inherited the data modules
+	and not the config. Both sides now name what they need.
+]=]
+for _, name in { "ScaleConfig", "MovementConfig", "MovementProfiles" } do
+	local module = Bootstrap.requireModule(Shared:WaitForChild("config"), name)
 	table.insert(modules, module)
 end
 
