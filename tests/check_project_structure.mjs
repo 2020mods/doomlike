@@ -1429,8 +1429,140 @@ check(
 	// The client manifest reaches its children through script.Parent, which is
 	// only correct while the script IS the folder. Assert the code still does it
 	// that way: a rewrite to a path would hide the moment this breaks.
-	const clientInit = fs.readFileSync(path.join(SRC, "client", "init.client.luau"), "utf8");
-	check(clientInit.includes("script.Parent"), "the client manifest addresses its folder through script.Parent");
+	// NOT CHECKED HERE: whether the manifest says `script` or `script.Parent`.
+	// It said `script.Parent` and that was the bug -- see the Rojo-tree check
+	// below, which is the only honest way to test it.
+}
+
+// THE ROJO TREE, BUILT FROM THE PROJECT FILE, AND THE PATHS THE CODE WALKS.
+//
+// `script.Parent` versus `script` cannot be settled by reading the manifest --
+// both are valid Luau and both look like "the folder". It is settled by what
+// Rojo puts in the tree, and Rojo's rule is:
+//
+//     a directory's own script (init.luau / init.client.luau / init.server.luau)
+//     BECOMES the instance for that directory; the directory's other files
+//     become its children.
+//
+// So for src/client mapped to StarterPlayerScripts.Client:
+//
+//     init.client.luau  ->  LocalScript named "Client"
+//     movement/         ->  Folder INSIDE that LocalScript
+//
+// and the manifest must therefore read `script`, never `script.Parent`. The
+// reverse produced, in Studio:
+//
+//     Infinite yield possible on 'PlayerScripts:WaitForChild("movement")'
+//
+// This builds the instance tree the way Rojo builds it, then simulates the
+// initializer's own accesses and asserts every name it asks for is there.
+{
+	const project = JSON.parse(fs.readFileSync(PROJECT, "utf8"));
+
+	// mapping is a Rojo tree node; sourceDir is the directory it is built from,
+	// or null for a node that only exists as a mapping (a service).
+	function buildInstance(name, mapping, sourceDir) {
+		const node = { name, className: "Folder", children: new Map(), classNameFrom: null };
+		const entries = sourceDir && fs.existsSync(sourceDir) ? fs.readdirSync(sourceDir) : [];
+		let ownScript = null;
+
+		for (const entry of entries) {
+			const full = path.join(sourceDir, entry);
+			if (fs.statSync(full).isDirectory()) {
+				if (entry === "init") {
+					for (const inner of fs.readdirSync(full)) {
+						if (/^init\.luau$/.test(inner)) ownScript = path.join(full, inner);
+					}
+					continue;
+				}
+				node.children.set(entry, buildInstance(entry, undefined, full));
+				continue;
+			}
+			if (/^init\.(client|server)?\.luau$/.test(entry)) {
+				ownScript = full;
+				continue;
+			}
+			node.children.set(entry.replace(/\.luau$/, ""), { name: entry.replace(/\.luau$/, ""), className: "ModuleScript", children: new Map() });
+		}
+
+		if (ownScript) {
+			const base = path.basename(ownScript);
+			node.className = base.startsWith("init.client") ? "LocalScript" : base.startsWith("init.server") ? "Script" : "ModuleScript";
+			node.classNameFrom = ownScript;
+		}
+
+		for (const [key, value] of Object.entries(mapping || {})) {
+			if (key.startsWith("$")) continue;
+			if (!value || typeof value !== "object") continue;
+			const childDir = value["$path"] ? path.join(ROOT, value["$path"]) : null;
+			node.children.set(key, buildInstance(key, value, childDir));
+		}
+		return node;
+	}
+
+	const tree = buildInstance("$root", project.tree, null);
+
+	function find(node, name) {
+		for (const child of node.children.values()) {
+			if (child.name === name) return child;
+			const hit = find(child, name);
+			if (hit) return hit;
+		}
+		return null;
+	}
+
+	const clientNode = find(tree, "Client");
+	check(!!clientNode, "Rojo maps a Client node into StarterPlayerScripts");
+	if (clientNode) {
+		check(clientNode.className === "LocalScript",
+			"the Client node is a LocalScript (the init convention), not a Folder",
+			"it resolves to " + clientNode.className);
+
+		const clientInit = fs.readFileSync(path.join(SRC, "client", "init.client.luau"), "utf8");
+		const m = clientInit.match(/local\s+clientRoot\s*=\s*(script(\.Parent)?)\b/);
+		check(!!m, "the client manifest names a root (clientRoot = script...)");
+		if (m) {
+			check(m[2] === undefined,
+				"the client root is the script (which IS the folder), not its parent",
+				"clientRoot = " + m[1] + " -- under the init convention `script` is the Client node and `script.Parent` is StarterPlayerScripts, so the parent is not the folder");
+
+			if (!m[2]) {
+				const asked = [...clientInit.matchAll(/clientRoot:WaitForChild\("([^"]+)"\)/g)].map((x) => x[1]);
+				const seen = new Set();
+				const missing = [];
+				for (const name of asked) {
+					if (seen.has(name)) continue;
+					seen.add(name);
+					if (!clientNode.children.has(name)) missing.push(name);
+				}
+				check(seen.size >= 4,
+					"the client manifest asks its root for subfolders",
+					"only " + seen.size + " name(s) matched -- the simulation is not seeing the accesses");
+				check(missing.length === 0,
+					"every child the client manifest asks for exists inside the Client script",
+					missing.join(", "));
+			}
+		}
+
+		// Every subfolder the manifest loads must be a Folder inside the script,
+		// not a folded-away directory.
+		for (const sub of ["movement", "camera", "ui", "services", "core"]) {
+			const node = clientNode.children.get(sub);
+			check(node && node.className === "Folder",
+				"src/client/" + sub + " arrives as a Folder inside the Client script",
+				node ? "arrives as " + node.className : "missing from the tree");
+		}
+
+		const serverNode = find(tree, "Server");
+		if (serverNode) {
+			check(serverNode.className === "Script",
+				"the Server node is a Script (the init convention)",
+				"it resolves to " + serverNode.className);
+			const serverInit = fs.readFileSync(path.join(SRC, "server", "init.server.luau"), "utf8");
+			check(!/script\.Parent:WaitForChild/.test(serverInit),
+				"the server manifest does not walk into script.Parent");
+		}
+	}
 }
 
 const total = checksRun;
