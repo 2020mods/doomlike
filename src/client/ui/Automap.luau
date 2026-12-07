@@ -43,6 +43,15 @@ type InternalAutomap = Automap & {
 	_render: (self: InternalAutomap) -> (),
 }
 
+--[=[
+	THE REGISTRY IS THE ONLY WAY TO MAKE A GUI HERE.
+
+	Every screen in this project claims its name first, so a GUI cannot be
+	created twice. The failure this prevents: four modules each creating their
+	own ScreenGui on every respawn, and the PlayerGui growing 5 -> 9 -> 13.
+]=]
+local UiRegistry = require(script.Parent:WaitForChild("UiRegistry"))
+
 local Automap = {}
 Automap.__index = Automap
 
@@ -72,16 +81,17 @@ local function makeArrowSegment(parent: Frame, x1: number, y1: number, x2: numbe
 end
 
 function Automap.new(getRootPart: () -> BasePart?, getYaw: () -> number): Automap
-	local localPlayer = Players.LocalPlayer
-	local playerGui = localPlayer:WaitForChild("PlayerGui")
+	--[=[
+		ONE AUTOMAP, NOT ONE PER RESPAWN.
 
-	local gui = Instance.new("ScreenGui")
-	gui.Name = "Automap"
-	gui.ResetOnSpawn = false
-	gui.IgnoreGuiInset = true
+		Claimed through the registry, which destroys any previous GUI with this
+		name before returning. A respawn that re-runs this constructor replaces
+		the old map instead of stacking a second one underneath it.
+	]=]
+	local playerGui, gui = UiRegistry.claim("Automap")
+	assert(playerGui and gui, "Automap.new needs a PlayerGui")
 	gui.DisplayOrder = 80
 	gui.Enabled = false
-	gui.Parent = playerGui
 
 	local backdrop = Instance.new("Frame")
 	backdrop.Name = "Backdrop"

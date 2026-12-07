@@ -29,6 +29,15 @@ type InternalLeaderboard = Leaderboard & {
 	_updatePlayerRow: (self: InternalLeaderboard, player: Player) -> (),
 }
 
+--[=[
+	THE REGISTRY IS THE ONLY WAY TO MAKE A GUI HERE.
+
+	Every screen in this project claims its name first, so a GUI cannot be
+	created twice. The failure this prevents: four modules each creating their
+	own ScreenGui on every respawn, and the PlayerGui growing 5 -> 9 -> 13.
+]=]
+local UiRegistry = require(script.Parent:WaitForChild("UiRegistry"))
+
 local CustomLeaderboard = {}
 CustomLeaderboard.__index = CustomLeaderboard
 
@@ -51,12 +60,15 @@ function CustomLeaderboard.new(): Leaderboard
 		end
 	end)
 
-	local localPlayer = Players.LocalPlayer
-	local playerGui = localPlayer:WaitForChild("PlayerGui")
+	--[=[
+		ONE LEADERBOARD, NOT ONE PER RESPAWN.
 
-	local gui = Instance.new("ScreenGui")
-	gui.Name = "ParkourCustomLeaderboard"
-	gui.ResetOnSpawn = false
+		Same contract as every other GUI in the project: the name is claimed, so
+		a second construction replaces the first instead of drawing on top of
+		it.
+	]=]
+	local playerGui, gui = UiRegistry.claim("ParkourCustomLeaderboard")
+	assert(playerGui and gui, "CustomLeaderboard.new needs a PlayerGui")
 	gui.IgnoreGuiInset = false
 	gui.DisplayOrder = 50
 	gui.Parent = playerGui

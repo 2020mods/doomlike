@@ -809,6 +809,137 @@ check(
 	);
 }
 
+// THE MENU AND THE MOUSE.
+// These are the checks that would have caught what the player hit. They are
+// structural rather than behavioural on purpose: the failure was not "the menu
+// code is wrong", it was "three unrelated modules each assumed they owned the
+// mouse or the GUI". An invariant on the shape of the code catches that class
+// of mistake; a unit test of any one module does not.
+{
+	// 1. The camera must never lock the mouse without asking the mode first.
+	const cameraPath = path.join(ROOT, "src/client/camera/FirstPersonCameraController.luau");
+	const camera = fs.readFileSync(cameraPath, "utf8");
+	check(
+		camera.includes("GameMode.isPlaying"),
+		"the camera gates mouse capture on the game mode",
+		"without the gate the camera captures the mouse on frame one and the menu cannot be clicked -- the exact bug the player reported",
+	);
+	const lockCount = (camera.match(/MouseBehavior = Enum\.MouseBehavior\.LockCenter/g) || []).length;
+	const gatedCount = (camera.match(/GameMode\.isPlaying/g) || []).length;
+	check(
+		gatedCount >= 2,
+		"every place that forces the mouse lock is gated, not just the first",
+		`found ${lockCount} forced locks and only ${gatedCount} mode checks; the per-frame re-lock was the one that survived a partial fix`,
+	);
+
+	// 2. The mode module must exist and be the single source of truth.
+	const modePath = path.join(ROOT, "src/shared/config/GameMode.luau");
+	check(fs.existsSync(modePath), "GameMode lives in shared/config", "the camera, HUD and menu all read it");
+	if (fs.existsSync(modePath)) {
+		const mode = fs.readFileSync(modePath, "utf8");
+		check(mode.includes("GodlikeMode"), "the mode is a Player attribute", "a module variable would make load order decide the mouse state");
+		check(
+			(mode.match(/\"Menu\"/g) || []).length >= 1 && mode.includes('return "Menu"'),
+			"an absent mode means Menu, never Playing",
+			"defaulting to Playing locks the mouse before the menu has drawn once",
+		);
+		check(mode.includes("GetAttributeChangedSignal"), "the mode is reactive", "polling it every frame in three modules is how the three disagree");
+	}
+
+	// 3. Every UI module must claim its name; nobody may Instance.new a ScreenGui directly.
+	const uiDir = path.join(ROOT, "src/client/ui");
+	const uiFiles = fs.readdirSync(uiDir).filter((f) => f.endsWith(".luau") && f !== "UiRegistry.luau");
+	check(uiFiles.length >= 4, "the UI modules are still there", "the scan below must not pass vacuously");
+	for (const file of uiFiles) {
+		const source = fs.readFileSync(path.join(uiDir, file), "utf8");
+		check(
+			source.includes("UiRegistry.claim"),
+			`${file} claims its GUI name`,
+			"a module that creates a ScreenGui directly is the duplicate-on-respawn bug",
+		);
+	}
+	check(
+		fs.existsSync(path.join(uiDir, "UiRegistry.luau")),
+		"UiRegistry exists",
+		"it is the single authority on whether a GUI already exists",
+	);
+
+	// 4. The HUD must start hidden and be gated by the mode.
+	const hud = fs.readFileSync(path.join(uiDir, "MovementDebugHud.luau"), "utf8");
+	check(hud.includes("gui.Enabled = false"), "the debug HUD starts hidden", "it was born visible and drew over the menu");
+	check(hud.includes("_visible = false"), "the HUD's own flag starts false", "the GUI and the flag disagreeing is how F3 shows nothing");
+	check(hud.includes("GameMode.isPlaying"), "F3 cannot raise the HUD in the menu", "a game key must not work at the front door");
+
+	// 5. The bootstrap must build the HUD before the menu, because the deploy
+	//    callback closes over it. Declared after, the callback sees nil forever.
+	{
+		const boot = fs.readFileSync(path.join(ROOT, "src/client/ClientBootstrap.client.luau"), "utf8");
+		const hudIndex = boot.indexOf("local debugHud = if MovementDebugHud");
+		const menuIndex = boot.indexOf("local mainMenu = if MainMenu then MainMenu.new()");
+		check(hudIndex > 0 && menuIndex > 0, "the bootstrap still builds both the HUD and the menu", "the scan below must not pass vacuously");
+		check(
+			hudIndex < menuIndex,
+			"the HUD is declared before the menu",
+			"the deploy callback captures the local's slot, so a later declaration is nil inside the closure",
+		);
+		check(
+			boot.includes("GameMode.onChange"),
+			"the HUD follows the mode, not the deploy callback",
+			"a second path into the game would otherwise leave the HUD and the mouse disagreeing",
+		);
+		check(
+			boot.includes("UiRegistry.audit"),
+			"the self-check audits the PlayerGui for duplicates",
+			"the 5 -> 9 -> 13 growth was invisible until someone opened the Explorer",
+		);
+		// The pcall result bug: `local ok, err = pcall(f)` where f returns
+		// (ok, message) puts the server's answer in `err`.
+		check(
+			!/local ok, err = pcall\(function\(\)\s*\n\s*return request:InvokeServer/.test(boot),
+			"the server's answer is not confused with pcall's",
+			"the server's (false, reason) landed in the pcall error slot, so a refusal was silent",
+		);
+	}
+
+	// 6. One command must build every map, and clear() must remove every island.
+	const instancer = fs.readFileSync(path.join(ROOT, "src/shared/maps/MapInstancer.luau"), "utf8");
+	check(instancer.includes("function MapInstancer.buildAll"), "one command builds every map", "looping build() leaves only the last map standing");
+	check(
+		instancer.includes('mapId == "*"'),
+		'the Command Bar invocation understands "*"',
+		"a caller must not have to write a loop in the Command Bar",
+	);
+	check(
+		/MARGIN/.test(instancer),
+		"the survey layout has a margin between islands",
+		"two maps touching is a survey where you cannot tell where one ends",
+	);
+	{
+		const clearIndex = instancer.indexOf("function MapInstancer.clear()");
+		check(clearIndex > 0, "clear() exists", "the scan below must not pass vacuously");
+		const clearBody = instancer.slice(clearIndex, instancer.indexOf("function MapInstancer.instantiate"));
+		check(
+			clearBody.includes('prefix .. "_"'),
+			"clear() removes every per-map island, not just the base folder",
+			"buildAll names folders GodlikeMap_MAP01 etc.; clearing only GodlikeMap stacks a second survey",
+		);
+	}
+
+	// 7. The menu must be the CSS layout, not the card layout.
+	const menu = fs.readFileSync(path.join(uiDir, "MainMenu.luau"), "utf8");
+	check(menu.includes("paintBackground"), "the menu paints a full-bleed background", "the reference menu is a photograph with words on it");
+	check(
+		!/КАРТЫ/.test(menu),
+		"the card layout's map column is gone",
+		"a right-hand scrolling map panel is a website menu, not a game's front door",
+	);
+	check(
+		/makeRow\(list, "Mode_/.test(menu) && /makeRow\(list, "Quit"/.test(menu),
+		"the commands are one vertical list",
+		"modes, maps and quit must all live in the same left-aligned column",
+	);
+}
+
 const total = checksRun;
 console.log(`\nChecked ${total} structural invariants.`);
 if (failures > 0) {

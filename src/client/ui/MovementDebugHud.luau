@@ -46,18 +46,45 @@ type InternalDebugHud = DebugHud & {
 	_destroyed: boolean,
 }
 
+--[=[
+	THE HUD IS A GAME INSTRUMENT, NOT A MENU ONE.
+
+	It reads the same mode everything else does: while the menu is up the HUD
+	does not draw, F3 does not reach it, and the first thing the player sees is
+	the front door rather than a speed readout.
+]=]
+local GameMode = require(
+	game:GetService("ReplicatedStorage"):WaitForChild("GodlikeShared"):WaitForChild("config"):WaitForChild("GameMode")
+)
+
+local UiRegistry = require(script.Parent:WaitForChild("UiRegistry"))
+
 local MovementDebugHud = {}
 MovementDebugHud.__index = MovementDebugHud
 
 function MovementDebugHud.new(provider: TelemetryProvider): DebugHud
 	local player = Players.LocalPlayer
-	local playerGui = player:WaitForChild("PlayerGui")
 
-	local gui = Instance.new("ScreenGui")
-	gui.Name = "GodlikeMovementDebugHud"
-	gui.ResetOnSpawn = false
-	gui.IgnoreGuiInset = true
+	--[=[
+		CLAIMED, LIKE EVERY OTHER SCREEN.
+
+		The HUD is rebuilt by every bootstrap run, which used to mean a new
+		ScreenGui on top of the previous one -- the dump showed three of them.
+		The registry destroys the old one so there is exactly one.
+	]=]
+	local playerGui, gui = UiRegistry.claim("GodlikeMovementDebugHud")
+	assert(playerGui and gui, "MovementDebugHud.new needs a PlayerGui")
+	--[=[
+		HIDDEN UNTIL THE GAME STARTS.
+
+		The HUD is a debug instrument for the running game, and it used to be
+		born visible -- which put speed, pitch and air-accel readouts on top of
+		the main menu. The bootstrap raises it when a map is actually loaded,
+		and the mode gate below stops F3 from bringing it back while the menu
+		is up.
+	]=]
 	gui.DisplayOrder = 100
+	gui.Enabled = false
 	gui.Parent = playerGui
 
 	local frame = Instance.new("Frame")
@@ -93,7 +120,7 @@ function MovementDebugHud.new(provider: TelemetryProvider): DebugHud
 			_provider = provider,
 			_gui = gui,
 			_label = label,
-			_visible = true,
+			_visible = false,
 			_smoothedFps = 60,
 			_connections = {},
 			_destroyed = false,
@@ -107,7 +134,17 @@ function MovementDebugHud.new(provider: TelemetryProvider): DebugHud
 				return
 			end
 			if input.KeyCode == Enum.KeyCode.F3 then
-				self:SetVisible(not self._visible)
+				--[=[
+					NO HUD IN THE MENU.
+
+					F3 is a game key. Firing it while the menu is up would put
+					the speed readout back over the map list, which is the
+					exact thing the player reported. The mode is the gate, not
+					a special case for the menu.
+				]=]
+				if GameMode.isPlaying(Players.LocalPlayer) then
+					self:SetVisible(not self._visible)
+				end
 			end
 		end)
 	)

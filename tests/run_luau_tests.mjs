@@ -51,6 +51,7 @@ const PURE_MODULES = [
 	["shared/maps/Parkour01.luau", "Parkour01"],
 	["shared/maps/MapDefs.luau", "MapDefs"],
 	["shared/maps/MapReport.luau", "MapReport"],
+	["shared/config/GameMode.luau", "GameMode"],
 	["shared/maps/MapInstancer.luau", "MapInstancer"],
 ];
 
@@ -179,7 +180,110 @@ function CFrame.__mul(a, b) return setmetatable({ X = a.X, Y = a.Y, Z = a.Z, _ya
 	//]=]
 function CFrame.ToOrientation(self) return 0, self._yaw or 0, 0 end
 
-Enum = { Material = setmetatable({}, { __index = function(_, k) return k end }) }
+Enum = {
+	Material = setmetatable({}, { __index = function(_, k) return k end }),
+	SurfaceType = setmetatable({}, { __index = function(_, k) return k end }),
+	ModelStreamingMode = setmetatable({}, { __index = function(_, k) return k end }),
+}
+
+--[=[
+	THE INSTANCE MOCK EXISTS SO buildAll IS EXECUTED, NOT RE-DERIVED.
+
+	A previous test recomputed the survey layout in Lua and asserted on its own
+	arithmetic: it passed no matter what the module did. Commenting out the
+	overlap check in the test proved it -- still green. A test that can only
+	fail if the test is wrong is not a test.
+
+	So the module is actually RUN here: Instance.new produces a tree, parts are
+	counted from the tree, and the folders are inspected. The mock is small and
+	honest -- it models the four things the instancer touches (Name, Parent,
+	attributes, IsA) and nothing else. The known trap from an earlier harness is
+	avoided: parenting does NOT push the child into the parent's list backwards,
+	and a child is not also recorded as its own parent.
+
+	No rendering, no physics, no workspace query: those are not what is being
+	tested. What is being tested is that buildAll creates one folder per map,
+	that the folders do not overlap in X, and that clear() removes all of them.
+]=]
+local __instances = {}
+local __instanceCount = 0
+local Instance = {}
+function Instance.new(className)
+	__instanceCount += 1
+	local self
+	self = {
+		ClassName = className,
+		Name = className,
+		_children = {},
+		_attributes = {},
+		Parent = nil,
+		Size = nil,
+		CFrame = nil,
+	}
+	function self:SetAttribute(key, value) self._attributes[key] = value end
+	function self:GetAttribute(key) return self._attributes[key] end
+	function self:GetChildren()
+		local out = {}
+		for _, child in self._children do table.insert(out, child) end
+		return out
+	end
+	function self:Destroy()
+		local parent = self.Parent
+		if parent then
+			for index, child in parent._children do
+				if child == self then
+					table.remove(parent._children, index)
+					break
+				end
+			end
+		end
+		self.Parent = nil
+		self._destroyed = true
+		table.insert(__instances, self)
+	end
+	function self:IsA(name)
+		if name == "BasePart" then
+			return self.ClassName == "Part" or self.ClassName == "SpawnLocation"
+		end
+		if name == "SpawnLocation" then
+			return self.ClassName == "SpawnLocation"
+		end
+		return self.ClassName == name
+	end
+	function self:FindFirstChild(name)
+		for _, child in self._children do
+			if child.Name == name then return child end
+		end
+		return nil
+	end
+	self.__newindex = nil
+	return setmetatable(self, {
+		__index = function(t, key)
+			if key == "Children" then return t._children end
+			return nil
+		end,
+		__newindex = function(t, key, value)
+			if key == "Parent" then
+				-- Detach from the old parent, then attach to the new one. The
+				-- direction matters: the child goes INTO the parent, never the
+				-- reverse, which is the bug the old harness had.
+				local old = rawget(t, "Parent")
+				if old then
+					for index, child in old._children do
+						if child == t then table.remove(old._children, index) break end
+					end
+				end
+				rawset(t, "Parent", value)
+				if value then table.insert(value._children, t) end
+			else
+				rawset(t, key, value)
+			end
+		end,
+	})
+end
+-- The workspace the instancer writes into.
+workspace = Instance.new("Workspace")
+workspace.Name = "Workspace"
 `);
 	//[=[
 	// The module tree has to mirror the real one, or require(script.Parent.X)
@@ -2068,6 +2172,74 @@ return string.format("13 action-log invariants over a %d-entry ring", ActionLog.
 	// A map is data, so it can be built and measured without Studio. That is
 	// the whole point of the format: the geometry checks that used to require a
 	// play-test and a dump are now assertions.
+	const gameModeTests = String.raw`
+--[=[
+	GAME MODE: THE MOUSE RULE, TESTED WITHOUT A MOUSE.
+
+	This module is what stands between the player and an unclickable menu, so
+	its default and its transitions are worth asserting rather than eyeballing
+	in Studio. The test runs against a fake Player: an attribute table plus the
+	change signal the real API also has.
+]=]
+local function makePlayer()
+	local attributes = {}
+	local listeners = {}
+	local player = {}
+	function player:GetAttribute(name) return attributes[name] end
+	function player:SetAttribute(name, value)
+		local changed = attributes[name] ~= value
+		attributes[name] = value
+		if changed and listeners[name] then
+			for _, callback in listeners[name] do callback() end
+		end
+	end
+	function player:GetAttributeChangedSignal(name)
+		listeners[name] = listeners[name] or {}
+		return {
+			Connect = function(self, callback)
+				table.insert(listeners[name], callback)
+				return { Disconnect = function() end }
+			end,
+		}
+	end
+	return player
+end
+
+local player = makePlayer()
+
+-- 1. No attribute means MENU. This is the one that matters: the first frame of
+--    a session has no attribute, and defaulting to Playing locks the mouse
+--    before the menu has drawn.
+assert(GameMode.get(player) == "Menu",
+	"an unset mode must read as Menu, got " .. tostring(GameMode.get(player)))
+assert(GameMode.isMenu(player) == true, "an unset mode must count as menu")
+assert(GameMode.isPlaying(player) == false, "an unset mode must NOT count as playing")
+
+-- 2. A garbage value is Menu, not a crash and not Playing. An attribute can be
+--    written by anything in the place, including a previous version of this
+--    code.
+player:SetAttribute("GodlikeMode", "banana")
+assert(GameMode.get(player) == "Menu", "an unknown mode must fall back to Menu")
+
+-- 3. The round trip.
+GameMode.set(player, "Playing")
+assert(GameMode.get(player) == "Playing", "set/ get must round trip")
+assert(GameMode.isPlaying(player) == true, "Playing must unlock the camera")
+assert(GameMode.isMenu(player) == false, "Playing must not count as menu")
+
+GameMode.set(player, "Loading")
+assert(GameMode.isPlaying(player) == false, "Loading must NOT count as playing -- the map is not ready")
+assert(GameMode.isMenu(player) == true, "Loading must keep the mouse free")
+
+GameMode.set(player, "Menu")
+assert(GameMode.isMenu(player) == true, "back to the menu")
+
+-- 4. The attribute name is a contract with everything that reads it.
+assert(GameMode.ATTRIBUTE == "GodlikeMode", "the attribute name is part of the contract")
+
+return "mode defaults to Menu, Loading is not Playing, set/get round trips"
+`;
+
 	const mapTests = String.raw`
 local function assertNear(actual, expected, eps, label)
 	if math.abs(actual - expected) > eps then
@@ -2221,11 +2393,114 @@ assert(opens == closes, string.format("unbalanced brackets in the invocation (%d
 -- play mode does not.
 assert(string.find(call, "MODE", 1, true), "the invocation must name the execution mode: " .. call)
 
--- 12. The help text must name every map, or it is a stale copy of the registry.
+-- 11b. ONE COMMAND MUST BUILD ALL MAPS.
+-- The request was literal: one Command Bar line that puts every map in the
+-- world. build cannot do it -- it calls clear() first, so a loop leaves one
+-- map standing. buildAll must therefore use a different folder per map, and
+-- the folders must not overlap.
+local allCall = MapInstancer.commandBar("*")
+assert(string.find(allCall, "buildAll(", 1, true),
+	"commandBar(\"*\") must invoke buildAll: " .. allCall)
+local allOpens, allCloses = 0, 0
+for char in allCall:gmatch("[%(%)]") do
+	if char == "(" then allOpens += 1 else allCloses += 1 end
+end
+assert(allOpens == allCloses,
+	string.format("unbalanced brackets in the buildAll invocation (%d open, %d close): %s", allOpens, allCloses, allCall))
+assert(type(MapInstancer.buildAll) == "function", "MapInstancer.buildAll must exist")
+
+-- The layout is verified by RUNNING buildAll, not by recomputing it here.
+-- A test that re-derives the algorithm from the algorithm agrees with itself.
+local report = MapInstancer.buildAll()
+assert(type(report) == "string" and #report > 0, "buildAll must return a report")
+
+-- One folder per map, named after the map, and nothing else.
+local islands = {}
+for _, child in workspace:GetChildren() do
+	if child.ClassName == "Model" then
+		table.insert(islands, child)
+	end
+end
+assert(#islands == #ids, string.format(
+	"buildAll must create one folder per map: %d maps, %d folders", #ids, #islands))
+
+-- Every folder holds real parts -- a folder with no parts is a map that did not
+-- build, and would otherwise count as success.
+local totalParts = 0
+local bounds = {}
+for _, island in islands do
+	local parts = 0
+	local minX, maxX = math.huge, -math.huge
+	for _, child in island:GetChildren() do
+		if child.ClassName == "Part" then
+			parts += 1
+			local partX = child.CFrame.X
+			minX = math.min(minX, partX)
+			maxX = math.max(maxX, partX)
+		end
+	end
+	assert(parts > 0, string.format("%s built no parts", island.Name))
+	totalParts += parts
+	table.insert(bounds, { name = island.Name, minX = minX, maxX = maxX, parts = parts })
+end
+assert(totalParts > 150, "the survey must contain every map's parts, got " .. totalParts)
+
+-- The islands must not overlap in X. Sorted by position, each one starts past
+-- the previous one's last part, with the margin still between them.
+table.sort(bounds, function(a, b) return a.minX < b.minX end)
+for index = 2, #bounds do
+	local previous = bounds[index - 1]
+	local current = bounds[index]
+	assert(current.minX > previous.maxX, string.format(
+		"%s starts at %.1f but %s ends at %.1f -- the islands overlap",
+		current.name, current.minX, previous.name, previous.maxX))
+	local gap = current.minX - previous.maxX
+	assert(gap >= 1, string.format(
+		"%s and %s are %.1f studs apart", previous.name, current.name, gap))
+end
+
+-- The report must name every map and the total, or the person running it cannot
+-- tell what happened without opening the Explorer.
+for _, id in ids do
+	assert(string.find(report, id, 1, true), "the buildAll report does not name " .. id)
+end
+assert(string.find(report, "parts", 1, true), "the buildAll report must carry a part count")
+
+-- clear() must remove EVERY island, not just the base folder name. This is the
+-- bug that would make a second buildAll stack a second survey on the first.
+MapInstancer.clear()
+local leftovers = 0
+for _, child in workspace:GetChildren() do
+	if child.ClassName == "Model" then
+		leftovers += 1
+	end
+end
+assert(leftovers == 0, string.format("clear() left %d island folders behind", leftovers))
+
+-- And a second buildAll must produce exactly one survey again.
+local second = MapInstancer.buildAll()
+local again = 0
+for _, child in workspace:GetChildren() do
+	if child.ClassName == "Model" then
+		again += 1
+	end
+end
+assert(again == #ids, string.format("a second buildAll produced %d folders, expected %d", again, #ids))
+MapInstancer.clear()
+
+-- 12. The help text must name every map-- 12. The help text must name every map, or it is a stale copy of the registry.
 local helpText = MapInstancer.help()
 for _, id in ids do
 	assert(string.find(helpText, id, 1, true), "help() does not mention " .. id)
 end
+-- The help must lead with the all-maps command: it is the one the user asked
+-- for, and a help text that buries it under three single-map examples is the
+-- reason people never find it.
+assert(string.find(helpText, "buildAll()", 1, true), "help() must document buildAll()")
+local buildAllIndex = string.find(helpText, "buildAll()", 1, true)
+local firstBuildIndex = string.find(helpText, ".build(\"", 1, true)
+assert(buildAllIndex and firstBuildIndex and buildAllIndex < firstBuildIndex,
+	"help() must list buildAll() BEFORE the single-map examples")
 
 return string.format("%d maps, %d parts, every geometry invariant holds", #plans, (function()
 	local total = 0
@@ -2252,6 +2527,7 @@ end)())
 		["PlaceDump", dumpTests.replace("DUMPSRC", read("shared/diagnostics/PlaceDump.luau"))],
 		["ActionLog", actionLogTests],
 		["Parkour", parkourTests],
+		["GameMode", gameModeTests],
 		["Maps", mapTests],
 	];
 

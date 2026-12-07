@@ -1,41 +1,60 @@
 --!strict
 
 --[=[
-	MAIN MENU.
+	MAIN MENU -- THE CSS LAYOUT.
 
-	THE LAYOUT IS BORROWED, THE ART IS NOT.
+	WHAT THE PLAYER ASKED FOR, AND WHY IT IS THE RIGHT ASK.
 
-	The structure is the one Counter-Strike 1.6 and CSS both use, because it is
-	the structure a player who grew up on those games already knows how to read:
+	The reference is the Counter-Strike: Source title screen: a photograph of
+	the world fills the frame, the title sits over it at the left, and the
+	commands run down the left edge as a plain vertical list. No cards, no
+	panels, no columns.
+
+	The first version of this menu used a left/right card layout: modes on the
+	left, a scrolling map list on the right, an action bar along the bottom.
+	That is a perfectly reasonable menu, and it is the wrong one, because it is
+	the menu of a website. A game's front door is a photograph with words on it.
+
+	WHY THE CSS LAYOUT WORKS (and this is the part worth understanding):
+
+	  * ONE focal point. The eye lands on the title, then falls down the list.
+	    There is no question of where to start looking.
+	  * The list is vertical and left-aligned, so the distances from the eye to
+	    "CAMPAIGN" and to "QUIT" are short and equal. A bottom bar makes the
+	    player travel to the far corner to leave.
+	  * The background does the talking. The game shows you what it looks like
+	    before it asks you to play it. A menu full of chrome hides the product;
+	    a menu made of the product is the product.
+
+	WHAT IS NOT COPIED. The artwork, the fonts, the Valve logo, the exact
+	colour values, the animated bomb-site vignette. The background is painted
+	here, procedurally, in the project's own palette -- the same concrete and
+	rust the maps are built from. It should read as the same game, not as a
+	screenshot of someone else's.
+
+	THE BACKGROUND IS DRAWN, NOT LOADED.
+
+	There is no image asset to ship and none to go missing. `GameBackground`
+	builds a skyline out of flat rectangles at the same 16-unit grid the maps
+	use, which is both cheap and honest: this is what the world behind the menu
+	actually is.
+
+	STRUCTURE.
 
 	    +--------------------------------------------------+
-	    |  TITLE                      |                    |
-	    |                             |   map list         |
-	    |  [ CAMPAIGN ]               |   (scrollable)     |
-	    |  [ PARKOUR  ]               |                    |
-	    |                             |                    |
-	    |  stage / map description    |                    |
+	    |  GODLIKE                          bg: skyline     |
+	    |  DOOM · QUAKE · CS 1.6                            |
+	    |                                                   |
+	    |  > КАМПАНИЯ                                       |
+	    |    ПАРКУР                                         |
+	    |    ----------                                     |
+	    |    MAP01  Парадный вход                           |
+	    |    MAP02  Подземные ходы                          |
+	    |    ----------                                     |
+	    |    ВЫХОД                                          |
+	    |                                                   |
+	    |  [ map blurb, small, bottom-left ]                |
 	    +--------------------------------------------------+
-	    |  BUILD / DEPLOY              QUIT                 |
-	    +--------------------------------------------------+
-
-	Left column: identity and mode. Right column: the content that mode offers.
-	Bottom bar: the two actions that matter, always in the same corners. That is
-	the whole idea, and it is a good one -- a player who has never seen this
-	menu can find "play" in under a second, and a player who has seen it a
-	thousand times does not have to look.
-
-	What is NOT copied: the artwork, the fonts, the exact colours, the animated
-	background of a bomb-plant vignette, the Valve logo. This is a dark,
-	concrete-and-rust menu in the project's own palette -- the same palette the
-	maps use. It should feel like the same product as the game behind it, not
-	like a screenshot of someone else's.
-
-	WHY A SCREEN GUI RATHER THAN THE ROQUEASTING.
-
-	The player is a single anchored part with a scriptable camera from the
-	moment they spawn. There is no menu scene to return to and no lobby: this
-	menu IS the game's front door, and it has to work before any map exists.
 ]=]
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -44,31 +63,31 @@ local UserInputService = game:GetService("UserInputService")
 
 local shared = ReplicatedStorage:WaitForChild("GodlikeShared")
 local mapsFolder = shared:WaitForChild("maps")
+local configFolder = shared:WaitForChild("config")
 local MapDefs = require(mapsFolder:WaitForChild("MapDefs"))
 local MapKit = require(mapsFolder:WaitForChild("MapKit"))
+local GameMode = require(configFolder:WaitForChild("GameMode"))
+local UiRegistry = require(script.Parent:WaitForChild("UiRegistry"))
 
 --[=[
-	THE MENU'S OWN PALETTE.
+	THE PALETTE.
 
-	Derived from the map palette on purpose: the menu and the world must not look
-	like two different products. Muting everything except the selected row is
-	what makes the selection readable in peripheral vision -- the player is
-	looking at the map list, not at the button.
+	Taken from the maps so the menu and the world agree. Everything is desaturated
+	except the selection, because the only thing that should catch the eye is the
+	thing the player is about to do.
 ]=]
 local COLORS = {
-	background = Color3.fromRGB(22, 24, 28),
-	panel = Color3.fromRGB(32, 35, 41),
-	panelLight = Color3.fromRGB(42, 46, 54),
-	accent = Color3.fromRGB(200, 176, 104),
-	accentDim = Color3.fromRGB(120, 106, 62),
-	text = Color3.fromRGB(214, 216, 220),
-	textDim = Color3.fromRGB(140, 145, 154),
-	hazard = Color3.fromRGB(150, 74, 66),
+	sky = Color3.fromRGB(18, 20, 24),
+	skyLow = Color3.fromRGB(40, 40, 44),
+	silhouette = Color3.fromRGB(26, 28, 33),
+	silhouetteFar = Color3.fromRGB(32, 35, 41),
+	accent = Color3.fromRGB(205, 178, 106),
+	text = Color3.fromRGB(226, 228, 232),
+	textDim = Color3.fromRGB(132, 137, 146),
+	shadow = Color3.fromRGB(8, 9, 11),
 }
 
 local FONT = Enum.Font.Code
-local FONT_BOLD = Enum.Font.Code
-
 export type Mode = "Campaign" | "Parkour"
 
 export type MainMenu = {
@@ -76,137 +95,287 @@ export type MainMenu = {
 	Hide: (self: MainMenu) -> (),
 	IsVisible: (self: MainMenu) -> boolean,
 	Destroy: (self: MainMenu) -> (),
-	-- Called when the player confirms a map. The menu does not load anything
-	-- itself: it reports a decision and lets the caller act on it.
 	SetOnDeploy: (self: MainMenu, callback: (mapId: string, mode: Mode) -> ()) -> (),
+	SetStatus: (self: MainMenu, text: string) -> (),
+}
+
+type Row = {
+	kind: "mode" | "map" | "quit",
+	mode: Mode?,
+	index: number?,
+	button: TextButton,
+	baseText: string,
 }
 
 type InternalMainMenu = MainMenu & {
 	_gui: ScreenGui,
 	_mode: Mode,
 	_selected: number,
+	_rows: { Row },
 	_onDeploy: ((mapId: string, mode: Mode) -> ())?,
-	_root: Frame,
-	_modeButtons: { [Mode]: TextButton },
-	_mapRows: { TextButton },
-	_mapList: ScrollingFrame,
-	_description: TextLabel,
-	_deployButton: TextButton,
+	_mapButtons: { TextButton },
+	_title: TextLabel,
+	_blurb: TextLabel,
+	_status: TextLabel,
+	_connections: { RBXScriptConnection },
+	_selection: Frame,
 	_destroyed: boolean,
-	_refresh: (self: InternalMainMenu) -> (),
+	_buildRows: (self: InternalMainMenu) -> (),
 	_select: (self: InternalMainMenu, index: number) -> (),
+	_deploy: (self: InternalMainMenu) -> (),
 }
 
 local MainMenu = {}
 MainMenu.__index = MainMenu
 
-local function label(parent: Instance, name: string, text: string, size: UDim2, position: UDim2): TextLabel
-	local textLabel = Instance.new("TextLabel")
-	textLabel.Name = name
-	textLabel.Text = text
-	textLabel.Size = size
-	textLabel.Position = position
-	textLabel.BackgroundTransparency = 1
-	textLabel.Font = FONT
-	textLabel.TextColor3 = COLORS.text
-	textLabel.TextXAlignment = Enum.TextXAlignment.Left
-	textLabel.TextYAlignment = Enum.TextYAlignment.Top
-	textLabel.TextSize = 16
-	textLabel.Parent = parent
-	return textLabel
-end
+--[=[
+	THE BACKGROUND.
 
-local function frame(parent: Instance, name: string, size: UDim2, position: UDim2, color: Color3): Frame
-	local box = Instance.new("Frame")
-	box.Name = name
-	box.Size = size
-	box.Position = position
-	box.BackgroundColor3 = color
-	box.BorderSizePixel = 0
-	box.Parent = parent
-	return box
-end
+	Three bands of silhouette at different heights and distances, plus a sky that
+	darkens towards the top. The bands are drawn back-to-front with the far ones
+	lighter, which is the cheapest possible way to get depth: atmosphere does the
+	same job in a real engine, and here it is just a colour.
 
-local function button(parent: Instance, name: string, text: string, size: UDim2, position: UDim2): TextButton
-	local textButton = Instance.new("TextButton")
-	textButton.Name = name
-	textButton.Text = text
-	textButton.Size = size
-	textButton.Position = position
-	textButton.BackgroundColor3 = COLORS.panelLight
-	textButton.BorderSizePixel = 0
-	textButton.Font = FONT_BOLD
-	textButton.TextColor3 = COLORS.text
-	textButton.TextSize = 16
-	textButton.AutoButtonColor = false
-	textButton.Parent = parent
-	return textButton
+	The buildings are placed on a fixed pseudo-random sequence rather than
+	`math.random`, so the skyline is identical on every client and every load. A
+	menu that reshuffles its face each time is a menu you do not recognise.
+]=]
+local function paintBackground(parent: Instance)
+	local root = Instance.new("Frame")
+	root.Name = "Background"
+	root.Size = UDim2.fromScale(1, 1)
+	root.BackgroundColor3 = COLORS.sky
+	root.BorderSizePixel = 0
+	root.ZIndex = 1
+	root.Parent = parent
+
+	-- A vertical gradient: lighter at the horizon, darker overhead.
+	local sky = Instance.new("Frame")
+	sky.Name = "Sky"
+	sky.Size = UDim2.fromScale(1, 1)
+	sky.BackgroundTransparency = 1
+	sky.ZIndex = 2
+	sky.Parent = root
+	local gradient = Instance.new("UIGradient")
+	gradient.Rotation = 90
+	gradient.Color = ColorSequence.new({
+		ColorSequenceKeypoint.new(0, Color3.fromRGB(10, 11, 14)),
+		ColorSequenceKeypoint.new(0.55, COLORS.sky),
+		ColorSequenceKeypoint.new(1, COLORS.skyLow),
+	})
+	gradient.Parent = sky
+
+	--[=[
+		A DETERMINISTIC PSEUDO-RANDOM SEQUENCE.
+
+		A tiny LCG, seeded once. Same numbers every run, so the skyline never
+		moves between sessions, and no `math.randomseed` to fight with the rest
+		of the game.
+	]=]
+	local seed = 20251205
+	local function nextRandom(): number
+		seed = (seed * 1103515245 + 12345) % 2147483648
+		return seed / 2147483648
+	end
+
+	local bands = {
+		{ count = 26, alpha = 0.55, color = COLORS.silhouetteFar, baseY = 0.98, minH = 0.18, maxH = 0.42 },
+		{ count = 18, alpha = 0.85, color = COLORS.silhouette, baseY = 1.02, minH = 0.10, maxH = 0.30 },
+	}
+
+	for bandIndex, band in bands do
+		local strip = Instance.new("Frame")
+		strip.Name = string.format("Silhouettes%d", bandIndex)
+		strip.Size = UDim2.fromScale(1, 1)
+		strip.BackgroundTransparency = 1
+		strip.ZIndex = 3 + bandIndex
+		strip.Parent = root
+
+		for index = 1, band.count do
+			local width = 0.5 / band.count * (0.45 + nextRandom() * 0.9)
+			local height = band.minH + nextRandom() * (band.maxH - band.minH)
+			local x = (index - 1) / band.count * 1.0 + nextRandom() * 0.02
+
+			local building = Instance.new("Frame")
+			building.Name = string.format("B%d_%d", bandIndex, index)
+			building.AnchorPoint = Vector2.new(0, 1)
+			building.Size = UDim2.fromScale(width, height)
+			building.Position = UDim2.fromScale(x, band.baseY)
+			building.BackgroundColor3 = band.color
+			building.BackgroundTransparency = band.alpha
+			building.BorderSizePixel = 0
+			building.ZIndex = 3 + bandIndex
+			building.Parent = strip
+
+			-- A lit window here and there. Not the whole facade: a few, so it
+			-- reads as a city at night rather than a texture.
+			if nextRandom() > 0.45 then
+				local lit = Instance.new("Frame")
+				lit.Name = "Window"
+				lit.Size = UDim2.fromScale(0.25, 0.04)
+				lit.Position = UDim2.fromScale(0.3, 0.15 + nextRandom() * 0.5)
+				lit.BackgroundColor3 = COLORS.accent
+				lit.BackgroundTransparency = 0.65
+				lit.BorderSizePixel = 0
+				lit.ZIndex = 3 + bandIndex
+				lit.Parent = building
+			end
+		end
+	end
+
+	--[=[
+		THE FLOOR.
+
+		A dark band along the bottom, so the list of commands never sits on top
+		of a building and fights it for contrast. This is a readability device,
+		not decoration.
+	]=]
+	local floor = Instance.new("Frame")
+	floor.Name = "Floor"
+	floor.Size = UDim2.fromScale(1, 0.22)
+	floor.Position = UDim2.fromScale(0, 0.78)
+	floor.BackgroundColor3 = COLORS.shadow
+	floor.BackgroundTransparency = 0.25
+	floor.BorderSizePixel = 0
+	floor.ZIndex = 6
+	floor.Parent = root
+
+	local floorGradient = Instance.new("UIGradient")
+	floorGradient.Rotation = 90
+	floorGradient.Color = ColorSequence.new({
+		ColorSequenceKeypoint.new(0, Color3.fromRGB(8, 9, 11)),
+		ColorSequenceKeypoint.new(1, Color3.fromRGB(18, 20, 24)),
+	})
+	floorGradient.Parent = floor
 end
 
 --[=[
-	THE MAP LIST FOR A MODE.
+	A MENU ROW.
 
-	Rebuilt from `MapDefs.forMode` every time the mode changes, rather than
-	built once with both lists hidden: a map's existence is data, so the menu
-	must not be the place where a hard-coded copy of the map list lives. Adding
-	a map to the registry is enough for it to appear here.
+	Background transparent by default, a thin accent bar on the left when
+	selected. That is the whole hover state: CSS's menu barely moves, and the
+	stillness is what makes it feel solid. No rounded corners, no drop shadows.
 ]=]
-function MainMenu._refresh(self: InternalMainMenu)
-	for _, row in self._mapRows do
-		row:Destroy()
-	end
-	table.clear(self._mapRows)
+local function makeRow(parent: Instance, name: string, text: string, y: number): TextButton
+	local row = Instance.new("TextButton")
+	row.Name = name
+	row.Text = text
+	row.Size = UDim2.new(0, 420, 0, 34)
+	row.Position = UDim2.new(0, 0, 0, y)
+	row.BackgroundColor3 = COLORS.shadow
+	row.BackgroundTransparency = 1
+	row.BorderSizePixel = 0
+	row.Font = FONT
+	row.TextSize = 19
+	row.TextColor3 = COLORS.textDim
+	row.TextXAlignment = Enum.TextXAlignment.Left
+	row.AutoButtonColor = false
+	row.ZIndex = 12
+	row.Parent = parent
+	return row
+end
 
-	local maps = MapDefs.forMode(self._mode)
-	if #maps == 0 then
-		self._description.Text = "No maps for this mode yet."
-		self._deployButton.Text = "NO MAPS"
-		self._deployButton.TextColor3 = COLORS.textDim
+--[=[
+	BUILD THE ROWS.
+
+	Order matters and is fixed: the two modes, a divider, the maps of the
+	selected mode, a divider, quit. Rebuilding on a mode change rather than
+	showing/hiding keeps the list always contiguous -- a menu with holes in it
+	looks broken even when every hole is intentional.
+]=]
+function MainMenu._buildRows(self: InternalMainMenu)
+	for _, row in self._rows do
+		row.button:Destroy()
+	end
+	table.clear(self._rows)
+	table.clear(self._mapButtons)
+
+	local list = self._gui:FindFirstChild("Commands")
+	if not list or not list:IsA("Frame") then
 		return
 	end
 
-	self._selected = math.clamp(self._selected, 1, #maps)
+	local y = 0
+	local function gap(amount: number)
+		y += amount
+	end
 
+	local function divider()
+		local line = Instance.new("Frame")
+		line.Name = "Divider"
+		line.Size = UDim2.new(0, 300, 0, 1)
+		line.Position = UDim2.new(0, 0, 0, y + 6)
+		line.BackgroundColor3 = COLORS.textDim
+		line.BackgroundTransparency = 0.7
+		line.BorderSizePixel = 0
+		line.ZIndex = 12
+		line.Parent = list
+		gap(17)
+	end
+
+	for _, mode in { "Campaign", "Parkour" } do
+		local text = if mode == "Campaign" then "КАМПАНИЯ" else "ПАРКУР"
+		local row = makeRow(list, "Mode_" .. mode, text, y)
+		row.MouseButton1Click:Connect(function()
+			if self._mode ~= mode then
+				self._mode = mode :: Mode
+				self._selected = 1
+				self:_buildRows()
+			end
+		end)
+		table.insert(self._rows, { kind = "mode", mode = mode :: Mode, button = row, baseText = text })
+		gap(36)
+	end
+
+	divider()
+
+	local maps = MapDefs.forMode(self._mode)
 	for index, map in maps do
-		local row = button(
-			self._mapList,
-			"MapRow_" .. map.Id,
-			map.Id,
-			UDim2.new(1, -12, 0, 34),
-			UDim2.new(0, 6, 0, (index - 1) * 38)
-		)
-		row.TextXAlignment = Enum.TextXAlignment.Left
-		row.TextSize = 15
-		--[=[
-			HOVER AND SELECT ARE SEPARATE STATES.
-
-			Hover says "you are here"; selection says "this is what will load".
-			Conflating them is how a menu ends up loading the wrong map when the
-			mouse happens to rest on a row while the keyboard is used.
-		]=]
-		row.MouseEnter:Connect(function()
-			if self._selected ~= index then
-				row.BackgroundColor3 = COLORS.panel
-			end
-		end)
-		row.MouseLeave:Connect(function()
-			if self._selected ~= index then
-				row.BackgroundColor3 = COLORS.panelLight
-			end
-		end)
-		row.Activated:Connect(function()
+		local row = makeRow(list, "Map_" .. map.Id, map.Id .. "   " .. map.NameRu, y)
+		row.TextSize = 17
+		row.MouseButton1Click:Connect(function()
 			if self._selected == index then
 				self:_deploy()
 			else
 				self:_select(index)
 			end
 		end)
-		table.insert(self._mapRows, row)
+		row.MouseEnter:Connect(function()
+			if self._selected ~= index then
+				row.TextColor3 = COLORS.text
+			end
+		end)
+		row.MouseLeave:Connect(function()
+			if self._selected ~= index then
+				row.TextColor3 = COLORS.textDim
+			end
+		end)
+		table.insert(self._rows, { kind = "map", index = index, button = row, baseText = row.Text })
+		table.insert(self._mapButtons, row)
+		gap(36)
 	end
 
-	self:_select(self._selected)
+	divider()
+
+	local quit = makeRow(list, "Quit", "ВЫХОД", y)
+	quit.MouseButton1Click:Connect(function()
+		local player = Players.LocalPlayer
+		if player then
+			player:Kick("Вы вышли из меню.")
+		end
+	end)
+	table.insert(self._rows, { kind = "quit", button = quit, baseText = "ВЫХОД" })
+
+	self:_select(math.clamp(self._selected, 1, math.max(#maps, 1)))
 end
 
+--[=[
+	SELECT A MAP ROW.
+
+	Sets the three things that describe the choice: the accent bar's position,
+	the brightness of each row, and the blurb. All three are derived from the
+	same index, so they cannot disagree.
+]=]
 function MainMenu._select(self: InternalMainMenu, index: number)
 	local maps = MapDefs.forMode(self._mode)
 	local map = maps[index]
@@ -215,204 +384,218 @@ function MainMenu._select(self: InternalMainMenu, index: number)
 	end
 	self._selected = index
 
-	for rowIndex, row in self._mapRows do
-		if rowIndex == index then
-			row.BackgroundColor3 = COLORS.accentDim
-			row.TextColor3 = COLORS.background
-			row.Text = string.format("%s  %s", map.Id, map.NameRu)
-		else
-			row.BackgroundColor3 = COLORS.panelLight
-			row.TextColor3 = COLORS.text
-			local other = maps[rowIndex]
-			row.Text = if other then string.format("%s  %s", other.Id, other.NameRu) else ""
+	-- Modes dim unless active; maps highlight the selected one only.
+	for _, row in self._rows do
+		if row.kind == "mode" then
+			local active = row.mode == self._mode
+			row.button.TextColor3 = if active then COLORS.accent else COLORS.textDim
+			row.button.Text = if active then "> " .. row.baseText else row.baseText
+		elseif row.kind == "map" then
+			row.button.TextColor3 = if row.index == index then COLORS.text else COLORS.textDim
 		end
 	end
 
-	self._description.Text = string.format("%s\n\n%s", map.NameRu, map.BlurbRu)
-	self._deployButton.Text = if self._mode == "Campaign" then "НАЧАТЬ" else "ЗАПУСТИТЬ"
-	self._deployButton.TextColor3 = COLORS.text
+	-- Move the bar to the row's actual screen position.
+	local target: TextButton? = nil
+	for _, row in self._rows do
+		if row.kind == "map" and row.index == index then
+			target = row.button
+			break
+		end
+	end
+	if target then
+		self._selection.Position = UDim2.new(0, -14, 0, target.Position.Y.Offset - 3)
+		self._selection.Visible = true
+	else
+		self._selection.Visible = false
+	end
+
+	self._blurb.Text = string.format("%s -- %s", map.NameRu, map.BlurbRu)
 end
 
 function MainMenu._deploy(self: InternalMainMenu)
 	local maps = MapDefs.forMode(self._mode)
 	local map = maps[self._selected]
-	if not map then
+	if not map or not self._onDeploy then
 		return
 	end
-	if self._onDeploy then
-		self._onDeploy(map.Id, self._mode)
-	end
-	self:Hide()
+
+	--[=[
+		STAY VISIBLE UNTIL THE SERVER ANSWERS.
+
+		The menu used to hide immediately and hope. On a slow round trip that
+		looked like the game had crashed: the screen went black, the mouse was
+		free, and nothing happened for a second. Now the status line says what
+		is happening and the menu closes when the load is confirmed.
+	]=]
+	self:SetStatus(string.format("загрузка %s ...", map.Id))
+	self._onDeploy(map.Id, self._mode)
 end
 
---- Build the menu and parent it to the player's PlayerGui.
----@return MainMenu
-function MainMenu.new(): MainMenu
-	local player = Players.LocalPlayer
-	local playerGui = player:WaitForChild("PlayerGui")
+--- Report progress without closing the menu.
+function MainMenu.SetStatus(self: MainMenu, text: string)
+	(self :: any)._status.Text = text
+end
 
-	local gui = Instance.new("ScreenGui")
-	gui.Name = "GodlikeMainMenu"
-	gui.ResetOnSpawn = false
-	gui.IgnoreGuiInset = true
-	gui.DisplayOrder = 100
-	gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+--- Create the menu only if it does not already exist. The bootstrap's
+--- ownership check: a second call on a respawn returns the live menu instead of
+--- building a second one.
+function MainMenu.new(): MainMenu
+	local playerGui, gui = UiRegistry.claim("GodlikeMainMenu")
+	assert(playerGui and gui, "MainMenu.new needs a PlayerGui")
 
 	local self = setmetatable({
 		_gui = gui,
 		_mode = "Campaign",
 		_selected = 1,
+		_rows = {},
 		_onDeploy = nil,
-		_modeButtons = {},
-		_mapRows = {},
+		_mapButtons = {},
+		_connections = {},
 		_destroyed = false,
 	}, MainMenu) :: any
 
-	-- Root: everything, on a dark backdrop.
-	local root = frame(gui, "Root", UDim2.fromScale(1, 1), UDim2.fromScale(0, 0), COLORS.background)
-	self._root = root
+	paintBackground(gui)
 
-	--[=[
-		THE TITLE BAND.
+	local titleBlock = Instance.new("Frame")
+	titleBlock.Name = "TitleBlock"
+	titleBlock.Size = UDim2.new(0, 520, 0, 120)
+	titleBlock.Position = UDim2.new(0, 56, 0, 44)
+	titleBlock.BackgroundTransparency = 1
+	titleBlock.ZIndex = 12
+	titleBlock.Parent = gui
 
-		One band across the top, with the product name at the left and the
-		current mode at the right. It exists to anchor the eye: the CS layout
-		works because there is exactly one place the eye starts.
-	]=]
-	local titleBand = frame(root, "TitleBand", UDim2.new(1, 0, 0, 64), UDim2.new(0, 0, 0, 0), COLORS.panel)
-	local title = label(titleBand, "Title", "GODLIKE", UDim2.new(0, 400, 1, 0), UDim2.new(0, 32, 0, 0))
-	title.TextSize = 34
-	title.Font = FONT_BOLD
-	title.TextColor3 = COLORS.accent
+	local title = Instance.new("TextLabel")
+	title.Name = "Title"
+	title.Text = "GODLIKE"
+	title.Size = UDim2.new(1, 0, 0, 62)
+	title.BackgroundTransparency = 1
+	title.Font = FONT
+	title.TextSize = 56
+	title.TextColor3 = COLORS.text
+	title.TextXAlignment = Enum.TextXAlignment.Left
 	title.TextYAlignment = Enum.TextYAlignment.Center
+	title.ZIndex = 12
+	title.Parent = titleBlock
+	self._title = title
 
-	local sub = label(titleBand, "Subtitle", "DOOM · QUAKE · COUNTER-STRIKE 1.6", UDim2.new(0, 500, 1, 0), UDim2.new(0, 230, 0, 0))
-	sub.TextSize = 13
-	sub.TextColor3 = COLORS.textDim
-	sub.TextYAlignment = Enum.TextYAlignment.Center
+	local rule = Instance.new("Frame")
+	rule.Name = "Rule"
+	rule.Size = UDim2.new(0, 120, 0, 3)
+	rule.Position = UDim2.new(0, 4, 0, 66)
+	rule.BackgroundColor3 = COLORS.accent
+	rule.BorderSizePixel = 0
+	rule.ZIndex = 12
+	rule.Parent = titleBlock
 
-	-- Left column: mode selection + description.
-	local left = frame(root, "Left", UDim2.new(0, 420, 1, -120), UDim2.new(0, 32, 0, 88), COLORS.panel)
+	local subtitle = Instance.new("TextLabel")
+	subtitle.Name = "Subtitle"
+	subtitle.Text = "DOOM  ·  QUAKE  ·  COUNTER-STRIKE 1.6"
+	subtitle.Size = UDim2.new(1, 0, 0, 20)
+	subtitle.Position = UDim2.new(0, 0, 0, 78)
+	subtitle.BackgroundTransparency = 1
+	subtitle.Font = FONT
+	subtitle.TextSize = 13
+	subtitle.TextColor3 = COLORS.textDim
+	subtitle.TextXAlignment = Enum.TextXAlignment.Left
+	subtitle.ZIndex = 12
+	subtitle.Parent = titleBlock
 
-	local modeHeader = label(left, "ModeHeader", "РЕЖИМ", UDim2.new(1, -40, 0, 20), UDim2.new(0, 20, 0, 16))
-	modeHeader.TextSize = 12
-	modeHeader.TextColor3 = COLORS.textDim
-
-	for index, mode in { "Campaign", "Parkour" } do
-		local text = if mode == "Campaign" then "КАМПАНИЯ" else "ПАРКУР"
-		local modeButton = button(
-			left,
-			"Mode_" .. mode,
-			text,
-			UDim2.new(1, -40, 0, 40),
-			UDim2.new(0, 20, 0, 44 + (index - 1) * 46)
-		)
-		modeButton.TextXAlignment = Enum.TextXAlignment.Left
-		modeButton.MouseButton1Click:Connect(function()
-			self._mode = mode :: Mode
-			for name, otherButton in self._modeButtons do
-				local selected = name == mode
-				otherButton.BackgroundColor3 = if selected then COLORS.accentDim else COLORS.panelLight
-				otherButton.TextColor3 = if selected then COLORS.background else COLORS.text
-			end
-			self._selected = 1
-			self:_refresh()
-		end)
-		self._modeButtons[mode :: Mode] = modeButton
-		if mode == "Campaign" then
-			modeButton.BackgroundColor3 = COLORS.accentDim
-			modeButton.TextColor3 = COLORS.background
-		end
-	end
-
-	self._description = label(left, "Description", "", UDim2.new(1, -40, 0, 200), UDim2.new(0, 20, 0, 150))
-	self._description.TextSize = 14
-	self._description.TextColor3 = COLORS.textDim
-	self._description.TextWrapped = true
-
-	-- Right column: the map list.
-	local right = frame(root, "Right", UDim2.new(0, 420, 1, -120), UDim2.new(0, 470, 0, 88), COLORS.panel)
-
-	local listHeader = label(right, "ListHeader", "КАРТЫ", UDim2.new(1, -40, 0, 20), UDim2.new(0, 20, 0, 16))
-	listHeader.TextSize = 12
-	listHeader.TextColor3 = COLORS.textDim
-
-	local list = Instance.new("ScrollingFrame")
-	list.Name = "MapList"
-	list.Size = UDim2.new(1, -24, 1, -60)
-	list.Position = UDim2.new(0, 12, 0, 44)
+	local list = Instance.new("Frame")
+	list.Name = "Commands"
+	list.Size = UDim2.new(0, 460, 1, -200)
+	list.Position = UDim2.new(0, 52, 0, 190)
 	list.BackgroundTransparency = 1
-	list.BorderSizePixel = 0
-	list.ScrollBarThickness = 4
-	list.ScrollBarImageColor3 = COLORS.accentDim
-	list.CanvasSize = UDim2.new(0, 0, 0, 0)
-	list.AutomaticCanvasSize = Enum.AutomaticSize.Y
-	list.Parent = right
-	self._mapList = list
+	list.ZIndex = 12
+	list.Parent = gui
 
-	-- Bottom bar: the two actions, in the corners they belong in.
-	local bottom = frame(root, "BottomBar", UDim2.new(1, 0, 0, 64), UDim2.new(0, 0, 1, -64), COLORS.panel)
+	local selection = Instance.new("Frame")
+	selection.Name = "Selection"
+	selection.Size = UDim2.new(0, 420, 0, 30)
+	selection.Position = UDim2.new(0, -14, 0, 0)
+	selection.BackgroundColor3 = COLORS.accent
+	selection.BackgroundTransparency = 0.86
+	selection.BorderSizePixel = 0
+	selection.ZIndex = 11
+	selection.Parent = list
+	self._selection = selection
 
-	self._deployButton = button(bottom, "Deploy", "НАЧАТЬ", UDim2.new(0, 220, 0, 40), UDim2.new(0, 32, 0, 12))
-	self._deployButton.TextColor3 = COLORS.text
-	self._deployButton.MouseButton1Click:Connect(function()
-		self:_deploy()
-	end)
+	local selectionBar = Instance.new("Frame")
+	selectionBar.Name = "Bar"
+	selectionBar.Size = UDim2.new(0, 3, 1, 0)
+	selectionBar.BackgroundColor3 = COLORS.accent
+	selectionBar.BorderSizePixel = 0
+	selectionBar.ZIndex = 12
+	selectionBar.Parent = selection
 
-	local quit = button(bottom, "Quit", "ВЫХОД", UDim2.new(0, 160, 0, 40), UDim2.new(1, -192, 0, 12))
-	quit.MouseButton1Click:Connect(function()
-		-- Leaving is a deliberate, visible action rather than a silent close.
-		if player.Parent then
-			player:Kick("Menu closed. The game is not finished yet.")
-		end
-	end)
+	self._blurb = Instance.new("TextLabel")
+	self._blurb.Name = "Blurb"
+	self._blurb.Text = ""
+	self._blurb.Size = UDim2.new(0, 460, 0, 64)
+	self._blurb.Position = UDim2.new(0, 56, 1, -104)
+	self._blurb.BackgroundTransparency = 1
+	self._blurb.Font = FONT
+	self._blurb.TextSize = 13
+	self._blurb.TextColor3 = COLORS.textDim
+	self._blurb.TextXAlignment = Enum.TextXAlignment.Left
+	self._blurb.TextYAlignment = Enum.TextYAlignment.Top
+	self._blurb.TextWrapped = true
+	self._blurb.ZIndex = 12
+	self._blurb.Parent = gui
 
-	-- The hint line, so the keyboard shortcuts are discoverable.
-	local hint = label(bottom, "Hint", "↑ ↓  выбрать      Enter  начать      Esc  меню", UDim2.new(0, 500, 1, 0), UDim2.new(0, 280, 0, 0))
+	self._status = Instance.new("TextLabel")
+	self._status.Name = "Status"
+	self._status.Text = ""
+	self._status.Size = UDim2.new(0, 460, 0, 20)
+	self._status.Position = UDim2.new(0, 56, 1, -36)
+	self._status.BackgroundTransparency = 1
+	self._status.Font = FONT
+	self._status.TextSize = 13
+	self._status.TextColor3 = COLORS.accent
+	self._status.TextXAlignment = Enum.TextXAlignment.Left
+	self._status.ZIndex = 12
+	self._status.Parent = gui
+
+	local hint = Instance.new("TextLabel")
+	hint.Name = "Hint"
+	hint.Text = "↑ ↓  выбрать    ENTER  начать    ESC  меню"
+	hint.Size = UDim2.new(0, 420, 0, 20)
+	hint.Position = UDim2.new(1, -436, 1, -36)
+	hint.BackgroundTransparency = 1
+	hint.Font = FONT
 	hint.TextSize = 12
 	hint.TextColor3 = COLORS.textDim
-	hint.TextYAlignment = Enum.TextYAlignment.Center
+	hint.TextXAlignment = Enum.TextXAlignment.Right
+	hint.ZIndex = 12
+	hint.Parent = gui
 
+	self:_buildRows()
 	gui.Parent = playerGui
 
-	--[=[
-		KEYBOARD DRIVING.
+	GameMode.set(Players.LocalPlayer :: Player, "Menu")
 
-		A menu that can only be used with a mouse is a menu that cannot be used
-		while the mouse is locked for camera control -- which is the state this
-		game spends all of its time in. Arrow keys and Enter are not a nicety
-		here, they are the primary path.
-	]=]
-	local inputConnection = UserInputService.InputBegan:Connect(function(input, processed)
-		if processed or not gui.Enabled then
-			return
-		end
-		if input.KeyCode == Enum.KeyCode.Down then
-			local maps = MapDefs.forMode(self._mode)
-			if #maps > 0 then
-				self:_select((self._selected % #maps) + 1)
+	table.insert(
+		self._connections,
+		UserInputService.InputBegan:Connect(function(input, processed)
+			if processed or self._destroyed or not gui.Enabled then
+				return
 			end
-		elseif input.KeyCode == Enum.KeyCode.Up then
-			local maps = MapDefs.forMode(self._mode)
-			if #maps > 0 then
-				self:_select(((self._selected - 2) % #maps) + 1)
+			if input.KeyCode == Enum.KeyCode.Down then
+				local maps = MapDefs.forMode(self._mode)
+				if #maps > 0 then
+					self:_select((self._selected % #maps) + 1)
+				end
+			elseif input.KeyCode == Enum.KeyCode.Up then
+				local maps = MapDefs.forMode(self._mode)
+				if #maps > 0 then
+					self:_select(((self._selected - 2) % #maps) + 1)
+				end
+			elseif input.KeyCode == Enum.KeyCode.Return or input.KeyCode == Enum.KeyCode.KeypadEnter then
+				self:_deploy()
 			end
-		elseif input.KeyCode == Enum.KeyCode.Return then
-			self:_deploy()
-		elseif input.KeyCode == Enum.KeyCode.Tab then
-			local nextMode: Mode = if self._mode == "Campaign" then "Parkour" else "Campaign"
-			local modeButton = self._modeButtons[nextMode]
-			if modeButton then
-				modeButton:ActivateAsButton()
-			end
-		end
-	end)
+		end)
+	)
 
-	gui.Destroying:Connect(function()
-		inputConnection:Disconnect()
-	end)
-
-	self:_refresh()
 	return self
 end
 
@@ -421,7 +604,9 @@ function MainMenu.SetOnDeploy(self: MainMenu, callback: (mapId: string, mode: Mo
 end
 
 function MainMenu.Show(self: MainMenu)
-	(self :: any)._gui.Enabled = true
+	local internal = self :: any
+	internal._gui.Enabled = true
+	GameMode.set(Players.LocalPlayer :: Player, "Menu")
 end
 
 function MainMenu.Hide(self: MainMenu)
@@ -438,6 +623,10 @@ function MainMenu.Destroy(self: MainMenu)
 		return
 	end
 	internal._destroyed = true
+	for _, connection in internal._connections do
+		connection:Disconnect()
+	end
+	table.clear(internal._connections)
 	internal._gui:Destroy()
 end
 

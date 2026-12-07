@@ -22,6 +22,24 @@
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
+--[=[
+	THE MODE IS NOT A UI DETAIL, IT IS THE MOUSE.
+
+	This controller locks the mouse to the centre of the screen every frame while
+	the player is alive -- correctly, because that is what first-person aiming
+	is. When the menu shipped, that turned into a menu nobody could click: the
+	mouse was captured by a game that had not started yet.
+
+	The fix is not a flag passed in from the menu. It is reading the ONE piece
+	of state that says whether the game is running, so the camera, the HUD and
+	the movement all agree without knowing about each other.
+]=]
+local GameMode = require(
+	game:GetService("ReplicatedStorage")
+		:WaitForChild("GodlikeShared")
+		:WaitForChild("config")
+		:WaitForChild("GameMode")
+)
 
 local sharedRoot = ReplicatedStorage:WaitForChild("GodlikeShared")
 local CameraConfig = require(sharedRoot:WaitForChild("config"):WaitForChild("CameraConfig"))
@@ -171,11 +189,23 @@ function FirstPersonCameraController.new(): CameraController
 end
 
 function FirstPersonCameraController._updateMouseLock(self: InternalCameraController)
+	--[=[
+		THE MENU OWNS THE MOUSE.
+
+		Locking while the menu is up does not merely look wrong -- it makes every
+		button unclickable, because Roblox routes no pointer input to a ScreenGui
+		while the mouse is centred. The player's first experience of the game was
+		a menu that could not be used.
+
+		`GameMode` is read on every update rather than cached, so a mode change
+		takes effect on the next frame with no subscription to leak.
+	]=]
 	local shouldLock = self._windowFocused
 		and not self._textBoxFocused
 		and not self._uiUnlockHeld
 		and self._isAlive
 		and not self._destroyed
+		and GameMode.isPlaying(GameMode.localPlayer())
 
 	if shouldLock then
 		UserInputService.MouseBehavior = Enum.MouseBehavior.LockCenter
@@ -361,8 +391,17 @@ function FirstPersonCameraController._onRenderStep(self: InternalCameraControlle
 		camera.FieldOfView = CameraConfig.FieldOfView
 	end
 
-	-- Re-enforce the lock if the engine or Roblox UI momentarily reset it.
-	if self:IsLookActive() and UserInputService.MouseBehavior ~= Enum.MouseBehavior.LockCenter then
+	--[=[
+		Re-enforce the lock if the engine or Roblox UI momentarily reset it --
+		but ONLY while the game is playing. This line was the one that survived
+		the menu: even with the main update told not to lock, this forced the
+		mouse back to the centre every frame and made the menu unusable again.
+	]=]
+	if
+		self:IsLookActive()
+		and GameMode.isPlaying(GameMode.localPlayer())
+		and UserInputService.MouseBehavior ~= Enum.MouseBehavior.LockCenter
+	then
 		UserInputService.MouseBehavior = Enum.MouseBehavior.LockCenter
 		UserInputService.MouseIconEnabled = false
 	end

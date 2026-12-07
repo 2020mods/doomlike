@@ -138,6 +138,25 @@ local CustomLeaderboard =
 	requireModule(clientRoot:WaitForChild("ui"), "CustomLeaderboard", { "new" })
 local Automap = requireModule(clientRoot:WaitForChild("ui"), "Automap", { "new" })
 local MainMenu = requireModule(clientRoot:WaitForChild("ui"), "MainMenu", { "new" })
+--[=[
+	THE TWO MODULES THAT MAKE THE MENU AND THE GAME AGREE.
+
+	`GameMode` is the single answer to "is the game running": the camera reads
+	it to decide whether to capture the mouse, the HUD reads it to decide
+	whether to draw, and the menu writes it. Before this existed, the camera
+	captured the mouse on the very first frame -- correctly, for a first-person
+	game -- and the menu that was on top of it could not be clicked.
+
+	`UiRegistry` is the single answer to "does this GUI already exist". Every
+	UI module claims its name through it, so a respawn cannot produce a second
+	copy of anything.
+]=]
+local GameMode = requireModule(
+	sharedRoot:WaitForChild("config"),
+	"GameMode",
+	{ "set", "get", "isPlaying", "onChange" }
+)
+local UiRegistry = requireModule(clientRoot:WaitForChild("ui"), "UiRegistry", { "claim", "audit", "describe" })
 
 if not FirstPersonCameraController or not GoldSrcController then
 	warn(
@@ -247,30 +266,15 @@ end)
 	reports a decision and the game acts on it. That keeps the menu testable and
 	keeps "what a map is" out of the UI.
 ]=]
-local mainMenu = if MainMenu then MainMenu.new() else nil
-if mainMenu then
-	mainMenu:SetOnDeploy(function(mapId: string, mode: string)
-		print(string.format("[godlike menu] deploy: %s (%s)", mapId, mode))
+--[=[
+	THE HUD IS BUILT BEFORE THE MENU, AND THAT ORDER IS LOAD-BEARING.
 
-		--[=[
-			The map is built on the SERVER, so every client sees the same
-			geometry and the collision world is not a client-local guess. The
-			client asks and the server answers; it does not build its own copy.
-		]=]
-		local request = ReplicatedStorage:FindFirstChild("GodlikeLoadMap")
-		if request and request:IsA("RemoteFunction") then
-			local ok, err = pcall(function()
-				return request:InvokeServer(mapId)
-			end)
-			if not ok then
-				warn(string.format("[godlike menu] the server refused to load %s: %s", mapId, tostring(err)))
-			end
-		else
-			warn("[godlike menu] GodlikeLoadMap remote is missing; the map was not built")
-		end
-	end)
-end
-
+	The deploy callback closes the menu and raises the HUD. When the HUD was
+	declared AFTER the menu, the callback closed over a `debugHud` that was
+	still nil -- Lua captures the local's slot, not a later assignment -- so the
+	HUD could never be raised by a deploy. The player saw it in the menu and
+	then lost it in the game, which is exactly backwards.
+]=]
 local debugHud = if MovementDebugHud
 	then MovementDebugHud.new(function()
 		local telemetry = movementController:GetTelemetry()
@@ -307,6 +311,94 @@ local debugHud = if MovementDebugHud
 		}
 	end)
 	else nil
+
+local mainMenu = if MainMenu then MainMenu.new() else nil
+if mainMenu then
+	mainMenu:SetOnDeploy(function(mapId: string, mode: string)
+		print(string.format("[godlike menu] deploy: %s (%s)", mapId, mode))
+
+		--[=[
+			The map is built on the SERVER, so every client sees the same
+			geometry and the collision world is not a client-local guess. The
+			client asks and the server answers; it does not build its own copy.
+		]=]
+		local request = ReplicatedStorage:FindFirstChild("GodlikeLoadMap")
+		if not (request and request:IsA("RemoteFunction")) then
+			warn("[godlike menu] GodlikeLoadMap remote is missing; the map was not built")
+			if mainMenu then
+				mainMenu:SetStatus("сервер не принимает карты")
+			end
+			return
+		end
+
+		--[=[
+			THE RESULT OF THE SERVER IS NOT THE RESULT OF pcall.
+
+			`local ok, err = pcall(function() return request:InvokeServer(id) end)`
+			looks like it checks the server's answer and does not: `ok` is
+			whether the CALL threw, and the server's `(false, "reason")` lands in
+			`err` as a table. So a refusal by the server -- the exact case worth
+			logging -- was silently swallowed and the menu stayed on screen with
+			no explanation.
+
+			`pcall` with the result forwarded keeps the two apart.
+		]=]
+		local callOk, serverOk, message = pcall(function()
+			return request:InvokeServer(mapId)
+		end)
+
+		if not callOk then
+			warn(string.format("[godlike menu] the load call for %s threw: %s", mapId, tostring(serverOk)))
+			if mainMenu then
+				mainMenu:SetStatus("сбой связи с сервером")
+			end
+			return
+		end
+
+		if serverOk == false then
+			warn(string.format("[godlike menu] the server refused %s: %s", mapId, tostring(message)))
+			if mainMenu then
+				mainMenu:SetStatus(string.format("%s не загрузилась: %s", mapId, tostring(message)))
+			end
+			return
+		end
+
+		--[=[
+			THE MENU CLOSES WHEN THE MAP IS REAL.
+
+			Closing it before the round trip left the player on a black screen
+			with a free mouse and no way to tell "loading" from "broken". The
+			server has answered now, so the map is standing and the game can
+			start.
+		]=]
+		GameMode.set(Players.LocalPlayer, "Playing")
+		if mainMenu then
+			mainMenu:Hide()
+			mainMenu:SetStatus("")
+		end
+		if debugHud then
+			debugHud:SetVisible(true)
+		end
+	end)
+end
+
+
+--[=[
+	THE MODE DRIVES THE HUD. NOT THE DEPLOY CALLBACK.
+
+	The callback raises the HUD as a convenience, but the HUD's visibility must
+	follow the ONE piece of state that says whether the game is running --
+	otherwise a second path (a restart, a future "return to menu") can leave the
+	mouse locked and the HUD up, or both down at once.
+
+	`GameMode.onChange` fires immediately with the current value, so this also
+	sets the correct state at boot without a special case for "the first time".
+]=]
+local modeSubscription = GameMode.onChange(function(mode: string)
+	if debugHud then
+		debugHud:SetVisible(mode == "Playing")
+	end
+end)
 
 local leaderboard = if CustomLeaderboard then CustomLeaderboard.new() else nil
 local automap = if Automap
@@ -797,6 +889,67 @@ local function runSelfCheck()
 		)
 	end
 
+	--[=[
+		NO DUPLICATE GUIS.
+
+		This is the check that was missing when the player reported "no
+		modularity at all": the PlayerGui went 5 -> 9 -> 13 across respawns and
+		every module was sure it owned its own screen. Counting by name is the
+		only way to see it, because two copies of a GUI with the same name look
+		like one well-behaved GUI until you open the Explorer.
+
+		Reported as a FAIL rather than a silent cleanup: the registry prevents
+		duplicates, so a duplicate here means a module is building a GUI without
+		the registry -- exactly the regression this check exists to catch.
+	]=]
+	do
+		local counts, duplicates = UiRegistry.audit()
+		local total = 0
+		for _, count in counts do
+			total += count
+		end
+		if #duplicates > 0 then
+			fail(
+				string.format("duplicate GUIs in PlayerGui: %s", table.concat(duplicates, ", ")),
+				"a module is creating a ScreenGui without UiRegistry.claim -- every GUI in src/client/ui must claim its name"
+			)
+		elseif total == 0 then
+			fail(
+				"no godlike GUIs found in PlayerGui",
+				"the UI modules did not run; check that ClientBootstrap reached the menu section"
+			)
+		else
+			pass(string.format("one of each GUI: %s", UiRegistry.describe()))
+		end
+	end
+
+	--[=[
+		THE MENU MUST NOT BE ABOVE A RUNNING GAME.
+
+		Either side of the mouse bug can be wrong independently: the menu can be
+		closed while the mode says Playing (mouse captured, nothing on screen),
+		or the menu can be open while the mode says Playing (the original bug --
+		a menu that cannot be clicked). The two must agree, so they are compared
+		rather than each being trusted.
+	]=]
+	do
+		local mode = GameMode.get(Players.LocalPlayer)
+		local menuVisible = mainMenu ~= nil and mainMenu:IsVisible()
+		if mode == "Playing" and menuVisible then
+			fail(
+				"the menu is still visible while the mode is Playing -- the mouse will be captured under it",
+				"the deploy path must hide the menu before setting Playing"
+			)
+		elseif mode ~= "Playing" and not menuVisible then
+			fail(
+				string.format("the mode is %s but the menu is closed -- the player has no way in", mode),
+				"hide the menu only after a map is loaded, not before"
+			)
+		else
+			pass(string.format("mode %s agrees with the menu (visible = %s)", mode, tostring(menuVisible)))
+		end
+	end
+
 	return lines, problems
 end
 
@@ -850,6 +1003,7 @@ task.spawn(function()
 end)
 
 script.Destroying:Connect(function()
+	modeSubscription()
 	modeKeyConnection:Disconnect()
 	if automap then
 		automap:Destroy()
