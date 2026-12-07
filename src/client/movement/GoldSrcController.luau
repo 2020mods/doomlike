@@ -825,6 +825,21 @@ end
 	ejected". Even if streaming delivers the plate late, the player is put
 	back on top of it instead of being left stuck inside.
 ]=]
+--[=[
+	THE LAST LINE OF DEFENCE AGAINST BEING STUCK IN GEOMETRY.
+
+	Everything above this can fail for reasons outside the movement core: the
+	collision world is built from streamed parts, the arena is replicated by
+	the server after the client spawns, a respawn can drop the body onto a
+	surface that was not in the snapshot. Any of those leaves the hull inside
+	the spawn plate, and an embedded hull is ejected on every step -- which is
+	the "it throws me into the air and I cannot interact with anything" report.
+
+	Rather than reasoning about WHEN the world becomes correct, this runs every
+	frame and asks the only question that matters: does the hull fit? If it does
+	not, lift it out. It costs one trace per frame while healthy, because
+	`hullFits` short-circuits on the first box that contains the hull.
+]=]
 function GoldSrcController._resettleAfterStream(self: InternalMovementController): ()
 	local state = self._engineState
 	if not state or not self._collisionWorld then
@@ -878,6 +893,7 @@ function GoldSrcController._onPreSimulation(self: InternalMovementController, fr
 	if humanoid.WalkSpeed ~= 0 then
 		humanoid.WalkSpeed = 0
 	end
+	self:_resettleAfterStream()
 	-- Defend the gravity contract: a plugin, another script or a Studio session
 	-- can restore the default at any time, and the symptom is a silently tiny
 	-- jump. One comparison per frame is free.

@@ -1293,6 +1293,35 @@ do
 	)
 end
 
+-- 6d-4. THE SUNK CASE, which the self-check used to report as ALL GOOD.
+--
+-- The runtime check printed
+--     [OK] camera is inside the body (... soles 0.78, hovering -0.22 ...)
+-- while the body was 0.22 studs INSIDE the spawn plate, because it only ever
+-- faulted hover > 0.5. A check that cannot fail in the failure mode it
+-- exists to catch is worse than no check, so the numeric half is pinned here:
+-- a body whose soles are below the surface must be classified as sunk, and
+-- the routine must be able to lift it back out.
+do
+	-- The exact numbers from the failing report.
+	local soles, floorTop = 0.78, 1.0
+	local hover = soles - floorTop
+	assert(hover < -0.05, "the reported body must classify as sunk, not as seated")
+	assert(
+		not (hover > 0.5),
+		"a sunk body must NOT pass the hover check -- that is how the bug was printed as OK"
+	)
+
+	local function plate(id)
+		return { id = id, mins = { -4 * 13.2, 6 * 13.2, 0 }, maxs = { 4 * 13.2, 14 * 13.2, 13.2 } }
+	end
+	local world = CollisionWorld.new({ plate(1) })
+	local sunk = { 0, 10 * 13.2, (soles + 36 / 13.2) * 13.2 }
+	assert(not CollisionWorld.hullFits(world, sunk, GoldSrcPlayerMove.STAND_HULL), "the sunk hull must be embedded")
+	local out = GoldSrcPlayerMove.settleToGround(world, sunk, GoldSrcPlayerMove.STAND_HULL, 200)
+	assertNear((out[3] - 36) / 13.2, 1.0, 0.02, "settling must lift a sunk hull onto the plate")
+end
+
 -- 6f. The PROFILE must produce the same jump as the CS 1.6 reference.
 --
 -- Test 3 below asserts a 45-unit apex, but it runs on defaultVars(), which
