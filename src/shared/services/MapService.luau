@@ -4,9 +4,15 @@
 	MAP SERVICE -- the server's half of "go to this map".
 
 	Every map lives in the same place, far apart and at different heights, so
-	choosing one does not BUILD anything. It moves the player. That is the whole
-	of this module, and it is the reason a new map costs a row in MapDefs
-	instead of a geometry definition.
+	choosing one does not BUILD anything. It moves the player -- and when the
+	player asks to go again, it moves them back to that map's Spawnpoint. That
+	is the whole of this module.
+
+	THE SPAWNPOINT IS THE MAP'S, NOT A GLOBAL ONE.
+
+	The first arrival and every replay go to the same part. There is no second
+	"start over" coordinate anywhere, so a map cannot have a spawn that the
+	replay path does not know about.
 
 	WHAT IT REPLACED
 
@@ -44,9 +50,14 @@ local MapService = {
 
 local defs: any = nil
 
+-- The map each player is standing in. A replay has to know what to replay.
+local playerMap: { [Player]: string } = {}
+
 local currentMapId: string? = nil
 local loadMap: RemoteFunction? = nil
+local restartMap: RemoteFunction? = nil
 local connection: RBXScriptConnection? = nil
+local removingConnection: RBXScriptConnection? = nil
 
 local function playerCount(): number
 	return #Players:GetPlayers()
@@ -179,6 +190,7 @@ local function handleRequest(player: Player, mapId: any): (boolean, string)
 	]=]
 	currentMapId = mapId
 	for _, other in Players:GetPlayers() do
+		playerMap[other] = mapId
 		task.spawn(place, other, map.Spawn)
 	end
 
@@ -225,6 +237,7 @@ local function holdPlayer(player: Player)
 	if currentMapId then
 		local map = defs.get(currentMapId)
 		if map then
+			playerMap[player] = currentMapId
 			place(player, map.Spawn)
 		end
 		return
@@ -245,6 +258,46 @@ local function holdPlayer(player: Player)
 	root.CFrame = CFrame.new(0, 50, 0)
 end
 
+--[=[
+	GO AGAIN.
+
+	The run module owns the clock; this owns the body. Pressing R sends the
+	player back to the map's own Spawnpoint and tells the client to start a
+	fresh run -- both sides act on the same event, so the timer can never start
+	before the body has arrived.
+
+	WHY THIS IS NOT `handleRequest` AGAIN.
+
+	`handleRequest` moves EVERYONE and refuses when more than one player is in
+	a different map -- the rule is one map at a time. A replay moves exactly
+	one player, into the map they are already in. Reusing the deploy path for
+	it would let the first person to press R drag everyone else through the
+	round trip.
+]=]
+local function handleRestart(player: Player): (boolean, string)
+	local mapId = playerMap[player]
+	if not mapId then
+		return false, "no map to restart; pick one from the menu"
+	end
+
+	-- Re-read: a map can gain or lose its Spawnpoint while the server runs.
+	defs.refresh()
+	local map = defs.get(mapId)
+	if not map then
+		return false, string.format("%s is no longer a map in this place", mapId)
+	end
+
+	task.spawn(place, player, map.Spawn)
+	return true, mapId
+end
+
+--- Which map a player is in, or nil before the first deploy.
+---@param player Player
+---@return string?
+function MapService.mapOf(player: Player): string?
+	return playerMap[player]
+end
+
 function MapService.Init(_self: any, manager: any)
 	defs = manager:get("MapDefs")
 end
@@ -261,11 +314,25 @@ function MapService.Start(_self: any, _manager: any)
 
 	remote.OnServerInvoke = handleRequest
 
+	local existingRestart = ReplicatedStorage:FindFirstChild("GodlikeRestartMap")
+	if existingRestart then
+		existingRestart:Destroy()
+	end
+	local restartRemote = Instance.new("RemoteFunction")
+	restartRemote.Name = "GodlikeRestartMap"
+	restartRemote.Parent = ReplicatedStorage
+	restartMap = restartRemote
+
+	restartRemote.OnServerInvoke = handleRestart
+
 	for _, player in Players:GetPlayers() do
 		task.spawn(holdPlayer, player)
 	end
 	connection = Players.PlayerAdded:Connect(function(player)
 		task.spawn(holdPlayer, player)
+	end)
+	removingConnection = Players.PlayerRemoving:Connect(function(player)
+		playerMap[player] = nil
 	end)
 
 	--[=[
@@ -292,7 +359,7 @@ function MapService.Start(_self: any, _manager: any)
 	end
 
 	print(string.format(
-		"[godlike map] MapService ready; %d maps [%s], %d folder(s) in Workspace [%s]",
+		"[godlike map] MapService ready; %d map(s) [%s], %d thing(s) in Workspace [%s]",
 		#defs.ALL,
 		table.concat(ids, ", "),
 		nonEmpty,
@@ -301,16 +368,36 @@ function MapService.Start(_self: any, _manager: any)
 
 	if #defs.SKIPPED > 0 then
 		for _, skip in defs.SKIPPED do
-			warn(string.format(
-				"[godlike map] %s was skipped: %s. A map needs a SpawnLocation, or at least one Part to put a player above",
-				skip.Name,
-				skip.Reason
-			))
+			warn(string.format("[godlike map] %s was skipped: %s", skip.Name, skip.Reason))
 		end
 	end
 
 	if #defs.ALL == 0 and #defs.SKIPPED == 0 then
-		warn("[godlike map] no MAPnn folder found in Workspace. Name the map's folder exactly MAP01, MAP02, ... and the menu will list it")
+		warn(
+			"[godlike map] no MAPnn folder in Workspace. A map is a Folder called MAP01 (MAP00 is the lobby), "
+				.. "holding a Part called Spawnpoint and a Part called Endpoint; Zone01.. add a timer"
+		)
+	end
+
+	--[=[
+		SAY WHERE THE PLAYER ARRIVES, NOT JUST THAT THE MAP IS OK.
+
+		A map that passes the checks but whose Spawnpoint is inside the floor
+		looks identical, from the menu, to a map that works. One line per map
+		with the coordinates is what makes the next report readable.
+	]=]
+	for _, map in defs.ALL do
+		local spawn = map.Spawn
+		print(string.format(
+			"[godlike map]   %s  %-16s  spawn (%.0f, %.0f, %.0f)  zones %d%s",
+			map.Id,
+			map.NameRu,
+			spawn.X,
+			spawn.Y,
+			spawn.Z,
+			#map.Zones,
+			if map.IsLobby then "  [lobby]" else ""
+		))
 	end
 end
 
@@ -319,18 +406,34 @@ function MapService.Stop(_self: any, _manager: any)
 		connection:Disconnect()
 		connection = nil
 	end
+	if removingConnection then
+		removingConnection:Disconnect()
+		removingConnection = nil
+	end
 	if loadMap then
 		loadMap.OnServerInvoke = nil
 		loadMap:Destroy()
 		loadMap = nil
 	end
+	if restartMap then
+		restartMap.OnServerInvoke = nil
+		restartMap:Destroy()
+		restartMap = nil
+	end
+	table.clear(playerMap)
 end
 
 function MapService.Debug(_self: any, _manager: any): { [string]: any }
+	local assigned: { string } = {}
+	for player, mapId in playerMap do
+		table.insert(assigned, string.format("%s=%s", player.Name, mapId))
+	end
 	return {
 		currentMap = currentMapId or "(none)",
 		remote = if loadMap then "ready" else "missing",
+		restartRemote = if restartMap then "ready" else "missing",
 		players = playerCount(),
+		assigned = table.concat(assigned, ", "),
 	}
 end
 

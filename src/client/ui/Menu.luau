@@ -390,10 +390,22 @@ function MainMenu._buildRows(self: InternalMainMenu)
 		"nothing here yet" from "the list failed to load".
 	]=]
 	if #maps == 0 then
+		--[=[
+			AN EMPTY LIST NAMES THE REASON THE LIST CAN BE EMPTY.
+
+			"нет карт" was true and useless: a folder in Workspace missing its
+			Spawnpoint produces exactly this screen, and so does a place with no
+			folders at all. The second line is the one that ends the afternoon.
+		]=]
 		local none = makeRow(list, "NoMaps", "нет карт", y)
 		none.TextColor3 = COLORS.textDim
 		none.TextSize = 17
 		none.Active = false
+		gap(22)
+		local why = makeRow(list, "NoMapsWhy", "нужна папка MAP01 со Spawnpoint и Endpoint", y)
+		why.TextColor3 = COLORS.textDim
+		why.TextSize = 13
+		why.Active = false
 		gap(36)
 	end
 

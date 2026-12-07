@@ -107,6 +107,7 @@ add(clientRoot:WaitForChild("camera"), "CameraController")
 add(Shared:WaitForChild("core"), "UiRegistry")
 add(clientRoot:WaitForChild("ui"), "Menu")
 add(clientRoot:WaitForChild("ui"), "DebugHudPanel")
+add(clientRoot:WaitForChild("ui"), "TimerPanel")
 add(clientRoot:WaitForChild("ui"), "Automap")
 add(clientRoot:WaitForChild("ui"), "LeaderboardPanel")
 
@@ -164,6 +165,9 @@ add(Shared:WaitForChild("diagnostics"), "ActionLog")
 	the server to move the player.
 ]=]
 table.insert(modules, Bootstrap.requireModule(Shared:WaitForChild("maps"), "MapDefs"))
+-- The run core: zone splits, the clock, and the finish. Pure, so it can be
+-- tested without a place, and required before anything that draws its output.
+table.insert(modules, Bootstrap.requireModule(Shared:WaitForChild("maps"), "RunCore"))
 
 for _, module in Bootstrap.loadManifest(clientRoot:WaitForChild("services")) do
 	table.insert(modules, module)

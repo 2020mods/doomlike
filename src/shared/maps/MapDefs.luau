@@ -3,56 +3,61 @@
 --[=[
 	THE MAP LIST, READ FROM THE PLACE.
 
-	The maps live in Workspace as folders named MAP01, MAP02, ... and this file
-	LISTS THEM. It does not decide them. A folder that does not exist is not a
-	map; a folder that does exist is, and the menu, the server and the teleport
-	all read the same list.
+	The maps live in Workspace as folders named MAP00, MAP01, MAP02, ... and
+	this file LISTS them. It does not decide them. A folder that does not exist
+	is not a map; a folder that does exist is, and the menu, the server and the
+	teleport all read the same list.
 
-	WHAT IT REPLACED
+	THE RANGE
 
-	Ten rows written in this file, each with a coordinate produced by a `plot()`
-	function -- 4000 studs apart, every third one 500 studs higher. That was
-	necessary when the maps were generated, because something had to place them.
-	It is not necessary now: the maps are in the place, and a second copy of
-	their positions can only disagree with the real ones.
+	    MAP00        the lobby -- where players wait, and where a finished
+	                 run goes back to
+	    MAP01..MAP99 the maps
 
-	WHAT A MAP NEEDS
+	The limit was two digits because the name IS the id: MAP100 would sort
+	before MAP11, and a menu ordered by folder name is only correct while the
+	names have one length.
 
-	    Id        the folder's Name -- "MAP01", "MAP02"; sorting the Names sorts
-	              the list, so MAP10 comes after MAP09 rather than after MAP01
-	    NameRu    a title the menu shows
-	    Mode      "Campaign" or "Parkour"
-	    BlurbRu   one line under the name
-	    Spawn     where a player is put when this map is chosen
+	WHAT A MAP NEEDS, EXACTLY
 
-	THE TITLE COMES FROM THE PLACE TOO, IF IT IS THERE
+	    MAP01              a Folder (or Model) in Workspace
+	      Spawnpoint       a PART -- where the player arrives
+	      Endpoint         a PART -- touching it finishes the map
+	      Zone01, Zone02   PARTS -- invisible, non-colliding, one per section
 
-	A StringValue named "Title" inside the folder, or a String attribute of the
-	same name, becomes NameRu. A StringValue "Blurb" does the same for BlurbRu.
-	Without them the id is the title, which is honest: a folder called MAP03
-	shows as MAP03 rather than as an invented name.
+	A map without a Spawnpoint is SKIPPED and says why. That is deliberate:
+	the old code fell back to "top of the bounding box", which put players on
+	whatever roof happened to be highest and read as a broken map. A folder
+	that is not playable should not be offered.
 
-	A MODE WITHOUT A MARKER IS CAMPAIGN
+	WHY PARTS AND NOT MODELS
 
-	A folder is a campaign map unless it says otherwise. `Mode` as a String
-	attribute or a StringValue is the one thing to set for a parkour course.
+	The per-map markers are addressed by exact name, and a Model called
+	"Zone01" would be a second thing with the same name in the same folder --
+	the detector would have to guess which one it got. Parts are also what
+	`Touched` fires on, which is what the zone detector needs.
 
-	WHERE THE PLAYER ARRIVES
+	WHY THE ZONES ARE NUMBERED
 
-	The map's own SpawnLocation, if it has one -- that is what a SpawnLocation is
-	for, and the person building the map has already placed it. Failing that,
-	the top centre of the folder's bounding box, five studs up. Falling onto the
-	roof of a map is obvious; arriving at the origin and walking around inside
-	nothing is not.
+	Zone01, Zone02, ... Zone99 is the order the sections are run in, and the
+	splits come out in that order. The numbering is the only thing that
+	orders them: MAP01's geometry says nothing about which part is "second".
 
 	WHY THE CLIENT CAN READ IT
 
 	Workspace replicates: the folders are in the client's Workspace too, with
-	their names and their children. So the menu builds its list from the same
+	their names and their parts. So the menu builds its list from the same
 	place the server teleports to, and neither is a copy of the other.
 ]=]
 
 export type Mode = "Campaign" | "Parkour"
+
+export type Zone = {
+	Id: string,
+	Number: number,
+	Position: Vector3,
+	Size: Vector3,
+}
 
 export type MapEntry = {
 	Id: string,
@@ -60,17 +65,30 @@ export type MapEntry = {
 	Mode: Mode,
 	BlurbRu: string,
 	Spawn: CFrame,
+	-- Where touching finishes the map. nil for the lobby, which has no end.
+	End: Vector3?,
+	EndSize: Vector3?,
+	-- Sorted by Number. Empty when the map has no zones, which is legal.
+	Zones: { Zone },
+	IsLobby: boolean,
 }
 
 --[=[
 	WHICH FOLDERS COUNT.
 
-	MAP01..MAP99, exactly. A folder called "Map01", "MAP1" or "MAP01 copy" is
+	MAP00..MAP99, exactly. A folder called "Map01", "MAP1" or "MAP01 copy" is
 	not a map and must not appear in the menu -- and the reason to be strict is
 	that a loose pattern would happily include the developer's scratch folder
 	and teleport players into it.
 ]=]
 local ID_PATTERN = "^MAP%d%d$"
+
+local LOBBY_ID = "MAP00"
+
+-- Zones, Spawnpoint and Endpoint are matched against these.
+local ZONE_PATTERN = "^Zone(%d%d)$"
+local SPAWN_NAME = "Spawnpoint"
+local END_NAME = "Endpoint"
 
 local MapDefs = {
 	Name = "MapDefs",
@@ -82,6 +100,13 @@ MapDefs.ALL = {} :: { MapEntry }
 
 --- How many map folders were found but not listed, and why. Filled by Init.
 MapDefs.SKIPPED = {} :: { { Name: string, Reason: string } }
+
+--- Report a folder that looked like a map and could not be used.
+---@param name string
+---@param reason string
+local function skip(name: string, reason: string)
+	table.insert(MapDefs.SKIPPED, { Name = name, Reason = reason })
+end
 
 --- Read a StringValue child or a String attribute of `folder`.
 ---@param folder Instance
@@ -102,63 +127,74 @@ local function textOf(folder: Instance, name: string): string?
 	return nil
 end
 
---- The map's SpawnLocation, or the top of its bounding box, or nothing.
+--- A BasePart child of the map folder with exactly this name, or nil.
+---
+--- Exact name, exact class. A Model here is a mistake the builder should hear
+--- about rather than a thing to accept quietly, so a Model named "Spawnpoint"
+--- produces a reason instead of a spawn.
 ---@param folder Instance
----@param id string
+---@param name string
+---@return BasePart?
+local function partNamed(folder: Instance, name: string): BasePart?
+	local child = folder:FindFirstChild(name)
+	if child and child:IsA("BasePart") then
+		return child :: BasePart
+	end
+	return nil
+end
+
+--- Where this map's Spawnpoint is, or nil and why not.
+---@param folder Instance
 ---@return CFrame?, string?
-local function spawnOf(folder: Instance, id: string): (CFrame?, string?)
+local function spawnOf(folder: Instance): (CFrame?, string?)
+	local marker = folder:FindFirstChild(SPAWN_NAME)
+	if not marker then
+		return nil, string.format(
+			"no part called %s. Add a Part with that exact name where the player should arrive",
+			SPAWN_NAME
+		)
+	end
+	if not marker:IsA("BasePart") then
+		return nil, string.format(
+			"%s is a %s, not a Part. Rename it or make it a Part -- a Model here cannot be stood on",
+			SPAWN_NAME,
+			marker.ClassName
+		)
+	end
 	--[=[
-		A SpawnLocation IN THE MAP WINS.
+		A FEW STUDS UP.
 
-		It is the thing the builder placed to say "players start here", it
-		replicates, and reading it costs one descendant search. Searching
-		descendants rather than children because maps are built as
-		Model-in-folder more often than not.
+		A Spawnpoint sits ON the floor. Putting the root exactly at its centre
+		puts the character's feet inside the plate, and the first frame of
+		movement resolves a penetration that the player did not cause.
 	]=]
-	for _, descendant in folder:GetDescendants() do
-		if descendant:IsA("SpawnLocation") then
-			local part = descendant :: any
-			local cf = part.CFrame
-			if cf then
-				return (cf + Vector3.new(0, 3, 0)) :: CFrame, nil
-			end
+	local part = marker :: any
+	return (part.CFrame + Vector3.new(0, 3, 0)) :: CFrame, nil
+end
+
+--- Every ZoneNN part in the folder, in numeric order.
+---@param folder Instance
+---@return { Zone }
+local function zonesOf(folder: Instance): { Zone }
+	local zones: { Zone } = {}
+	for _, child in folder:GetChildren() do
+		local number = string.match(child.Name, ZONE_PATTERN)
+		if number and child:IsA("BasePart") then
+			local part = child :: any
+			table.insert(zones, {
+				Id = child.Name,
+				Number = tonumber(number) :: number,
+				Position = part.Position,
+				Size = part.Size,
+			})
 		end
 	end
-
-	--[=[
-		NO MARKER: THE TOP OF THE MAP.
-
-		Every BasePart inside the folder contributes to a bounding box, and the
-		player is put above the middle of it. `GetBoundingBox` would be fewer
-		lines but it works on a Model, and a map may be a folder with several
-		models in it -- the union is what is wanted here either way.
-	]=]
-	local minX, minY, minZ = math.huge, math.huge, math.huge
-	local maxX, maxY, maxZ = -math.huge, -math.huge, -math.huge
-	local found = false
-
-	for _, descendant in folder:GetDescendants() do
-		if descendant:IsA("BasePart") then
-			local part = descendant :: any
-			local position, size = part.Position, part.Size
-			if position and size then
-				found = true
-				minX = math.min(minX, position.X - size.X / 2)
-				maxX = math.max(maxX, position.X + size.X / 2)
-				minY = math.min(minY, position.Y - size.Y / 2)
-				maxY = math.max(maxY, position.Y + size.Y / 2)
-				minZ = math.min(minZ, position.Z - size.Z / 2)
-				maxZ = math.max(maxZ, position.Z + size.Z / 2)
-			end
-		end
-	end
-
-	if not found then
-		return nil, "no SpawnLocation and no parts to put a player above"
-	end
-
-	local centre = Vector3.new((minX + maxX) / 2, maxY + 5, (minZ + maxZ) / 2)
-	return CFrame.new(centre) :: CFrame, nil
+	-- Number, not Name: Zone01..Zone99 happen to sort the same way, but the
+	-- zone number is what the split list is ordered by, so sort that.
+	table.sort(zones, function(a, b)
+		return a.Number < b.Number
+	end)
+	return zones
 end
 
 --- Build one row from one folder, or say why it cannot be a map.
@@ -167,10 +203,12 @@ end
 local function readMap(folder: Instance): (MapEntry?, string?)
 	local id = folder.Name
 	if not string.match(id, ID_PATTERN) then
-		return nil, "not a map id (expected MAP01..MAP99)"
+		return nil, "not a map id (expected MAP00..MAP99)"
 	end
 
-	local spawn, spawnProblem = spawnOf(folder, id)
+	local isLobby = id == LOBBY_ID
+
+	local spawn, spawnProblem = spawnOf(folder)
 	if not spawn then
 		return nil, spawnProblem or "no spawn"
 	end
@@ -182,17 +220,44 @@ local function readMap(folder: Instance): (MapEntry?, string?)
 		mode = "Campaign"
 	end
 
+	--[=[
+		THE LOBBY HAS NO END, AND THAT IS NOT AN ERROR.
+
+		Requiring an Endpoint on MAP00 would mean building a "finish" for a
+		room whose whole job is to have nothing to finish. Every other map
+		without one is a map that cannot be completed, so it is reported.
+	]=]
+	local endPoint: Vector3? = nil
+	local endSize: Vector3? = nil
+	if not isLobby then
+		local finish = folder:FindFirstChild(END_NAME)
+		if not finish then
+			return nil, string.format(
+				"no part called %s. Add a Part with that exact name where the map ends",
+				END_NAME
+			)
+		end
+		if not finish:IsA("BasePart") then
+			return nil, string.format("%s is a %s, not a Part", END_NAME, finish.ClassName)
+		end
+		local finishPart = finish :: any
+		endPoint = finishPart.Position
+		endSize = finishPart.Size
+	end
+
 	return {
 		Id = id,
-		NameRu = textOf(folder, "Title") or id,
+		NameRu = textOf(folder, "Title") or (if isLobby then "Лобби" else id),
 		BlurbRu = textOf(folder, "Blurb") or "",
 		Mode = mode :: Mode,
 		Spawn = spawn,
+		End = endPoint,
+		EndSize = endSize,
+		Zones = if isLobby then {} else zonesOf(folder),
+		IsLobby = isLobby,
 	}, nil
 end
 
---- Scan Workspace for map folders, in id order.
----@param root Instance?
 --- Scan Workspace for map folders, in id order.
 ---@param root Instance?
 function MapDefs.refresh(root: Instance?)
@@ -234,7 +299,7 @@ function MapDefs.refresh(root: Instance?)
 				becomes an afternoon: the folder is right there in Workspace, so
 				the list must be wrong. It is in SKIPPED, and Debug() prints it.
 			]=]
-			table.insert(MapDefs.SKIPPED, { Name = folder.Name, Reason = problem or "unknown" })
+			skip(folder.Name, problem or "unknown")
 		end
 	end
 end
@@ -252,24 +317,42 @@ function MapDefs.Debug(_self: any, _manager: any): { [string]: any }
 	for _, entry in MapDefs.SKIPPED :: { any } do
 		table.insert(skipped, string.format("%s (%s)", entry.Name, entry.Reason))
 	end
+	local zoneCount = 0
+	for _, map in MapDefs.ALL :: { MapEntry } do
+		zoneCount += #map.Zones
+	end
 	return {
 		maps = #MapDefs.ALL,
 		ids = table.concat(ids, ","),
+		zones = zoneCount,
 		skipped = table.concat(skipped, "; "),
 	}
 end
 
---- The maps a mode offers, in menu order.
+--- The maps a mode offers, in menu order. The lobby is not one of them: it is
+--- where the menu itself lives, and offering it as a destination would let a
+--- player deploy to the room they are already in.
 ---@param mode string
 ---@return { MapEntry }
 function MapDefs.forMode(mode: string): { MapEntry }
 	local out: { MapEntry } = {}
 	for _, map in MapDefs.ALL :: { MapEntry } do
-		if map.Mode == mode then
+		if map.Mode == mode and not map.IsLobby then
 			table.insert(out, map)
 		end
 	end
 	return out
+end
+
+--- The lobby, if the place has one.
+---@return MapEntry?
+function MapDefs.lobby(): MapEntry?
+	for _, map in MapDefs.ALL :: { MapEntry } do
+		if map.IsLobby then
+			return map
+		end
+	end
+	return nil
 end
 
 --- Look a map up by id, or nil. The client asks with a string it received from
