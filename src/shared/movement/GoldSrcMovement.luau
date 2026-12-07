@@ -721,6 +721,27 @@ function GoldSrcMovement.defaultVars(): MoveVars
 	}
 end
 
+--[=[
+	newState TAKES VELOCITIES AND LEAVES THE POSITION UNSET.
+
+	That is deliberate -- the spawn path places the state itself from the body
+	it just snapped -- but it is also a trap, and it has now produced the same
+	crash THREE TIMES:
+
+	    CollisionWorld: attempt to perform arithmetic (sub) on nil
+
+	from a state whose `ox/oy/oz` were nil because the constructor does not set
+	them. Once in TeleportTo, once in _setProfileInternal (reached from the
+	settings screen), and each time the movement controller responded by
+	disabling itself for the rest of the session.
+
+	So the trap has a fixed variant now: use `atPosition` unless you genuinely
+	have no position to give. The unsafe constructor stays because the spawn
+	path legitimately builds a state before it knows where the body will end up
+	-- but a state that never gets placed is a crash waiting for the next
+	person to edit this file, and "remember to assign three fields" is not a
+	contract anyone can keep.
+]=]
 function GoldSrcMovement.newState(
 	vx: number,
 	vy: number,
@@ -739,6 +760,25 @@ function GoldSrcMovement.newState(
 		jumpHeldLastStep = false,
 		duckHeldLastStep = false,
 	}
+end
+
+--[=[
+	THE PLACED VARIANT: the position is part of the call.
+
+	`x, y, z` are MAP UNITS, in the ENGINE's axis order (x = world X, y = world
+	Z, z = world Y) -- the same order the state stores them in, so a caller
+	that has a position in engine coordinates does not have to remember which
+	field is which.
+]=]
+function GoldSrcMovement.atPosition(
+	x: number,
+	y: number,
+	z: number,
+	onGround: boolean
+): PlayerState
+	local state = GoldSrcMovement.newState(0, 0, 0, onGround)
+	state.ox, state.oy, state.oz = x, y, z
+	return state
 end
 
 return table.freeze(GoldSrcMovement)

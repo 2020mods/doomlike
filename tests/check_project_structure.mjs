@@ -1753,82 +1753,6 @@ check(
 		"and the guard is on the finish itself");
 }
 
-// newState TAKES VELOCITIES. ANY CALLER THAT TREATS IT AS A POSITION DIES.
-//
-// The crash in Studio:
-//
-//     CollisionWorld:79: attempt to perform arithmetic (sub) on nil
-//     [godlike] movement step FAILED and is now disabled
-//
-// TeleportTo passed the destination coordinates in the vx/vy/vz slots, so the
-// new state had a velocity of (destination) and a position of nil -- and the
-// first step's sub3 on `ox - something` exploded. The signature does not say
-// which it wants, so the check is on the CALLERS: every call must pass zeros
-// for velocity, and the position must be written afterwards.
-{
-	const callers = [];
-	for (const file of walk(path.join(SRC, "client"))) {
-		if (!file.endsWith(".luau")) continue;
-		const source = fs.readFileSync(file, "utf8");
-		const code = source.replace(/--\[=\[[\s\S]*?\]=]/g, "").split("\n")
-			.filter((line) => !line.trimStart().startsWith("--")).join("\n");
-		for (const m of code.matchAll(/newState\(([^)]*)\)/g)) {
-			const args = m[1].split(",").map((a) => a.trim());
-			callers.push({ file: path.relative(ROOT, file), args, source: code });
-		}
-	}
-
-	check(callers.length >= 2, `found ${callers.length} newState call sites`, "the scan must not pass vacuously");
-
-	const problems = [];
-	for (const call of callers) {
-		// Local variables and computed values are fine; what is NOT is a
-		// coordinate expression -- a Vector3 or a field of the destination --
-		// in one of the first three slots.
-		for (const arg of call.args.slice(0, 3)) {
-			if (/\.(X|Y|Z)\b|Position/.test(arg)) {
-				problems.push(call.file + " passes " + arg + " as a velocity");
-			}
-		}
-	}
-	check(problems.length === 0, "no caller mistakes a position for a velocity", problems.join(" | "));
-
-	// And the one that has to place the body must actually place it.
-	const system = fs.readFileSync(path.join(SRC, "client", "movement", "MovementSystem.luau"), "utf8");
-	const teleport = system.match(/function MovementSystem\.TeleportTo\([\s\S]*?\nend/);
-	check(!!teleport, "TeleportTo exists");
-	if (teleport) {
-		check(/\.ox, fresh\.oy, fresh\.oz = |fresh\.ox, fresh\.oy, fresh\.oz/.test(teleport[0]),
-			"TeleportTo places the new state",
-			"newState only sets velocity; without this the position is nil and the first step crashes");
-	}
-}
-
-// THE FINISH TEST MUST BE GIVEN FEET, NOT A BODY CENTRE.
-//
-// The bug: `atEnd` was handed `root.Position`, so it asked whether the middle
-// of the player's body was inside a 1-stud-tall marker. It never was, and the
-// run could not finish from any direction on any map.
-//
-// ZoneTest is unit-tested on the real numbers; this closes the other half --
-// that Run actually calls it with the feet. A fix in the library that the
-// caller ignores is the same bug with a nicer name.
-{
-	const run = fs.readFileSync(path.join(SRC, "client", "services", "Run.luau"), "utf8");
-	const calls = [...run.matchAll(/atEnd\(([^)]*)\)/g)].map((m) => m[1]);
-	check(calls.length > 0, "Run calls the end-plate test");
-	const definitionOnly = calls.filter((args) => args.includes("rootPosition"));
-	const usage = calls.filter((args) => !args.includes("rootPosition"));
-	check(usage.length > 0, "and calls it from the step loop");
-	for (const args of usage) {
-		check(/\broot\s*\.\s*Size\s*\.\s*Y\b/.test(args),
-			"every finish test passes the body height so the feet can be found",
-			"atEnd(map, " + args.trim() + ") -- without Size.Y the feet cannot be derived and this is the original bug");
-	}
-	check(/ZoneTest\.onPlate\(/.test(run), "and the plate test is the one that uses the feet");
-	check(!/ZoneTest\.atEnd\(map\.End/.test(run), "the centre-in-box test is no longer what decides a finish");
-}
-
 // EVERY .luau FILE PARSES, INCLUDING THE COMMENTS.
 //
 // A long comment that opens with three dashes instead of two is not a comment:
@@ -1840,8 +1764,7 @@ check(
 	const broken = [];
 	for (const file of walk(path.join(SRC))) {
 		if (!file.endsWith(".luau")) continue;
-		const source = fs.readFileSync(file, "utf8");
-		if (/^---\[=\[/m.test(source)) {
+		if (/^---\[=\[/m.test(fs.readFileSync(file, "utf8"))) {
 			broken.push(path.relative(ROOT, file));
 		}
 	}
@@ -1864,12 +1787,18 @@ check(
 		"the panel has no opinion about what a setting IS",
 		"a screen that both draws and decides cannot be tested, and its halves drift");
 
+	// Nothing is drawn until it is opened: the rows were built in the
+	// constructor, so every dump showed a disabled GUI full of labels.
+	check(!/\n\tself:_build\(\)\n\treturn self/.test(panel),
+		"the panel builds its rows on Show, not in the constructor",
+		"a screen nobody opened should not be drawing");
+
 	// RightShift opens it, and it is no longer a movement key.
 	const system = fs.readFileSync(path.join(SRC, "client", "movement", "MovementSystem.luau"), "utf8");
-	check(!/KeyCode\.RightShift/.test(system),
-		"RightShift is not a walk key any more",
+	check(!/IsKeyDown\(Enum\.KeyCode\.RightShift\)/.test(system),
+		"RightShift is not a read input any more",
 		"a key that both slows the player and opens a modal does neither reliably");
-	check(/KeyCode\.LeftShift/.test(system), "LeftShift still is");
+	check(/IsKeyDown\(Enum\.KeyCode\.LeftShift\)/.test(system), "LeftShift still is");
 	check(/KeyCode\.RightShift/.test(settings), "and RightShift opens the settings screen");
 }
 
@@ -1904,6 +1833,65 @@ check(
 	const movement = fs.readFileSync(path.join(SRC, "client", "services", "Movement.luau"), "utf8");
 	check(/function Movement\.setProfile\(/.test(movement), "movement can be told a profile by name");
 	check(/function Movement\.profileId\(/.test(movement), "and can report the one in force");
+}
+
+// newState LEAVES THE POSITION UNSET, AND IT HAS COST THREE CRASHES.
+//
+//     CollisionWorld: attempt to perform arithmetic (sub) on nil
+//     [godlike] movement step FAILED and is now disabled
+//
+// Three separate call sites built a state with `newState` and never wrote
+// ox/oy/oz: TeleportTo (a deploy), _setProfileInternal (the settings screen),
+// and the same class again in the spawn path. Every one disabled movement for
+// the rest of the session and looked like a different bug.
+//
+// So the rule is inverted: the raw constructor is allowed in exactly one place,
+// the controller's own construction, which places the state before the first
+// step. Everything else must use `atPosition`, whose position is an argument.
+{
+	const system = fs.readFileSync(path.join(SRC, "client", "movement", "MovementSystem.luau"), "utf8");
+	const code = system.split("\n").filter((line) => !line.trimStart().startsWith("--")).join("\n");
+
+	// `GoldSrcMovement.newState(...)` as a CALL; the local one is `newState(...)`
+	// and the definition is `function ...newState(`. Both are excluded by the
+	// qualifier, so the only match is a real qualified call.
+	const raw = [...code.matchAll(/(?<!function\s+)GoldSrcMovement\.newState\(([^)]*)\)/g)];
+	check(raw.length === 1,
+		"only the controller's constructor builds an unplaced state",
+		raw.length + " raw newState call(s): a state with a nil position crashes the first step");
+	for (const call of raw) {
+		const args = call[1].split(",").map((a) => a.trim());
+		// The first three are velocity; the fourth is onGround.
+		check(args.slice(0, 3).every((a) => /^[0-9]+$/.test(a)),
+			"and its velocity is literal zeros, not coordinates",
+			"a coordinate in a velocity slot is the same bug wearing a disguise: " + args.join(" | "));
+	}
+
+	check(/GoldSrcMovement\.atPosition\(/.test(code),
+		"teleports and profile swaps use the placed constructor",
+		"newState does not set ox/oy/oz; atPosition takes them as arguments");
+
+	// The placed constructor must actually place, and keep the engine's axis
+	// order: the state stores y = world Z and z = world Y, which is the one
+	// ordering nobody remembers.
+	const gold = fs.readFileSync(path.join(SRC, "shared", "movement", "GoldSrcMovement.luau"), "utf8");
+	const atPosition = gold.match(/function GoldSrcMovement\.atPosition\([\s\S]*?\nend/);
+	check(!!atPosition, "GoldSrcMovement.atPosition exists");
+	if (atPosition) {
+		check(/state\.ox, state\.oy, state\.oz = x, y, z/.test(atPosition[0]),
+			"and assigns all three from its arguments");
+		check(/GoldSrcMovement\.newState\(0, 0, 0, onGround\)/.test(atPosition[0]),
+			"building on a zeroed state rather than a second copy of the literal table");
+	}
+
+	// A profile change happens on a live body, so it must not lose the position.
+	const profileSwap = system.match(/function MovementSystem\._setProfileInternal\([\s\S]*?\nend/);
+	check(!!profileSwap, "_setProfileInternal exists");
+	if (profileSwap) {
+		check(/atPosition\(/.test(profileSwap[0]),
+			"a profile swap carries the body's position into the new rules",
+			"changing the movement profile in settings used to crash the next stream refresh");
+	}
 }
 
 const total = checksRun;

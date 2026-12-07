@@ -227,6 +227,15 @@ function SettingsPanel.new(): SettingsPanel
 
 	self._gui.Parent = playerGui
 	self._box = box
+	--[=[
+		NOTHING IS DRAWN UNTIL IT IS FIRST OPENED.
+
+		The rows used to be built in the constructor, so the panel existed at
+		boot with seven rows of Labels inside a disabled GUI: visible in every
+		dump as "GodlikeSettings ... +15 more visible objects" beside
+		enabled=false, and work done for a screen nobody asked for. `Show`
+		builds.
+	]=]
 
 	table.insert(
 		self._connections,
@@ -258,7 +267,6 @@ function SettingsPanel.new(): SettingsPanel
 	)
 
 	self._values = {}
-	self:_build()
 	return self
 end
 
@@ -327,7 +335,12 @@ end
 function SettingsPanel.SetValues(self: SettingsPanel, values: { [string]: any })
 	local internal = self :: any
 	internal._values = values
-	internal:_build()
+	-- Only redraw what is on screen. Building here would undo the "nothing is
+	-- drawn until it is opened" rule the constructor documents, and the values
+	-- are applied before the first open.
+	if internal._gui.Enabled then
+		internal:_build()
+	end
 end
 
 function SettingsPanel.Show(self: SettingsPanel)
