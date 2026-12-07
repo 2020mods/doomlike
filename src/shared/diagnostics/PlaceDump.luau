@@ -680,6 +680,16 @@ local function movementSection(context: any): { string }
 		add("boxes", tostring(diag.world.boxes))
 		add("converted parts", tostring(diag.world.converted))
 		add("skipped (not axis-aligned)", tostring(diag.world.skipped))
+		--[=[
+			STREAMING VISIBILITY. With `StreamingEnabled = true` the client's
+			`workspace` is a moving subset of the server's, so the number of
+			boxes in the collision world depends on what happens to be loaded.
+			A count that is smaller than the arena is not a rounding error: the
+			movement core is missing floors the player can see. Printing the
+			streamed-in count makes that visible instead of inferable.
+		]=]
+		add("streamed-in collidable", tostring(diag.world.StreamedIn or "n/a"))
+		add("StreamingEnabled", tostring(workspace.StreamingEnabled))
 		add("traces last step", tostring(diag.world.tracesLastStep))
 		add("last step seconds", tostring(diag.world.lastStepSeconds))
 	end

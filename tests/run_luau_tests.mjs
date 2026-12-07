@@ -1255,6 +1255,44 @@ do
 	assertNear(st.oz, before, 1e-6, "walking must not move the body vertically on flat ground")
 end
 
+-- 6d-3. EMPTY WORLD THEN STREAMED IN. The in-game failure was subtle: the
+-- collision world was built at spawn from whatever workspace:GetDescendants()
+-- returned on a STREAMING client, and under StreamingEnabled that is a moving
+-- subset. The dump proved it -- 33 boxes where the arena has 44 collidable
+-- parts -- and the spawn plate was evidently not among them, because
+-- settleToGround left the hull at 3.51 studs, 2.87 units INSIDE it, and every
+-- step then ejected the player.
+--
+-- Two things have to hold: an empty world must not crash or move the hull to
+-- nonsense, and once the geometry arrives the hull must be lifted out.
+do
+	local empty = CollisionWorld.new({})
+	local start = { 0, 10 * 13.2, 3.51 * 13.2 }
+	local withNothing = GoldSrcPlayerMove.settleToGround(empty, start, GoldSrcPlayerMove.STAND_HULL, 200)
+	assertNear(withNothing[3], start[3], 1e-9, "an empty world must leave the hull exactly where it was")
+
+	-- Now the plate streams in underneath an embedded hull.
+	local function box(id, sx, sy, sz, px, py, pz)
+		return {
+			id = id,
+			mins = { (px - sx / 2) * 13.2, (pz - sz / 2) * 13.2, (py - sy / 2) * 13.2 },
+			maxs = { (px + sx / 2) * 13.2, (pz + sz / 2) * 13.2, (py + sy / 2) * 13.2 },
+		}
+	end
+	local arrived = CollisionWorld.new({ box(1, 8, 1, 8, 0, 0.5, 10) })
+	assert(
+		not CollisionWorld.hullFits(arrived, start, GoldSrcPlayerMove.STAND_HULL),
+		"the hull must really be embedded once the plate exists"
+	)
+	local lifted = GoldSrcPlayerMove.settleToGround(arrived, start, GoldSrcPlayerMove.STAND_HULL, 200)
+	assertNear(
+		(lifted[3] - 36) / 13.2,
+		1.0,
+		0.02,
+		"once the plate streams in, the soles must end up on it, not inside it"
+	)
+end
+
 -- 6f. The PROFILE must produce the same jump as the CS 1.6 reference.
 --
 -- Test 3 below asserts a 45-unit apex, but it runs on defaultVars(), which
