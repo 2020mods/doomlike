@@ -222,20 +222,16 @@ movementController:SetStateCallback(function(horizontalSpeed: number, isGrounded
 end)
 
 --[=[
-	ONE LINE PER WINDOW, NOT ONE PER ACTION.
+	THE SUMMARY IS NOT WIRED HERE, AND THAT IS ON PURPOSE.
 
-	Roblox's optimisation guide: printing is slow, `print()` costs memory, and
-	a stream of it hurts lower-end devices. So the movement log is silent by
-	design and reports a summary at most once every ten seconds -- and only
-	when something actually happened in that window.
+	It is wired at the end of the self-check. Order matters when reading
+	Output: the checklist says whether the setup is right, and only then does
+	the running commentary begin. Wiring it here first interleaved a failing
+	self-check with gameplay summaries, so the first thing anyone read was
+	noise instead of the verdict.
 
-	The tag is fixed and short so the Output filter can find or hide it in one
-	click. Kept to a single `print` per call: a summary split across lines
-	would defeat the purpose.
+	See `startActionSummaries` below.
 ]=]
-movementController:SetActionSummaryCallback(function(summary: string)
-	print(string.format("[godlike act] %s", summary))
-end)
 
 local debugHud = if MovementDebugHud
 	then MovementDebugHud.new(function()
@@ -333,6 +329,24 @@ local function runDump(reason: string)
 	print(string.format("\n[godlike dump] ---- %s ----", reason))
 	PlaceDump.run(diagnosticsContext, "[godlike dump]")
 	print("[godlike dump] ---- end ----\n")
+end
+
+--[=[
+	Starts the periodic action summary. Called ONCE, after the self-check.
+
+	Guarded by a flag because a respawn re-runs the bootstrap: without the
+	guard a respawn would stack a second callback and the summary would print
+	twice per window, then three times after the next respawn.
+]=]
+local actionSummariesStarted = false
+local function startActionSummaries()
+	if actionSummariesStarted then
+		return
+	end
+	actionSummariesStarted = true
+	movementController:SetActionSummaryCallback(function(summary: string)
+		print(string.format("[godlike act] %s", summary))
+	end)
 end
 
 local UserInputService = game:GetService("UserInputService")
@@ -761,6 +775,15 @@ task.spawn(function()
 		then "=== godlike self-check: ALL GOOD ==="
 		else string.format("=== godlike self-check: %d PROBLEM(S) ===", problems)
 	print("\n" .. header .. "\n" .. table.concat(lines, "\n") .. "\n")
+
+	--[=[
+		SELF-CHECK FIRST, LOGGER SECOND.
+
+		The checklist is the verdict and has to be the first block in Output.
+		Starting the logger before it interleaved commentary with the result,
+		and on the run that mattered the failure was buried under summaries.
+	]=]
+	startActionSummaries()
 
 	--[=[
 		Then the full dump, unprompted. The self-check answers "is the setup

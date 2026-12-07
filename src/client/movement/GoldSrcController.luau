@@ -43,6 +43,7 @@ local MovementProfiles = require(configRoot:WaitForChild("MovementProfiles"))
 local R6BodyCollider = require(script.Parent:WaitForChild("R6BodyCollider"))
 local SinglePartBody = require(script.Parent:WaitForChild("SinglePartBody"))
 local ScaleConfig = require(configRoot:WaitForChild("ScaleConfig"))
+local CameraConfig = require(configRoot:WaitForChild("CameraConfig"))
 local GoldSrcMovement = require(sharedRoot:WaitForChild("movement"):WaitForChild("GoldSrcMovement"))
 local CollisionWorld = require(sharedRoot:WaitForChild("movement"):WaitForChild("CollisionWorld"))
 local GoldSrcPlayerMove =
@@ -177,6 +178,8 @@ type InternalMovementController = MovementController & {
 	-- controller never prints: whether a summary is shown, and where, is the
 	-- caller's decision (ClientBootstrap prints it, a test collects it).
 	_onActionSummary: ((text: string) -> ())?,
+	-- Set once the step throws. Non-nil means the loop has stopped on purpose.
+	_stepFailure: string?,
 	_walkHeld: boolean,
 	_jumpHeld: boolean,
 	_onStateUpdated: ((horizontalSpeed: number, isGrounded: boolean) -> ())?,
@@ -262,6 +265,7 @@ function GoldSrcController.new(): MovementController
 			_pendingMouseY = 0,
 			_actionLog = ActionLog.new(),
 			_onActionSummary = nil,
+			_stepFailure = nil,
 			_walkHeld = false,
 			_jumpHeld = false,
 			_onStateUpdated = nil,
@@ -287,10 +291,34 @@ function GoldSrcController.new(): MovementController
 		}, GoldSrcController) :: any
 	) :: InternalMovementController
 
+	--[=[
+		ONE ERROR, ONE LINE.
+
+		This callback runs every frame. When it threw -- an unimported
+		CameraConfig, in the field -- Studio printed the SAME stack trace about
+		fifteen hundred times in ten seconds, which buried the report it was
+		supposed to help read.
+
+		So the first failure is reported in full and then the callback stops
+		calling into the step. A broken frame does not heal by being retried
+		60 times a second, and an error loop is worse than the error: it hides
+		everything else in Output, including the dump.
+	]=]
 	table.insert(
 		self._connections,
 		RunService.PreSimulation:Connect(function(frameDt: number)
-			self:_onPreSimulation(frameDt)
+			if self._stepFailure then
+				return
+			end
+			local ok, err = pcall(self._onPreSimulation, self, frameDt)
+			if not ok then
+				self._stepFailure = tostring(err)
+				warn(string.format(
+					"[godlike] movement step FAILED and is now disabled: %s",
+					self._stepFailure
+				))
+				warn("[godlike] further frames will not run until the character respawns")
+			end
 		end)
 	)
 

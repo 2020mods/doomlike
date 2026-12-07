@@ -567,10 +567,31 @@ end
 ]=]
 local function actionsSection(context: any): { string }
 	local lines = {}
-	local diag = context and context.movementDiagnostics
-	local actions = diag and diag.actions
+	--[=[
+		The controller is handed in as `context.Movement` -- the same field the
+		MOVEMENT section uses -- and its diagnostics come from GetDiagnostics().
+
+		This section originally invented its own key and looked the controller
+		up there, found nothing, and reported that the controller was missing
+		while it was attached and recording. That message was wrong, and it sent
+		an hour of investigation at the wrong layer. Read the same field as
+		everything else, and distinguish "attached but idle" from "not handed in"
+		so the next report cannot lie the same way.
+	]=]
+	if not context or not context.Movement then
+		lines[#lines + 1] = "(no movement controller handed to the dump)"
+		return lines
+	end
+	local ok, diag = pcall(function()
+		return context.Movement:GetDiagnostics()
+	end)
+	if not ok or not diag then
+		lines[#lines + 1] = "(GetDiagnostics failed or returned nil)"
+		return lines
+	end
+	local actions = diag.actions
 	if not actions then
-		lines[#lines + 1] = "(no action log; the controller is not attached)"
+		lines[#lines + 1] = "(the controller is attached but keeps no action log)"
 		return lines
 	end
 
