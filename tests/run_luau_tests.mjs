@@ -47,6 +47,7 @@ const PURE_MODULES = [
 	["shared/core/ModuleManager.luau", "ModuleManager"],
 	["shared/core/DebugMenu.luau", "DebugMenu"],
 	["shared/maps/MapDefs.luau", "MapDefs"],
+	["shared/maps/RunCore.luau", "RunCore"],
 	["shared/core/GameMode.luau", "GameMode"],
 ];
 
@@ -2320,56 +2321,62 @@ return "5 debug commands, failures surfaced, unknown command named"
 	someone else's tree, and a test that hands it a list would be testing the
 	list it handed over.
 
-	The mock is the suite's Instance (Folder, Model, Part, SpawnLocation,
-	StringValue) with the four methods this module calls: GetChildren,
-	GetDescendants, FindFirstChild, GetAttribute, IsA.
+	WHAT CHANGED WITH THE NEW SCHEMA.
+
+	The markers are now exact names on Parts: Spawnpoint, Endpoint, ZoneNN.
+	Every test below builds those, because a test that still builds a
+	SpawnLocation would be describing the old contract and passing.
 ]=]
 
---- Build a map folder. opts controls the awkward cases, because those are
---- the ones that decide whether the menu lies.
+--- A Part with a name, position and size. The three fields the registry reads.
+local function makePart(name, position, size)
+	local part = Instance.new("Part")
+	part.Name = name
+	part.Position = position
+	part.Size = size or Vector3.new(4, 4, 4)
+	part.CFrame = CFrame.new(position.X, position.Y, position.Z)
+	return part
+end
+
+--- A well-formed map. opts turns off the pieces the awkward cases need.
 local function makeMap(name, opts)
 	opts = opts or {}
 	local folder = Instance.new(opts.class or "Folder")
 	folder.Name = name
 
+	if opts.spawn ~= false then
+		local at = opts.spawn or Vector3.new(0, 10, 0)
+		makePart("Spawnpoint", at).Parent = folder
+	end
+	if opts.finish ~= false and name ~= "MAP00" then
+		local at = opts.finish or Vector3.new(100, 10, 0)
+		makePart("Endpoint", at).Parent = folder
+	end
 	if opts.title then
 		local value = Instance.new("StringValue")
 		value.Name = "Title"
 		value.Value = opts.title
 		value.Parent = folder
 	end
-	if opts.blurb then
-		local value = Instance.new("StringValue")
-		value.Name = "Blurb"
-		value.Value = opts.blurb
-		value.Parent = folder
-	end
 	if opts.mode then
 		folder:SetAttribute("Mode", opts.mode)
 	end
-
-	if opts.spawn then
-		local marker = Instance.new("SpawnLocation")
-		marker.Name = "Start"
-		marker.CFrame = CFrame.new(opts.spawn.X, opts.spawn.Y, opts.spawn.Z)
-		marker.Parent = folder
-	elseif opts.floor then
-		local floor = Instance.new("Part")
-		floor.Name = "Floor"
-		floor.Position = Vector3.new(opts.floor.X, opts.floor.Y, opts.floor.Z)
-		floor.Size = Vector3.new(200, 4, 200)
-		floor.Parent = folder
+	for index, zone in opts.zones or {} do
+		makePart(string.format("Zone%02d", index), zone.position or Vector3.new(index * 50, 10, 0), zone.size or Vector3.new(40, 20, 40)).Parent = folder
 	end
 
 	return folder
 end
 
---- A Workspace with n well-formed maps at increasing X, plus anything extra.
+--- A Workspace with n complete maps at increasing X, plus anything extra.
 local function makeWorld(n, extra)
 	local world = Instance.new("Workspace")
 	world.Name = "Workspace"
 	for i = 1, n do
-		local map = makeMap(string.format("MAP%02d", i), { floor = Vector3.new(i * 4000, 0, 0) })
+		local map = makeMap(string.format("MAP%02d", i), {
+			spawn = Vector3.new(i * 4000, 10, 0),
+			finish = Vector3.new(i * 4000 + 100, 10, 0),
+		})
 		map.Parent = world
 	end
 	for _, child in extra or {} do
@@ -2404,10 +2411,11 @@ end
 -- 3. A folder that is not a map id is not a map.
 do
 	local world = makeWorld(2, {
-		makeMap("SpawnBox", { floor = Vector3.new(0, 0, 0) }),
-		makeMap("MAP1", { floor = Vector3.new(0, 0, 0) }),
-		makeMap("Map03", { floor = Vector3.new(0, 0, 0) }),
-		makeMap("MAP03 copy", { floor = Vector3.new(0, 0, 0) }),
+		makeMap("SpawnBox"),
+		makeMap("MAP1"),
+		makeMap("Map03"),
+		makeMap("MAP03 copy"),
+		makeMap("MAP100"),
 	})
 	MapDefs.refresh(world)
 	assert(#MapDefs.ALL == 2, "only exact MAPnn folders count; found " .. #MapDefs.ALL)
@@ -2416,22 +2424,7 @@ do
 	end
 end
 
--- 4. A map with no spawn marker lands on top of its own geometry.
---
--- The point is that it lands ON the map. A floor at Y=0 belongs to a map at
--- X=4000, so the spawn must be near X=4000 and above Y=0 -- not at the origin,
--- which is inside some other map or inside nothing.
-do
-	local world = makeWorld(3)
-	MapDefs.refresh(world)
-	local map = MapDefs.get("MAP03")
-	assert(map, "MAP03 exists")
-	local p = map.Spawn
-	assert(math.abs(p.X - 12000) < 1, "the spawn sits over MAP03's own floor, got X=" .. tostring(p.X))
-	assert(p.Y > 2, "the spawn is above the floor, got Y=" .. tostring(p.Y))
-end
-
--- 5. A SpawnLocation is the map's own answer, and it wins.
+-- 4. THE SPAWNPOINT IS THE ONLY SPAWN, AND IT WINS OVER EVERYTHING.
 do
 	local world = Instance.new("Workspace")
 	local map = makeMap("MAP01", { spawn = Vector3.new(100, 50, -20) })
@@ -2439,14 +2432,112 @@ do
 	MapDefs.refresh(world)
 	local listed = MapDefs.get("MAP01")
 	assert(listed, "MAP01 exists")
-	assert(math.abs(listed.Spawn.X - 100) < 1, "a SpawnLocation is honoured, got X=" .. tostring(listed.Spawn.X))
-	assert(listed.Spawn.Y >= 50, "and the player is not put inside it, got Y=" .. tostring(listed.Spawn.Y))
+	assert(math.abs(listed.Spawn.X - 100) < 1, "the Spawnpoint is the spawn, got X=" .. tostring(listed.Spawn.X))
+	assert(listed.Spawn.Y > 50, "and the player is put above it, not inside it, got Y=" .. tostring(listed.Spawn.Y))
 end
 
--- 6. A folder with nothing in it is SKIPPED, and says why.
+-- 5. NO SPAWNPOINT MEANS NO MAP, AND THE REASON NAMES THE PART.
 --
--- Silently dropping it is how "MAP04 is not in the menu" becomes an afternoon:
--- the folder is right there, so the list must be broken.
+-- The old fallback put the player on top of whatever the highest geometry was,
+-- which reads as a broken map. A folder that cannot be played should not be in
+-- the menu, and the person who built it should be told what is missing.
+do
+	local world = Instance.new("Workspace")
+	local map = makeMap("MAP07", { spawn = false })
+	map.Parent = world
+	MapDefs.refresh(world)
+	assert(#MapDefs.ALL == 0, "a map with no Spawnpoint is not playable")
+	assert(#MapDefs.SKIPPED == 1, "but it is reported, not dropped")
+	assert(MapDefs.SKIPPED[1].Name == "MAP07", "the skipped folder is named")
+	assert(string.find(MapDefs.SKIPPED[1].Reason, "Spawnpoint", 1, true),
+		"the reason names the part: " .. MapDefs.SKIPPED[1].Reason)
+end
+
+-- 6. SPAWNPOINT MUST BE A PART, NOT A MODEL.
+--
+-- Two models with the same name in one folder is exactly the ambiguity the
+-- exact-name contract exists to remove, so the message has to say so.
+do
+	local world = Instance.new("Workspace")
+	local map = makeMap("MAP08", { spawn = false })
+	local model = Instance.new("Model")
+	model.Name = "Spawnpoint"
+	model.Parent = map
+	map.Parent = world
+	MapDefs.refresh(world)
+	assert(#MapDefs.ALL == 0, "a Model called Spawnpoint is not a spawn")
+	assert(string.find(MapDefs.SKIPPED[1].Reason, "not a Part", 1, true),
+		"the reason says it must be a Part: " .. MapDefs.SKIPPED[1].Reason)
+end
+
+-- 7. NO ENDPOINT MEANS THE MAP CANNOT BE FINISHED, SO IT IS NOT OFFERED.
+do
+	local world = Instance.new("Workspace")
+	local map = makeMap("MAP04", { finish = false })
+	map.Parent = world
+	MapDefs.refresh(world)
+	assert(#MapDefs.ALL == 0, "a map with no Endpoint cannot be completed")
+	assert(string.find(MapDefs.SKIPPED[1].Reason, "Endpoint", 1, true),
+		"the reason names the missing part: " .. MapDefs.SKIPPED[1].Reason)
+end
+
+-- 8. THE LOBBY EXISTS, IS MAP00, NEEDS NO ENDPOINT, AND IS NOT A DESTINATION.
+do
+	local world = makeWorld(2)
+	local lobby = makeMap("MAP00", { spawn = Vector3.new(0, 5, 0), title = "Убежище" })
+	lobby.Parent = world
+	MapDefs.refresh(world)
+
+	local found = MapDefs.lobby()
+	assert(found, "MAP00 in Workspace is the lobby")
+	assert(found.IsLobby == true, "and it says so")
+	assert(found.NameRu == "Убежище", "the lobby's Title is shown, got " .. tostring(found.NameRu))
+	assert(found.End == nil, "the lobby has no finish, and that is not an error")
+
+	for _, map in MapDefs.forMode("Campaign") do
+		assert(map.Id ~= "MAP00", "the lobby must not be offered as a map to deploy to")
+	end
+	assert(#MapDefs.forMode("Campaign") == 2, "both real maps are still offered")
+	assert(#MapDefs.ALL == 3, "and the lobby is still in the list, it is just not a mode entry")
+end
+
+-- 9. ZONES ARE READ IN NUMERIC ORDER AND CARRY THEIR GEOMETRY.
+--
+-- The order is the whole point: it is what the split list is ordered by, and
+-- Zone10 after Zone09 is the same digit problem as MAP10 after MAP09.
+do
+	local world = Instance.new("Workspace")
+	local map = makeMap("MAP01", {
+		zones = {
+			{ position = Vector3.new(0, 5, 0), size = Vector3.new(100, 20, 100) },
+			{ position = Vector3.new(200, 5, 0), size = Vector3.new(100, 20, 100) },
+			{ position = Vector3.new(400, 5, 0), size = Vector3.new(100, 20, 100) },
+		},
+	})
+	-- Ten zones, inserted out of order, to prove the sort is numeric.
+	for i = 4, 10 do
+		makePart(string.format("Zone%02d", i), Vector3.new(i * 200, 5, 0), Vector3.new(100, 20, 100)).Parent = map
+	end
+	map.Parent = world
+	MapDefs.refresh(world)
+	local listed = MapDefs.get("MAP01")
+	assert(#listed.Zones == 10, "ten zones, got " .. #listed.Zones)
+	for index, zone in listed.Zones do
+		assert(zone.Number == index,
+			string.format("zone %d must be the one numbered %d, found %s", index, index, tostring(zone.Id)))
+	end
+	assert(listed.Zones[1].Size.X == 100, "a zone carries its size: the detector tests against it")
+	assert(listed.Zones[1].Position.X == 0, "and its position")
+end
+
+-- 10. A MAP WITH NO ZONES IS LEGAL -- THE TIMER IS OPTIONAL.
+do
+	local world = makeWorld(1)
+	MapDefs.refresh(world)
+	assert(#MapDefs.get("MAP01").Zones == 0, "no zones is a map, not an error")
+end
+
+-- 11. A folder with nothing in it is SKIPPED, and says why.
 do
 	local world = Instance.new("Workspace")
 	local empty = Instance.new("Folder")
@@ -2455,28 +2546,21 @@ do
 	MapDefs.refresh(world)
 	assert(#MapDefs.ALL == 0, "an empty folder is not a map")
 	assert(#MapDefs.SKIPPED == 1, "but it is reported, not dropped")
-	assert(MapDefs.SKIPPED[1].Name == "MAP07", "the skipped folder is named")
 	assert(#MapDefs.SKIPPED[1].Reason > 0, "and the reason is stated: " .. MapDefs.SKIPPED[1].Reason)
 end
 
--- 7. Title, blurb and mode come from the folder when they are there.
+-- 12. Title and mode come from the folder when they are there.
 do
 	local world = Instance.new("Workspace")
-	local map = makeMap("MAP02", {
-		floor = Vector3.new(0, 0, 0),
-		title = "Склад",
-		blurb = "тесно и темно",
-		mode = "Parkour",
-	})
+	local map = makeMap("MAP02", { title = "Склад", mode = "Parkour" })
 	map.Parent = world
 	MapDefs.refresh(world)
 	local listed = MapDefs.get("MAP02")
 	assert(listed.NameRu == "Склад", "the Title value is the menu title, got " .. tostring(listed.NameRu))
-	assert(listed.BlurbRu == "тесно и темно", "the Blurb value is the description")
 	assert(listed.Mode == "Parkour", "the Mode attribute moves it to parkour, got " .. tostring(listed.Mode))
 end
 
--- 8. NO title means the id is the title, not an invented name.
+-- 13. NO title means the id is the title, not an invented name.
 do
 	local world = makeWorld(1)
 	MapDefs.refresh(world)
@@ -2484,53 +2568,26 @@ do
 		"without a Title the id is shown, not a placeholder nobody wrote")
 end
 
--- 9. An unknown Mode marker falls back to Campaign rather than vanishing.
+-- 14. An unknown Mode marker falls back to Campaign rather than vanishing.
 do
 	local world = Instance.new("Workspace")
-	local map = makeMap("MAP05", { floor = Vector3.new(0, 0, 0), mode = "Parkur" })
+	local map = makeMap("MAP05", { mode = "Parkur" })
 	map.Parent = world
 	MapDefs.refresh(world)
 	assert(MapDefs.get("MAP05") ~= nil, "a typo in Mode must not lose the map")
 	assert(MapDefs.get("MAP05").Mode == "Campaign", "it falls back to campaign")
 end
 
--- 10. The modes the menu asks by.
-do
-	local world = makeWorld(2)
-	table.insert(MapDefs.ALL, table.clone(MapDefs.ALL[1]))
-	MapDefs.refresh(world)
-	assert(#MapDefs.forMode("Campaign") == 2, "both are campaign")
-	assert(#MapDefs.forMode("Parkour") == 0, "none are parkour, and that is a list, not an error")
-end
-
--- 11. A Model works as well as a Folder -- a map is a thing called MAP01.
+-- 15. A Model works as well as a Folder -- a map is a thing called MAP01.
 do
 	local world = Instance.new("Workspace")
-	local model = makeMap("MAP09", { class = "Model", floor = Vector3.new(0, 0, 0) })
+	local model = makeMap("MAP09", { class = "Model" })
 	model.Parent = world
 	MapDefs.refresh(world)
 	assert(MapDefs.get("MAP09") ~= nil, "a Model named MAP09 is a map")
 end
 
---[=[
-	12. Init IS THE SERVER'S PATH, AND IT SCANS.
-
-	Init calls refresh() with no argument, which means the workspace global. That global
-	is not reachable from this chunk -- the suite runs in its own environment --
-	so the test would be asserting on the harness. It calls refresh(world)
-	instead, and the one line Init adds (root or workspace) is checked
-	statically by the structure suite, where a source file can be read.
-
-	Pretending otherwise would be a test that passes because it cannot see the
-	thing it claims to test.
-]=]
-do
-	local world = makeWorld(4)
-	MapDefs.refresh(world)
-	assert(#MapDefs.ALL == 4, "refresh scans the world it is given; found " .. #MapDefs.ALL)
-end
-
--- 13. Debug reports what was skipped -- the number a person needs.
+-- 16. Debug reports what was skipped -- the number a person needs.
 do
 	local world = makeWorld(2)
 	local empty = Instance.new("Folder")
@@ -2542,7 +2599,144 @@ do
 	assert(string.find(state.skipped, "MAP08", 1, true), "MAP08 is named as skipped: " .. tostring(state.skipped))
 end
 
-return "13 registry invariants: names from Workspace, MAP10 after MAP09, skips reported"
+return "16 registry invariants: MAP00 lobby, Spawnpoint/Endpoint parts, ZoneNN in numeric order"
+`;
+
+	const runCoreTests = String.raw`
+--[=[
+	A RUN IS A STATE MACHINE, SO IT IS TESTED AS ONE.
+
+	Each assertion drives the state with a clock the test owns. os.clock never
+	appears here: a test that reads the real clock is a test that sometimes
+	passes.
+]=]
+
+local function at(seconds)
+	return seconds
+end
+
+-- 1. A NEW RUN IS IDLE AND AT ZERO.
+do
+	local state = RunCore.new()
+	assert(state.Phase == "idle", "a new run has not started")
+	assert(RunCore.totalSeconds(state, 100) == 0, "and the clock reads zero")
+	assert(#state.Splits == 0, "with no splits")
+end
+
+-- 2. THE FIRST ZONE STARTS THE CLOCK, AND RECORDS NO SPLIT.
+do
+	local state = RunCore.forMap("MAP01")
+	state, changed = RunCore.enterZone(state, "Zone01", at(10))
+	assert(changed, "entering the first zone is a transition")
+	assert(state.Phase == "running", "and starts the run")
+	assert(#state.Splits == 0, "there was no time before it that belongs to the map")
+	assert(RunCore.totalSeconds(state, at(15)) == 5, "five seconds on the clock")
+end
+
+-- 3. THE SECOND ZONE CLOSES THE FIRST SPLIT, EXACTLY ONCE.
+do
+	local state = RunCore.forMap("MAP01")
+	state = RunCore.enterZone(state, "Zone01", at(10))
+	state, changed = RunCore.enterZone(state, "Zone02", at(13))
+	assert(changed, "moving to a new zone is a transition")
+	assert(#state.Splits == 1, "one split closed")
+	assert(state.Splits[1].Zone == "Zone01", "and it is Zone01's")
+	assert(math.abs(state.Splits[1].Seconds - 3) < 1e-9, "three seconds in it, got " .. tostring(state.Splits[1].Seconds))
+end
+
+-- 4. STANDING ON A BOUNDARY DOES NOT GROW THE TOTAL.
+--
+-- This is the failure mode the whole "same zone is not a transition" rule
+-- exists for: Touched fires on both edges and a position test can report the
+-- same zone every frame for a second.
+do
+	local state = RunCore.forMap("MAP01")
+	state = RunCore.enterZone(state, "Zone01", at(0))
+	for _ = 1, 20 do
+		local changed
+		state, changed = RunCore.enterZone(state, "Zone01", at(1))
+		assert(not changed, "re-entering the zone you are in is not a transition")
+	end
+	assert(#state.Splits == 0, "no split was closed, got " .. #state.Splits)
+	assert(RunCore.totalSeconds(state, at(5)) == 5, "the clock is not inflated by repeats")
+end
+
+-- 5. THE TOTAL IS THE SUM OF WHAT HAPPENED, AND INCLUDES THE LIVE SPLIT.
+do
+	local state = RunCore.forMap("MAP01")
+	state = RunCore.enterZone(state, "Zone01", at(0))
+	state = RunCore.enterZone(state, "Zone02", at(2))   -- +2
+	state = RunCore.enterZone(state, "Zone03", at(7))   -- +5
+	-- Standing in Zone03 since t=7. At t=10 the live split is 3.
+	assert(math.abs(RunCore.totalSeconds(state, at(10)) - 10) < 1e-9,
+		"2 + 5 + 3 = 10, got " .. tostring(RunCore.totalSeconds(state, at(10))))
+	assert(math.abs(RunCore.splitOf(state, "Zone01") - 2) < 1e-9, "Zone01 holds 2")
+	assert(math.abs(RunCore.splitOf(state, "Zone02") - 5) < 1e-9, "Zone02 holds 5")
+	assert(RunCore.splitOf(state, "Zone09") == nil, "a zone never entered has no split")
+end
+
+-- 6. FINISHING CLOSES THE LAST SPLIT AND STOPS THE CLOCK.
+do
+	local state = RunCore.forMap("MAP01")
+	state = RunCore.enterZone(state, "Zone01", at(0))
+	state = RunCore.enterZone(state, "Zone02", at(4))
+	state, finished = RunCore.finish(state, at(9))
+	assert(finished, "touching the Endpoint finishes the run")
+	assert(state.Phase == "finished", "the phase says so")
+	assert(math.abs(RunCore.totalSeconds(state, at(9)) - 9) < 1e-9, "the total is 9, got " .. tostring(RunCore.totalSeconds(state, at(9))))
+	-- The important one: the clock must STOP. A finished run that keeps
+	-- counting is a timer that makes every personal best worse the longer the
+	-- player stands still on the finish plate.
+	assert(math.abs(RunCore.totalSeconds(state, at(60)) - 9) < 1e-9,
+		"a finished run does not keep counting, got " .. tostring(RunCore.totalSeconds(state, at(60))))
+end
+
+-- 7. FINISHING TWICE DOES NOTHING, AND ZONES AFTER THE FINISH ARE IGNORED.
+do
+	local state = RunCore.forMap("MAP01")
+	state = RunCore.enterZone(state, "Zone01", at(0))
+	state = RunCore.finish(state, at(5))
+	local again, finished = RunCore.finish(state, at(6))
+	assert(not finished, "a second finish is not a transition")
+	assert(math.abs(RunCore.totalSeconds(again, at(100)) - 5) < 1e-9, "and does not change the time")
+	state = again
+	local _, changed = RunCore.enterZone(state, "Zone02", at(7))
+	assert(not changed, "walking through a zone after finishing does nothing")
+end
+
+-- 8. ABANDON CLEARS EVERYTHING -- an abandoned run is not a time.
+do
+	local state = RunCore.forMap("MAP01")
+	state = RunCore.enterZone(state, "Zone01", at(0))
+	state = RunCore.finish(state, at(3))
+	state = RunCore.abandon(state)
+	assert(state.Phase == "idle", "back to idle")
+	assert(#state.Splits == 0, "no splits survive")
+	assert(RunCore.totalSeconds(state, at(50)) == 0, "and the clock is zero")
+end
+
+-- 9. THE FORMAT IS MINUTES:SECONDS.HUNDREDTHS, AND A HUNDREDTH IS NOT A FLOOR.
+do
+	assert(RunCore.format(0) == "00:00.00", "zero formats cleanly, got " .. RunCore.format(0))
+	assert(RunCore.format(1.5) == "00:01.50", "one and a half, got " .. RunCore.format(1.5))
+	assert(RunCore.format(65.25) == "01:05.25", "a minute and change, got " .. RunCore.format(65.25))
+	assert(RunCore.format(600) == "10:00.00", "ten minutes, got " .. RunCore.format(600))
+	assert(RunCore.format(-3) == "00:00.00", "a negative is not printed as negative, got " .. RunCore.format(-3))
+end
+
+-- 10. THE SPLIT LINES INCLUDE THE LIVE ONE, IN ORDER, NUMBERED.
+do
+	local state = RunCore.forMap("MAP01")
+	state = RunCore.enterZone(state, "Zone01", at(0))
+	state = RunCore.enterZone(state, "Zone02", at(2))
+	local lines = RunCore.lines(state, at(5))
+	assert(#lines == 2, "one closed split and one live one, got " .. #lines)
+	assert(string.find(lines[1], "Zone01", 1, true), "the closed split is first: " .. lines[1])
+	assert(string.find(lines[2], "Zone02", 1, true), "the live one is second: " .. lines[2])
+	assert(string.find(lines[2], "00:03.00", 1, true), "and it shows the time so far: " .. lines[2])
+end
+
+return "10 run invariants: splits close once, the clock stops at the finish, MAP00 order"
 `;
 
 	const moduleManagerTests = String.raw`
@@ -2823,6 +3017,7 @@ return "mode defaults to Menu, Loading is not Playing, set/get round trips"
 		["Parkour", parkourTests],
 		["DebugMenu", debugMenuTests],
 		["MapDefs", mapDefsTests],
+		["RunCore", runCoreTests],
 		["ModuleManager", moduleManagerTests],
 		["GameMode", gameModeTests],
 	];

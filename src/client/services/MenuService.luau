@@ -20,11 +20,12 @@ local Players = game:GetService("Players")
 
 local Menu = {
 	Name = "MenuService",
-	Dependencies = { "GameMode", "Menu" },
+	Dependencies = { "GameMode", "Menu", "Run" },
 }
 
 local menu: any = nil
 local gameMode: any = nil
+local run: any = nil
 local remote: RemoteFunction? = nil
 
 local function requestMap(mapId: string): (boolean, string?)
@@ -57,6 +58,7 @@ end
 
 function Menu.Init(_self: any, manager: any)
 	gameMode = manager:get("GameMode")
+	run = manager:get("Run")
 	local factory = manager:get("Menu")
 
 	menu = factory.new()
@@ -66,7 +68,14 @@ function Menu.Init(_self: any, manager: any)
 		task.spawn(function()
 			local ok, reason = requestMap(mapId)
 			if ok then
-				-- The map is standing. Hand over control.
+				--[=[
+					THE CLOCK STARTS HERE, AND NOT WHEN THE PLAYER PRESSED
+					ENTER. The server answered that the body has been moved,
+					so this is the first moment a stopwatch would be telling
+					the truth. Starting it on the keypress would add the round
+					trip -- and the player's ping -- to every personal best.
+				]=]
+				run.enterMap(mapId)
 				gameMode.set(Players.LocalPlayer, "Playing")
 				menu:Hide()
 				menu:SetStatus("")

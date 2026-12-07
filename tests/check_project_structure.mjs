@@ -191,12 +191,26 @@ for (const file of walk(path.join(SRC, "client"))) {
 	//
 	// If a geometry module comes back, this fails and asks why. A map is a row:
 	// an id, a title, a mode, and a Spawn CFrame.
+	//[=[
+	// The folder holds the list and the run core, and nothing else. RunCore is
+	// allowed here because it is the opposite of a builder: it makes no
+	// instances, it does not know what a Part is, and it is the thing that can
+	// be tested without a place.
+	//]=]
 	const MAP_MODULES = fs.readdirSync(mapsDir).filter((f) => f.endsWith(".luau")).sort();
 	check(
-		MAP_MODULES.join(",") === "MapDefs.luau",
-		"the map folder holds only the list",
+		MAP_MODULES.join(",") === "MapDefs.luau,RunCore.luau",
+		"the map folder holds the list and the run core, nothing else",
 		"found " + MAP_MODULES.join(", ") + " -- the auto-builder is meant to be gone",
 	);
+	// No module in maps/ may create an Instance: that is what "no builder" means
+	// in a way a filename list cannot express.
+	for (const entry of MAP_MODULES) {
+		const text = fs.readFileSync(path.join(mapsDir, entry), "utf8");
+		check(!/Instance\.new\(/.test(text),
+			"maps/" + entry + " creates no instances",
+			"a module here that makes parts is the auto-builder growing back");
+	}
 
 	// The menu must exist, and must drive itself from the registry rather than
 	// from a hard-coded list.
@@ -835,7 +849,21 @@ check(
 	check(/ID_PATTERN\s*=\s*"\^MAP%d%d\$"/.test(registry), "only MAPnn folders count",
 		"a loose pattern would include the developer's scratch folder and teleport players into it");
 	check(registry.includes("GetChildren"), "the list comes from the children of the world");
-	check(registry.includes("SpawnLocation"), "a map's own SpawnLocation is its spawn");
+		// THE PER-MAP NAMES ARE A CONTRACT WITH THE PEOPLE BUILDING MAPS.
+	//
+	// Spawnpoint, Endpoint and ZoneNN are addressed by exact name, so a typo
+	// in the builder's Explorer is the difference between "the map works" and
+	// "the map is not in the menu". Naming them here means the check fails if
+	// someone renames one in the code without deciding to.
+	for (const literal of ['SPAWN_NAME = "Spawnpoint"', 'END_NAME = "Endpoint"', "ZONE_PATTERN"]) {
+		check(registry.includes(literal), "the registry knows the builder's marker: " + literal);
+	}
+	check(!registry.includes("SpawnLocation"),
+		"the spawn is the Spawnpoint part, not a legacy SpawnLocation",
+		"two ways to say where a map starts is one way too many");
+	check(registry.includes('LOBBY_ID = "MAP00"'), "MAP00 is the lobby, and it is named as such");
+	check(/ID_PATTERN\s*=\s*"\^MAP%d%d\$"/.test(registry), "the ids run MAP00..MAP99 and stop there",
+		"a third digit would sort MAP100 before MAP11 and break the menu order");
 	check(registry.includes("SKIPPED"), "a folder that looks like a map but cannot be one is reported",
 		"dropping it silently is how \"MAP04 is missing\" becomes an afternoon");
 	check(!/entry\(\d+,/.test(registry), "there is no hard-coded map list left",
@@ -1563,6 +1591,44 @@ check(
 				"the server manifest does not walk into script.Parent");
 		}
 	}
+}
+
+// EVERY PART NAME THE BUILDER MUST TYPE IS WRITTEN ONCE, IN ONE PLACE.
+//
+// Spawnpoint, Endpoint and ZoneNN are a contract with a person in Explorer.
+// The names live in MapDefs as constants for exactly that reason: a rename
+// there has to be a deliberate edit, and the tests and the warning text have
+// to agree with it or the first map someone builds fails in a way that looks
+// like the code's fault.
+{
+	const registry = fs.readFileSync(path.join(SRC, "shared", "maps", "MapDefs.luau"), "utf8");
+	const constOf = (name) => {
+		const m = registry.match(new RegExp(name + '\\s*=\\s*"([^"]+)"'));
+		return m ? m[1] : null;
+	};
+	check(constOf("SPAWN_NAME") === "Spawnpoint", "the spawn part is called Spawnpoint");
+	check(constOf("END_NAME") === "Endpoint", "the finish part is called Endpoint");
+	check(constOf("LOBBY_ID") === "MAP00", "the lobby is MAP00");
+
+	// The names are used, not merely declared: a constant nobody reads is a
+	// comment, and the folder scan has to go through FindFirstChild(name).
+	check(/FindFirstChild\(SPAWN_NAME\)/.test(registry), "the spawn lookup uses the constant");
+	check(/FindFirstChild\(END_NAME\)/.test(registry), "the finish lookup uses the constant");
+
+	// The map service's "nothing found" warning must name the same parts,
+	// because it is the message a person sees before any code runs for them.
+	const service = fs.readFileSync(path.join(SRC, "shared", "services", "MapService.luau"), "utf8");
+	check(service.includes("Spawnpoint") && service.includes("Endpoint"),
+		"the warning a person reads names the parts they have to build");
+	check(service.includes("MAP00"), "and says MAP00 is the lobby");
+
+	// The run core is where splits are decided, and nothing else may decide
+	// them: two modules closing splits is two answers to one question.
+	const run = fs.readFileSync(path.join(SRC, "client", "services", "Run.luau"), "utf8");
+	check(run.includes("RunCore.enterZone"), "the client's run service asks the core about zones");
+	check(run.includes("RunCore.finish"), "and about the finish");
+	check(!/table\.insert\(.{0,20}Splits/.test(run), "the service never writes a split itself",
+		"a second place that records splits is a second definition of a split");
 }
 
 const total = checksRun;

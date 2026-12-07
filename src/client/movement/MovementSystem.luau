@@ -587,6 +587,67 @@ function MovementSystem.AttachCharacter(self: InternalMovementController, charac
 	)
 end
 
+--[=[
+	TELEPORT: TAKE THE BODY'S NEW POSITION AS THE ENGINE'S.
+
+	THE BUG THIS EXISTS TO PREVENT.
+
+	The controller integrates its own state (`_engineState`) and writes
+	`rootPart.CFrame` from it at the end of every step. A server-side
+	`character:PivotTo(target)` moves the BODY and leaves that state where it
+	was, so on the very next step the controller writes the old position back
+	and the player is snapped to where they were -- the teleport visibly
+	happens and is immediately undone.
+
+	The fix cannot be "write the CFrame and hope": the state is the source of
+	truth for position, velocity and ground contact, and a teleport invalidates
+	all three. So the state is rebuilt from the destination, with the velocity
+	zeroed -- arriving from a teleport at running speed is how a player lands
+	on a spawn plate and instantly slides off it.
+
+	The body is moved here (the client is what owns the body's CFrame every
+	step) and its new position becomes the new origin. Called by the client's
+	movement service when the server reports a teleport.
+]=]
+---@param target Vector3
+function MovementSystem.TeleportTo(self: InternalMovementController, target: Vector3)
+	local rootPart = self._rootPart
+	if not rootPart or not rootPart.Parent then
+		return
+	end
+
+	-- Reset the visual body first: it is offset from the root and would
+	-- otherwise trail the teleport by a frame.
+	rootPart.AssemblyLinearVelocity = Vector3.zero
+	rootPart.AssemblyAngularVelocity = Vector3.zero
+	rootPart.CFrame = CFrame.new(target)
+
+	--[=[
+		THE SAME AXIS MAPPING as the rest of the file: engine (x, y) is world
+		(x, z), and vertical is Y in both. Written out rather than taken from
+		the adapter because the adapter is allowed to be nil here (a teleport
+		can arrive before the collision world is built), and a teleport that
+		only works once the geometry has streamed in is a teleport that fails
+		exactly when it is needed.
+	]=]
+	local studsPerUnit = ScaleConfig.StudsPerMapUnit
+	local mapUnits = Vector3.new(target.X / studsPerUnit, target.Z / studsPerUnit, target.Y / studsPerUnit)
+
+	local wasGrounded = self._engineState ~= nil and self._engineState.onGround
+	self._engineState = GoldSrcMovement.newState(mapUnits.X, mapUnits.Z, mapUnits.Y, wasGrounded)
+	self._accumulator = 0
+	self._vx, self._vz = 0, 0
+	self._airborne = false
+	self._jumpsThisAirborne = 0
+
+	rootPart:SetAttribute("GodlikeEyeOffsetStuds", self._viewOffsetStuds)
+
+	local collider = self._bodyCollider
+	if collider then
+		collider:Sync(rootPart, self._feetOffset)
+	end
+end
+
 function MovementSystem.DetachCharacter(self: InternalMovementController)
 	for _, conn in self._characterConnections do
 		conn:Disconnect()
