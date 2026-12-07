@@ -1227,6 +1227,149 @@ check(
 	check(problems.length === 0, "every declared Dependency is registered by the manifest that loads the module", problems.join(" | "));
 }
 
+// A module asking `manager:get("X")` MUST CALL THE METHOD X ACTUALLY HAS.
+//
+// This is the check whose absence let two runtime bugs through, both of which
+// the offline suite read as text and never executed:
+//
+//   * Diagnostics did `manager:get("Menu")` and then `menu.instance()`. "Menu"
+//     is the WIDGET FACTORY from ui/Menu -- it has `new` and nothing else. The
+//     instance lives in MenuService. The self-check -- the one piece of code
+//     that exists to report problems -- raised "attempt to call a nil value"
+//     inside itself, two seconds after spawn.
+//
+//   * the same file did `hud.instance and hud.instance()`. Hud had no
+//     `instance`, so the `and` swallowed it: the HUD check silently skipped,
+//     which is worse than failing.
+//
+// Both are static facts. A module's exported functions are `function Name.fn(`
+// lines; a caller's expectations are `local v = manager:get("X")` followed by
+// `v.fn(`. Matching those two sets catches the whole class.
+{
+	const exportsOf = (file) => {
+		const source = fs.readFileSync(file, "utf8");
+		const fns = new Set();
+		for (const m of source.matchAll(/^function\s+[A-Za-z_][A-Za-z0-9_]*\.([A-Za-z_][A-Za-z0-9_]*)\s*\(/gm)) {
+			fns.add(m[1]);
+		}
+		return fns;
+	};
+
+	// module name -> exported function names, across every folder a manifest
+	// can reach.
+	const MODULE_FILES = new Map();
+	for (const dir of ["client/ui", "client/services", "client/core", "shared/core", "shared/services", "shared/maps", "shared/movement", "shared/config", "shared/util", "shared/diagnostics", "shared/data"]) {
+		const full = path.join(SRC, dir);
+		if (!fs.existsSync(full)) continue;
+		for (const entry of fs.readdirSync(full)) {
+			if (!entry.endsWith(".luau")) continue;
+			MODULE_FILES.set(entry.replace(/\.luau$/, ""), path.join(full, entry));
+		}
+	}
+
+	const problems = [];
+	for (const [name, file] of MODULE_FILES) {
+		const source = fs.readFileSync(file, "utf8");
+		const code = source.replace(/--\[=\[[\s\S]*?\]=]/g, "").split("\n")
+			.filter((line) => !line.trimStart().startsWith("--")).join("\n");
+
+		// local v = manager:get("X")  /  v = manager:get("X")
+		const bindings = [...code.matchAll(/([A-Za-z_][A-Za-z0-9_]*)\s*=\s*manager:get\("([^"]+)"\)/g)]
+			.map((m) => ({ variable: m[1], module: m[2] }));
+
+		for (const { variable, module } of bindings) {
+			const target = MODULE_FILES.get(module);
+			if (!target) continue; // the missing-module case is another check
+			const available = exportsOf(target);
+
+			// CALLS, not field reads. `MapDefs.ALL` is a table of map data and
+			// `telemetry.HorizontalSpeed` is a number -- neither is a method,
+			// and demanding they be functions would make this check cry wolf.
+			// A guarded call (`v.instance and v.instance()`) still counts: that
+			// is exactly the shape that hid the HUD bug.
+			const used = new Set();
+			for (const m of code.matchAll(new RegExp("\\b" + variable + "\\.([A-Za-z_][A-Za-z0-9_]*)\\s*\\(", "g"))) {
+				used.add(m[1]);
+			}
+
+			// A DATA module (a table of values) exports no functions at all: the
+			// caller reads its fields, which are not checkable here.
+			if (available.size === 0) continue;
+
+			for (const fn of used) {
+				// `v.instance and v.instance()` is the pattern that hid the HUD
+				// bug -- a guarded call still names a method that must exist.
+				if (!available.has(fn)) {
+					problems.push(name + ': uses "' + module + '.' + fn + '", which ' + module + " does not export");
+				}
+			}
+		}
+	}
+	check(problems.length === 0, "every manager:get(...).method call exists on the module it names", problems.join(" | "));
+}
+
+// A DEPENDENCY NAMED IN `Dependencies` MUST NOT BE A BARE FACTORY.
+//
+// `Diagnostics` declared `Dependencies = { "Menu", ... }` and then called
+// `menu.instance()`. "Menu" is the widget factory from ui/Menu; the instance it
+// builds, and the `instance()` accessor that returns it, live in MenuService.
+// Both modules exist and both are registered, so the manager had nothing to
+// complain about -- the graph was satisfied and the call still failed.
+//
+// This is the same mistake as the require-path bug one level up: a name that
+// points at the right FILENAME but the wrong ROLE. The tell is structural --
+// a factory exports `new` and nothing that reads state, while its service
+// exports `instance`, `Debug`, and an `Init` that takes the manager.
+//
+// The check: if a module is depended on and the consumer calls `.instance()` or
+// `.Debug()` on it, the dependency must be a service-shaped module. A factory
+// has `new` and no `Name`.
+{
+	const isFactory = (file) => {
+		const source = fs.readFileSync(file, "utf8");
+		const exportsNew = /^function\s+[A-Za-z_][A-Za-z0-9_]*\.new\s*\(/m.test(source);
+		// A factory is the widget itself: it has `new` and does not carry a
+		// `Name` for the manager (services do, because they are registered).
+		const declaresName = /^local\s+[A-Za-z_][A-Za-z0-9_]*\s*=\s*\{\s*\n\s*Name\s*=/m.test(source);
+		return exportsNew && !declaresName;
+	};
+
+	const fileOf = new Map();
+	for (const dir of ["client/ui", "client/services", "client/core", "shared/core", "shared/services"]) {
+		const full = path.join(SRC, dir);
+		if (!fs.existsSync(full)) continue;
+		for (const entry of fs.readdirSync(full)) {
+			if (entry.endsWith(".luau")) fileOf.set(entry.replace(/\.luau$/, ""), path.join(full, entry));
+		}
+	}
+
+	const problems = [];
+	for (const [name, file] of fileOf) {
+		const source = fs.readFileSync(file, "utf8");
+		const code = source.replace(/--\[=\[[\s\S]*?\]=]/g, "").split("\n")
+			.filter((line) => !line.trimStart().startsWith("--")).join("\n");
+
+		const deps = code.match(/Dependencies = \{([^}]*)\}/);
+		if (!deps) continue;
+
+		for (const m of deps[1].matchAll(/"([^"]+)"/g)) {
+			const dep = m[1];
+			const depFile = fileOf.get(dep);
+			if (!depFile || !isFactory(depFile)) continue;
+
+			// The consumer is depending on a factory. That is only a problem if
+			// it then uses it like a service.
+			const binding = code.match(new RegExp("([A-Za-z_][A-Za-z0-9_]*)\\s*=\\s*manager:get\\(\"" + dep + "\"\\)"));
+			if (!binding) continue;
+			const variable = binding[1];
+			if (new RegExp("\\b" + variable + "\\.(instance|Debug|Init|Start)\\s*\\(").test(code)) {
+				problems.push(name + ' depends on the factory "' + dep + '" but calls it like a service');
+			}
+		}
+	}
+	check(problems.length === 0, "a module depending on a factory does not call service methods on it", problems.join(" | "));
+}
+
 const total = checksRun;
 console.log(`\nChecked ${total} structural invariants.`);
 if (failures > 0) {

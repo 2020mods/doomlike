@@ -21,7 +21,7 @@ local UserInputService = game:GetService("UserInputService")
 
 local Diagnostics = {
 	Name = "Diagnostics",
-	Dependencies = { "Movement", "Camera", "Menu", "Hud", "PlaceDump", "ActionLog", "GameMode" },
+	Dependencies = { "Movement", "Camera", "MenuService", "Hud", "PlaceDump", "ActionLog", "GameMode" },
 }
 
 local manager: any = nil
@@ -51,7 +51,19 @@ function Diagnostics.Init(_self: any, managerRef: any)
 	manager = managerRef
 	movement = manager:get("Movement")
 	camera = manager:get("Camera")
-	menu = manager:get("Menu")
+	--[=[
+		THE SERVICE THAT OWNS THE SCREEN, NOT THE WIDGET FACTORY.
+
+		`manager:get("Menu")` returns the FACTORY from ui/Menu -- the module
+		with `new()` and no state. The instance it builds lives in MenuService.
+		Asking the factory for `instance()` raised
+
+		    attempt to call a nil value
+
+		two seconds after spawn, inside the self-check, which is the one piece
+		of code that exists to report problems. It reported one about itself.
+	]=]
+	menu = manager:get("MenuService")
 	hud = manager:get("Hud")
 	placeDump = manager:get("PlaceDump")
 	gameMode = manager:get("GameMode")
@@ -117,7 +129,8 @@ function Diagnostics.runSelfCheck()
 		down while Menu means the player has no way in.
 	]=]
 	local mode = gameMode.get(Players.LocalPlayer)
-	local menuVisible = menu.instance() and menu.instance():IsVisible()
+	local menuInstance = menu.instance()
+	local menuVisible = menuInstance ~= nil and menuInstance:IsVisible()
 	if mode == "Playing" and menuVisible then
 		fail("the menu is visible while Playing -- the mouse is captured under it", "the deploy path must hide the menu before setting Playing")
 	elseif mode ~= "Playing" and not menuVisible then
@@ -127,7 +140,8 @@ function Diagnostics.runSelfCheck()
 	end
 
 	if hud then
-		local visible = hud.instance and hud.instance() and hud.instance():IsVisible()
+		local hudInstance = hud.instance()
+		local visible = hudInstance ~= nil and hudInstance:IsVisible()
 		if mode == "Playing" and visible then
 			pass("the HUD is up in the game")
 		elseif mode ~= "Playing" and visible then
