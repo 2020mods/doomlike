@@ -181,14 +181,14 @@ for (const file of walk(path.join(SRC, "client"))) {
 //     parts.
 {
 	const mapsDir = path.join(SRC, "shared", "maps");
-	for (const file of ["MapKit", "MapDefs", "MapBuilder", "MapReport", "MapInstancer"]) {
+	for (const file of ["MapKit", "MapDefs", "MapPlan", "MapReport", "MapParts"]) {
 		check(fs.existsSync(path.join(mapsDir, file + ".luau")), `maps/${file}.luau exists`);
 	}
 
 	// The format and the builder must NOT touch Instances: that is what makes
 	// them testable without Studio, and it is the reason the offline suite can
 	// assert every step height and every gap.
-	for (const file of ["MapKit", "MapBuilder", "MapReport"]) {
+	for (const file of ["MapKit", "MapPlan", "MapReport"]) {
 		const source = fs.readFileSync(path.join(mapsDir, file + ".luau"), "utf8");
 		const withoutComments = source.replace(/--\[=\[[\s\S]*?\]=]/g, "").split("\n")
 			.filter((line) => !line.trimStart().startsWith("--")).join("\n");
@@ -200,7 +200,7 @@ for (const file of walk(path.join(SRC, "client"))) {
 	}
 
 	// Only the instancer may create parts, and every map must carry a stamp.
-	const instancer = fs.readFileSync(path.join(mapsDir, "MapInstancer.luau"), "utf8");
+	const instancer = fs.readFileSync(path.join(mapsDir, "MapParts.luau"), "utf8");
 	check(instancer.includes('Instance.new("Part")'), "the instancer is what creates parts");
 
 	//[=[
@@ -219,7 +219,7 @@ for (const file of walk(path.join(SRC, "client"))) {
 	check(instancer.includes("IsRunning"),
 		"the invocation reports whether it will persist",
 		"edit mode writes into the place, play mode does not -- silently is how work is lost");
-	check(instancer.includes("function MapInstancer.help"),
+	check(instancer.includes("function MapParts.help"),
 		"the module can print its own usage");
 	// The instancer is the only file allowed to create Instances, and it must
 	// not need a player: it runs in edit mode from the Command Bar.
@@ -268,7 +268,7 @@ for (const file of walk(path.join(SRC, "client"))) {
 
 	// The builder must REFUSE rotated geometry rather than emit it: that is the
 	// class of part the collision adapter silently skips.
-	const builder = fs.readFileSync(path.join(mapsDir, "MapBuilder.luau"), "utf8");
+	const builder = fs.readFileSync(path.join(mapsDir, "MapPlan.luau"), "utf8");
 	// The check must be a real guard, not a mention: the code has to compute
 	// quarter turns and REPORT a problem whose code is `non_axis_aligned`.
 	check(/quarterTurns\s*=\s*yaw\s*\/\s*90/.test(builder) && builder.includes("\"non_axis_aligned\""),
@@ -294,7 +294,7 @@ for (const file of walk(path.join(SRC, "client"))) {
 
 	// The menu must exist, and must drive itself from the registry rather than
 	// from a hard-coded list.
-	const menuPath = path.join(SRC, "client", "ui", "MainMenu.luau");
+	const menuPath = path.join(SRC, "client", "ui", "Menu.luau");
 	check(fs.existsSync(menuPath), "the main menu exists");
 	if (fs.existsSync(menuPath)) {
 		const source = fs.readFileSync(menuPath, "utf8");
@@ -435,7 +435,7 @@ for (const [moduleName, exportPrefix] of [["CollisionWorld", "CollisionWorld"], 
 //     failure the manager reports by name -- but it should never be committed.
 {
 	const manifests = [];
-	for (const dir of ["client/modules", "shared/services"]) {
+	for (const dir of ["client/services", "client/core", "shared/services"]) {
 		const full = path.join(SRC, dir);
 		if (!fs.existsSync(full)) continue;
 		for (const entry of fs.readdirSync(full)) {
@@ -538,14 +538,14 @@ check(
 //     and shows nothing. The provider in the bootstrap is the only consumer, so
 //     it is the place to check.
 const bootstrapSource = fs.readFileSync(
-	path.join(SRC, "client", "modules", "Hud.luau"),
+	path.join(SRC, "client", "services", "Hud.luau"),
 	"utf8",
 );
 const telemetrySource = fs.readFileSync(
-	path.join(SRC, "client", "movement", "GoldSrcController.luau"),
+	path.join(SRC, "client", "movement", "MovementSystem.luau"),
 	"utf8",
 );
-const telemetryStart = telemetrySource.indexOf("function GoldSrcController.GetTelemetry");
+const telemetryStart = telemetrySource.indexOf("function MovementSystem.GetTelemetry");
 const telemetryEnd = telemetrySource.indexOf("\nend", telemetryStart);
 const telemetryBody = telemetrySource.slice(telemetryStart, telemetryEnd);
 const telemetryFields = new Set();
@@ -577,7 +577,7 @@ check(
 // solver; anchoring does. Anyone "fixing" this back to unanchored will
 // reintroduce the launch, so the source is pinned here.
 {
-	const bodyPath = path.join(SRC, "client", "movement", "SinglePartBody.luau");
+	const bodyPath = path.join(SRC, "client", "movement", "CharacterBody.luau");
 	const bodySource = fs.readFileSync(bodyPath, "utf8");
 	check(
 		/\bbody\.Anchored\s*=\s*true\b/.test(bodySource),
@@ -621,7 +621,7 @@ check(
 // simply looks "solid" and no unstick can succeed.
 {
 	const adapterSource = fs.readFileSync(
-		path.join(SRC, "client", "movement", "WorldCollisionAdapter.luau"),
+		path.join(SRC, "client", "movement", "CollisionAdapter.luau"),
 		"utf8",
 	);
 	check(
@@ -655,7 +655,7 @@ check(
 // regressions that no offline test can see, because they are Roblox-side.
 {
 	const controller = fs.readFileSync(
-		path.join(SRC, "client", "movement", "GoldSrcController.luau"),
+		path.join(SRC, "client", "movement", "MovementSystem.luau"),
 		"utf8",
 	);
 	check(
@@ -694,7 +694,7 @@ check(
 		"the controller exposes a summary callback",
 		"the summary has to leave the controller to be visible",
 	);
-	const bootstrap = fs.readFileSync(path.join(SRC, "client", "modules", "Diagnostics.luau"), "utf8");
+	const bootstrap = fs.readFileSync(path.join(SRC, "client", "core", "Diagnostics.luau"), "utf8");
 	check(
 		bootstrap.includes("[godlike act]"),
 		"the summary is printed with a fixed short tag",
@@ -741,7 +741,7 @@ check(
 	// Order: the self-check must run before any summary starts. The verdict has
 	// to be the first block in Output. This used to be checked in the bootstrap;
 	// both calls live in Diagnostics now, in order, in one function.
-	const diagnosticsSource = fs.readFileSync(path.join(SRC, "client", "modules", "Diagnostics.luau"), "utf8");
+	const diagnosticsSource = fs.readFileSync(path.join(SRC, "client", "core", "Diagnostics.luau"), "utf8");
 	const orderSelfCheck = diagnosticsSource.indexOf("Diagnostics.runSelfCheck()");
 	const orderStart = diagnosticsSource.indexOf("Diagnostics.startActionSummaries()", orderSelfCheck);
 	check(
@@ -831,7 +831,7 @@ check(
 // of mistake; a unit test of any one module does not.
 {
 	// 1. The camera must never lock the mouse without asking the mode first.
-	const cameraPath = path.join(ROOT, "src/client/camera/FirstPersonCameraController.luau");
+	const cameraPath = path.join(ROOT, "src/client/camera/CameraController.luau");
 	const camera = fs.readFileSync(cameraPath, "utf8");
 	check(
 		camera.includes("GameMode.isPlaying"),
@@ -873,13 +873,13 @@ check(
 		);
 	}
 	check(
-		fs.existsSync(path.join(uiDir, "UiRegistry.luau")),
+		fs.existsSync(path.join(SRC, "shared", "core", "UiRegistry.luau")),
 		"UiRegistry exists",
 		"it is the single authority on whether a GUI already exists",
 	);
 
 	// 4. The HUD must start hidden and be gated by the mode.
-	const hud = fs.readFileSync(path.join(uiDir, "MovementDebugHud.luau"), "utf8");
+	const hud = fs.readFileSync(path.join(uiDir, "DebugHudPanel.luau"), "utf8");
 	check(hud.includes("gui.Enabled = false"), "the debug HUD starts hidden", "it was born visible and drew over the menu");
 	check(hud.includes("_visible = false"), "the HUD's own flag starts false", "the GUI and the flag disagreeing is how F3 shows nothing");
 	check(hud.includes("GameMode.isPlaying"), "F3 cannot raise the HUD in the menu", "a game key must not work at the front door");
@@ -892,13 +892,13 @@ check(
 	//    that owns the HUD, and that the deploy sequence is the module that owns
 	//    the deploy.
 	{
-		const hudModule = fs.readFileSync(path.join(ROOT, "src/client/modules/Hud.luau"), "utf8");
+		const hudModule = fs.readFileSync(path.join(ROOT, "src/client/services/Hud.luau"), "utf8");
 		check(hudModule.includes("gameMode.onChange"), "the HUD follows the mode",
 			"a second path into the game would otherwise leave the HUD and the mouse disagreeing");
 		check(/SetVisible\(mode == "Playing"\)/.test(hudModule), "the HUD is visible exactly while Playing",
 			"any other condition is a second source of truth for what is on screen");
 
-		const menuModule = fs.readFileSync(path.join(ROOT, "src/client/modules/Menu.luau"), "utf8");
+		const menuModule = fs.readFileSync(path.join(ROOT, "src/client/services/MenuService.luau"), "utf8");
 		check(menuModule.includes("requestMap"), "the deploy sequence owns the server round trip",
 			"spreading it back into the bootstrap is how the pcall bug happened");
 		check(/local callOk, serverOk, message = pcall/.test(menuModule),
@@ -907,18 +907,18 @@ check(
 		check(/menu:Hide\(\)/.test(menuModule), "the menu closes only after a confirmed load",
 			"closing before the round trip is a black screen with no explanation");
 
-		const uiRegistry = fs.readFileSync(path.join(ROOT, "src/client/ui/UiRegistry.luau"), "utf8");
+		const uiRegistry = fs.readFileSync(path.join(ROOT, "src/shared/core/UiRegistry.luau"), "utf8");
 		check(uiRegistry.includes("function UiRegistry.audit"), "the registry can audit the PlayerGui",
 			"the 5 -> 9 -> 13 growth was invisible until someone opened the Explorer");
 
-		const diagnostics = fs.readFileSync(path.join(ROOT, "src/client/modules/Diagnostics.luau"), "utf8");
+		const diagnostics = fs.readFileSync(path.join(ROOT, "src/client/core/Diagnostics.luau"), "utf8");
 		check(diagnostics.includes("runSelfCheck"), "the self-check is a module",
 			"it used to be a closure over locals in a 1000-line script");
 	}
 
 	// 6. One command must build every map, and clear() must remove every island.
-	const instancer = fs.readFileSync(path.join(ROOT, "src/shared/maps/MapInstancer.luau"), "utf8");
-	check(instancer.includes("function MapInstancer.buildAll"), "one command builds every map", "looping build() leaves only the last map standing");
+	const instancer = fs.readFileSync(path.join(ROOT, "src/shared/maps/MapParts.luau"), "utf8");
+	check(instancer.includes("function MapParts.buildAll"), "one command builds every map", "looping build() leaves only the last map standing");
 	check(
 		instancer.includes('mapId == "*"'),
 		'the Command Bar invocation understands "*"',
@@ -930,9 +930,9 @@ check(
 		"two maps touching is a survey where you cannot tell where one ends",
 	);
 	{
-		const clearIndex = instancer.indexOf("function MapInstancer.clear()");
+		const clearIndex = instancer.indexOf("function MapParts.clear()");
 		check(clearIndex > 0, "clear() exists", "the scan below must not pass vacuously");
-		const clearBody = instancer.slice(clearIndex, instancer.indexOf("function MapInstancer.instantiate"));
+		const clearBody = instancer.slice(clearIndex, instancer.indexOf("function MapParts.instantiate"));
 		check(
 			clearBody.includes('prefix .. "_"'),
 			"clear() removes every per-map island, not just the base folder",
@@ -941,7 +941,7 @@ check(
 	}
 
 	// 7. The menu must be the CSS layout, not the card layout.
-	const menu = fs.readFileSync(path.join(uiDir, "MainMenu.luau"), "utf8");
+	const menu = fs.readFileSync(path.join(uiDir, "Menu.luau"), "utf8");
 	check(menu.includes("paintBackground"), "the menu paints a full-bleed background", "the reference menu is a photograph with words on it");
 	check(
 		!/КАРТЫ/.test(menu),
@@ -953,6 +953,94 @@ check(
 		"the commands are one vertical list",
 		"modes, maps and quit must all live in the same left-aligned column",
 	);
+}
+
+// NO ORPHAN MODULES, AND THE ROLE IS VISIBLE IN THE PATH.
+//
+// Two complaints, one check each.
+//
+// 1. "Everything lies in big folders and you cannot tell who talks to whom."
+//    A module that nothing registers and nothing requires is exactly that: a
+//    file that exists, loads, and is never used. Ten of them were found this
+//    way (the data/ and config/ tables). They are declared in the manifest now,
+//    so the answer to "what data exists" is the manifest rather than a folder.
+//
+// 2. "Split it by role, like ASDCore." Their tree is src/<subsystem>/<role>/,
+//    and the role (client, server, character, player) is part of the path, so
+//    where a file runs is visible before you open it. This project cannot use
+//    that exact tree -- it is a Rojo project, and every folder is a Studio
+//    folder -- but the same idea applies inside the client: ui/ draws,
+//    services/ owns session state, core/ holds lifecycle, movement/ and
+//    camera/ hold machinery.
+{
+	// Every module file must be reachable: either registered by an initializer,
+	// loaded by a manifest folder, or required by something that is.
+	const managed = [];
+	for (const dir of ["client/services", "client/core", "shared/services"]) {
+		const full = path.join(SRC, dir);
+		if (!fs.existsSync(full)) continue;
+		for (const entry of fs.readdirSync(full)) if (entry.endsWith(".luau")) managed.push(path.join(full, entry));
+	}
+	check(managed.length >= 9, `found ${managed.length} managed modules`, "the scan below must not pass vacuously");
+
+	// Widgets and factories are addressed by name from the initializer.
+	const init = fs.readFileSync(path.join(SRC, "client", "Init.client.luau"), "utf8")
+		+ fs.readFileSync(path.join(SRC, "server", "Init.server.luau"), "utf8");
+
+	//[=[
+	// THREE WAYS A MODULE CAN BE REACHED, and all three are legitimate:
+	//   * named in the initializer (`add(folder, "Name")`)
+	//   * inside a folder the initializer loads wholesale (`loadManifest`)
+	//   * required by name from another module
+	// The third is how the low-level adapters load. Anything in none of the
+	// three is an orphan -- the module nobody starts.
+	//]=]
+	const manifestFolders = [...init.matchAll(/loadManifest\((?:[^)]*?WaitForChild\("([a-z]+)"\))+/g)]
+		.map((m) => m[1]);
+	const loadedFolders = new Set(manifestFolders.map((f) => (["services", "core", "modules"].includes(f) ? f : null)).filter(Boolean));
+
+	const orphans = [];
+	for (const file of walk(SRC)) {
+		if (!file.endsWith(".luau")) continue;
+		const rel = path.relative(ROOT, file);
+		const base = path.basename(file).replace(/\.(client|server)\.luau$/, "").replace(/\.luau$/, "");
+		if (base === "Init") continue;
+		if (init.includes(`"${base}"`)) continue;
+
+		// Loaded wholesale by a loadManifest folder.
+		const folder = path.basename(path.dirname(file));
+		if (loadedFolders.has(folder)) continue;
+
+		// Required by name from another module, or by one of the loaders.
+		let referenced = false;
+		for (const other of walk(SRC)) {
+			if (other === file || !other.endsWith(".luau")) continue;
+			if (fs.readFileSync(other, "utf8").includes(`WaitForChild("${base}")`)) { referenced = true; break; }
+		}
+		if (!referenced) orphans.push(rel);
+	}
+	check(orphans.length === 0, "every module is reachable from an initializer or a require", orphans.join(", "));
+
+	// The role folders must exist and be small enough to read. A "subsystem"
+	// folder holding thirty files is the big-folder problem again, one level
+	// down.
+	for (const dir of ["client/ui", "client/services", "client/core", "client/movement", "client/camera", "shared/core", "shared/services"]) {
+		const full = path.join(SRC, dir);
+		if (!fs.existsSync(full)) { check(false, `role folder ${dir} exists`); continue; }
+		const count = fs.readdirSync(full).filter((f) => f.endsWith(".luau")).length;
+		check(count > 0 && count <= 12, `${dir}/ holds ${count} files`, "a folder of thirty modules is a folder nobody can navigate");
+	}
+
+	// No module outside shared/core may require by sibling lookup. Inside a
+	// tight folder (maps/, movement/) a sibling require is honest; a service or
+	// a widget reaching sideways is the pattern the manager exists to remove.
+	const sideways = [];
+	for (const file of [...managed, ...walk(path.join(SRC, "client", "ui"))].filter((f) => f.endsWith(".luau"))) {
+		const source = fs.readFileSync(file, "utf8");
+		const code = source.replace(/--\[=\[[\s\S]*?\]=]/g, "").split("\n").filter((l) => !l.trimStart().startsWith("--")).join("\n");
+		if (/require\(script\.Parent/.test(code)) sideways.push(path.relative(ROOT, file));
+	}
+	check(sideways.length === 0, "services and widgets never require by sibling lookup", sideways.join(", "));
 }
 
 const total = checksRun;

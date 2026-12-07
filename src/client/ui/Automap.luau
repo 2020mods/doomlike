@@ -50,7 +50,25 @@ type InternalAutomap = Automap & {
 	created twice. The failure this prevents: four modules each creating their
 	own ScreenGui on every respawn, and the PlayerGui growing 5 -> 9 -> 13.
 ]=]
-local UiRegistry = require(script.Parent:WaitForChild("UiRegistry"))
+--[=[
+	UiRegistry IS ADDRESSED BY PATH, NOT BY SIBLING LOOKUP.
+
+	It was `require(script.Parent:WaitForChild("UiRegistry"))`, which is the
+	pattern this whole reorganisation removes: the widget does not say "I need
+	the UI registry", it says "the registry happens to be my sibling". Move the
+	registry -- or hand this widget to a different folder -- and the require
+	breaks in a way that looks like a missing file.
+
+	Widgets are factories loaded by the initializer, not managed modules with
+	Dependencies, so they cannot ask the manager. The absolute path is the next
+	best thing: it is true from anywhere in the tree and it breaks loudly.
+]=]
+local UiRegistry = require(
+	game:GetService("ReplicatedStorage")
+		:WaitForChild("Shared")
+		:WaitForChild("core")
+		:WaitForChild("UiRegistry")
+)
 
 local Automap = {}
 Automap.__index = Automap

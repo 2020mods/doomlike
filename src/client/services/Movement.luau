@@ -3,7 +3,7 @@
 --[=[
 	MOVEMENT -- the client's simulation owner.
 
-	This module wraps GoldSrcController so the controller stays a pure
+	This module wraps MovementSystem so the controller stays a pure
 	simulation object with no knowledge of the module graph. Everything that
 	used to live at the top of ClientBootstrap -- creating the controller,
 	attaching the character, the M-key profile cycle -- lives here now, and the
@@ -38,7 +38,7 @@ local connection: RBXScriptConnection? = nil
 local characterConnections: { RBXScriptConnection } = {}
 
 function Movement.Init(_self: any, manager: any)
-	controller = manager:get("GoldSrcController").new()
+	controller = manager:get("MovementSystem").new()
 end
 
 function Movement.Start(_self: any, manager: any)

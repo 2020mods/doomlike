@@ -56,19 +56,19 @@ export type HullConfig = {
 	Depth: number,
 }
 
-export type R6BodyCollider = {
+export type CharacterCollider = {
 	-- Applies the conversion. Returns the hull part, or nil if the rig was not
 	-- one we can safely convert.
-	Apply: (self: R6BodyCollider, character: Model, config: HullConfig) -> BasePart?,
+	Apply: (self: CharacterCollider, character: Model, config: HullConfig) -> BasePart?,
 	-- Moves the hull to the character's current position. Call this AFTER the
 	-- controller has written the root CFrame.
-	Sync: (self: R6BodyCollider, rootPart: BasePart, feetOffset: number) -> (),
+	Sync: (self: CharacterCollider, rootPart: BasePart, feetOffset: number) -> (),
 	-- Restores the original parts (used on detach / respawn).
-	Restore: (self: R6BodyCollider) -> (),
-	GetHull: (self: R6BodyCollider) -> BasePart?,
+	Restore: (self: CharacterCollider) -> (),
+	GetHull: (self: CharacterCollider) -> BasePart?,
 }
 
-type InternalR6BodyCollider = R6BodyCollider & {
+type InternalR6BodyCollider = CharacterCollider & {
 	_character: Model?,
 	_hull: BasePart?,
 	_savedCollide: { [BasePart]: boolean },
@@ -76,10 +76,10 @@ type InternalR6BodyCollider = R6BodyCollider & {
 	_destroyed: boolean,
 }
 
-local R6BodyCollider = {}
-R6BodyCollider.__index = R6BodyCollider
+local CharacterCollider = {}
+CharacterCollider.__index = CharacterCollider
 
-function R6BodyCollider.new(): R6BodyCollider
+function CharacterCollider.new(): CharacterCollider
 	local self = (
 		setmetatable({
 			_character = nil,
@@ -87,7 +87,7 @@ function R6BodyCollider.new(): R6BodyCollider
 			_savedCollide = {},
 			_rootPart = nil,
 			_destroyed = false,
-		}, R6BodyCollider) :: any
+		}, CharacterCollider) :: any
 	) :: InternalR6BodyCollider
 	return self :: any
 end
@@ -96,7 +96,7 @@ end
 	Converts the rig. Only limbs are allowed to exist; if the character has no
 	HumanoidRootPart we refuse rather than guess.
 ]=]
-function R6BodyCollider.Apply(
+function CharacterCollider.Apply(
 	self: InternalR6BodyCollider,
 	character: Model,
 	config: HullConfig
@@ -155,7 +155,7 @@ end
 	height below the top of the body, so it spans from the soles upward exactly
 	like the GoldSrc hull does.
 ]=]
-function R6BodyCollider.Sync(self: InternalR6BodyCollider, rootPart: BasePart, feetOffset: number)
+function CharacterCollider.Sync(self: InternalR6BodyCollider, rootPart: BasePart, feetOffset: number)
 	local hull = self._hull
 	if not hull or not hull.Parent then
 		return
@@ -166,7 +166,7 @@ function R6BodyCollider.Sync(self: InternalR6BodyCollider, rootPart: BasePart, f
 	hull.CFrame = CFrame.new(rootPart.Position - Vector3.new(0, feetOffset - halfHeight, 0))
 end
 
-function R6BodyCollider.Restore(self: InternalR6BodyCollider)
+function CharacterCollider.Restore(self: InternalR6BodyCollider)
 	for part, value in self._savedCollide do
 		if part.Parent then
 			pcall(function()
@@ -185,11 +185,11 @@ function R6BodyCollider.Restore(self: InternalR6BodyCollider)
 	self._rootPart = nil
 end
 
-function R6BodyCollider.GetHull(self: InternalR6BodyCollider): BasePart?
+function CharacterCollider.GetHull(self: InternalR6BodyCollider): BasePart?
 	return self._hull
 end
 
-function R6BodyCollider.Destroy(self: InternalR6BodyCollider)
+function CharacterCollider.Destroy(self: InternalR6BodyCollider)
 	if self._destroyed then
 		return
 	end
@@ -197,4 +197,4 @@ function R6BodyCollider.Destroy(self: InternalR6BodyCollider)
 	self:Restore()
 end
 
-return R6BodyCollider
+return CharacterCollider

@@ -57,12 +57,30 @@ local GameMode = require(
 	game:GetService("ReplicatedStorage"):WaitForChild("Shared"):WaitForChild("core"):WaitForChild("GameMode")
 )
 
-local UiRegistry = require(script.Parent:WaitForChild("UiRegistry"))
+--[=[
+	UiRegistry IS ADDRESSED BY PATH, NOT BY SIBLING LOOKUP.
 
-local MovementDebugHud = {}
-MovementDebugHud.__index = MovementDebugHud
+	It was `require(script.Parent:WaitForChild("UiRegistry"))`, which is the
+	pattern this whole reorganisation removes: the widget does not say "I need
+	the UI registry", it says "the registry happens to be my sibling". Move the
+	registry -- or hand this widget to a different folder -- and the require
+	breaks in a way that looks like a missing file.
 
-function MovementDebugHud.new(provider: TelemetryProvider): DebugHud
+	Widgets are factories loaded by the initializer, not managed modules with
+	Dependencies, so they cannot ask the manager. The absolute path is the next
+	best thing: it is true from anywhere in the tree and it breaks loudly.
+]=]
+local UiRegistry = require(
+	game:GetService("ReplicatedStorage")
+		:WaitForChild("Shared")
+		:WaitForChild("core")
+		:WaitForChild("UiRegistry")
+)
+
+local DebugHudPanel = {}
+DebugHudPanel.__index = DebugHudPanel
+
+function DebugHudPanel.new(provider: TelemetryProvider): DebugHud
 	local player = Players.LocalPlayer
 
 	--[=[
@@ -73,7 +91,7 @@ function MovementDebugHud.new(provider: TelemetryProvider): DebugHud
 		The registry destroys the old one so there is exactly one.
 	]=]
 	local playerGui, gui = UiRegistry.claim("GodlikeMovementDebugHud")
-	assert(playerGui and gui, "MovementDebugHud.new needs a PlayerGui")
+	assert(playerGui and gui, "DebugHudPanel.new needs a PlayerGui")
 	--[=[
 		HIDDEN UNTIL THE GAME STARTS.
 
@@ -124,7 +142,7 @@ function MovementDebugHud.new(provider: TelemetryProvider): DebugHud
 			_smoothedFps = 60,
 			_connections = {},
 			_destroyed = false,
-		}, MovementDebugHud) :: any
+		}, DebugHudPanel) :: any
 	) :: InternalDebugHud
 
 	table.insert(
@@ -215,12 +233,12 @@ function MovementDebugHud.new(provider: TelemetryProvider): DebugHud
 	return self
 end
 
-function MovementDebugHud.SetVisible(self: InternalDebugHud, visible: boolean)
+function DebugHudPanel.SetVisible(self: InternalDebugHud, visible: boolean)
 	self._visible = visible
 	self._gui.Enabled = visible
 end
 
-function MovementDebugHud.Destroy(self: InternalDebugHud)
+function DebugHudPanel.Destroy(self: InternalDebugHud)
 	if self._destroyed then
 		return
 	end
@@ -234,4 +252,4 @@ function MovementDebugHud.Destroy(self: InternalDebugHud)
 	self._gui:Destroy()
 end
 
-return MovementDebugHud
+return DebugHudPanel

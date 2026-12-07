@@ -45,7 +45,7 @@ local modules = {}
 -- The map pipeline. These are plain data modules with a Name bolted on; they
 -- have no Init of their own because they are definitions, not services.
 local mapsFolder = Shared:WaitForChild("maps")
-for _, name in { "MapKit", "Map01", "Map02", "Parkour01", "MapBuilder", "MapReport", "MapInstancer" } do
+for _, name in { "MapKit", "Map01", "Map02", "Parkour01", "MapPlan", "MapReport", "MapParts" } do
 	local module = Bootstrap.requireModule(mapsFolder, name)
 	--[=[
 		DEFINITION MODULES GET A NAME, NOT A LIFECYCLE.

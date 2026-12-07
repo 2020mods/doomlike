@@ -69,27 +69,69 @@ add(Shared:WaitForChild("movement"), "GoldSrcMovement")
 add(Shared:WaitForChild("movement"), "GoldSrcPlayerMove")
 
 local clientRoot = script.Parent
-add(clientRoot:WaitForChild("movement"), "WorldCollisionAdapter")
-add(clientRoot:WaitForChild("movement"), "SinglePartBody")
-add(clientRoot:WaitForChild("movement"), "R6BodyCollider")
-add(clientRoot:WaitForChild("movement"), "GoldSrcController")
-add(clientRoot:WaitForChild("camera"), "FirstPersonCameraController")
+add(clientRoot:WaitForChild("movement"), "CollisionAdapter")
+add(clientRoot:WaitForChild("movement"), "CharacterBody")
+add(clientRoot:WaitForChild("movement"), "CharacterCollider")
+add(clientRoot:WaitForChild("movement"), "MovementSystem")
+add(clientRoot:WaitForChild("camera"), "CameraController")
 
 -- UI. These are factories, not services: they expose `new` and the modules
 -- that own a screen call it.
-add(clientRoot:WaitForChild("ui"), "UiRegistry")
-add(clientRoot:WaitForChild("ui"), "MainMenu")
-add(clientRoot:WaitForChild("ui"), "MovementDebugHud")
+add(Shared:WaitForChild("core"), "UiRegistry")
+add(clientRoot:WaitForChild("ui"), "Menu")
+add(clientRoot:WaitForChild("ui"), "DebugHudPanel")
 add(clientRoot:WaitForChild("ui"), "Automap")
-add(clientRoot:WaitForChild("ui"), "CustomLeaderboard")
+add(clientRoot:WaitForChild("ui"), "LeaderboardPanel")
+
+--[=[
+	THE DATA MODULES, WIRED IN EXPLICITLY.
+
+	These are definitions -- a weapon table, an enemy table, the UI strings.
+	Nothing in the running game reads them yet: combat and inventory are not
+	built. They were sitting in ReplicatedStorage with no consumer, which is the
+	state the whole reorganisation is meant to end -- "everything lies in a big
+	folder and you cannot tell who talks to whom".
+
+	Registering them does two things: the manifest answers "what data exists"
+	without opening a folder, and the manager reports them in the graph and in
+	Debug(), so a future consumer finds them by name through `manager:get`
+	instead of through another `require(script.Parent...)`.
+
+	They are registered on the SERVER manifest too, because a server-side
+	consumer (damage, pickups) is the more likely first one.
+]=]
+for _, name in { "WeaponData", "EnemyData", "DifficultyData", "PickupData", "PlayerData", "LevelData_MAP01", "LevelData_MAP02" } do
+	add(Shared:WaitForChild("data"), name)
+end
+for _, name in { "WeaponConfig", "EnemyConfig", "UiConfig" } do
+	add(Shared:WaitForChild("config"), name)
+end
+add(Shared:WaitForChild("config"), "ScaleConfig")
+add(Shared:WaitForChild("util"), "MathUtil")
 
 -- Diagnostics.
 add(Shared:WaitForChild("diagnostics"), "PlaceDump")
 add(Shared:WaitForChild("diagnostics"), "ActionLog")
 
--- The client's own services, in dependency order for readability. The manager
--- does not care, but a manifest a human reads should be readable.
-for _, module in Bootstrap.loadManifest(clientRoot:WaitForChild("modules")) do
+--[=[
+	THE CLIENT'S SERVICES, IN DEPENDENCY ORDER FOR READABILITY.
+
+	Split by role, the way ASDCore splits its tree -- `ui/` holds widgets that
+	only draw, `services/` holds modules that own a piece of the session,
+	`core/` and `movement/` and `camera/` hold the machinery. A file's folder
+	answers "what kind of thing is this" before you open it.
+
+	Diagnostics lives in core/ because it owns the session lifecycle -- the
+	self-check, the dump, the action summary -- rather than being one service
+	among several.
+
+	The manager does not care about this order; it sorts by Dependencies. The
+	order here is for the human reading the manifest.
+]=]
+for _, module in Bootstrap.loadManifest(clientRoot:WaitForChild("services")) do
+	table.insert(modules, module)
+end
+for _, module in Bootstrap.loadManifest(clientRoot:WaitForChild("core")) do
 	table.insert(modules, module)
 end
 

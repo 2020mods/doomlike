@@ -835,17 +835,16 @@ velocity *= min(fraction, 1)
 
 ### 4.1 Дерево
 
-Проект разложен **по сервисам**, а не в три больших контейнера. Ни `GodlikeShared`, ни `GodlikeServer`, ни `GodlikeClient` больше нет: папка, которую видит Studio, — это папка, которую видит человек в репозитории.
+Проект разложен **по роли**, а не плоской кучей в трёх контейнерах. Принцип взят у ASDCore (`src/<подсистема>/<роль>/`), но применён внутри Rojo-дерева: здесь каждая папка — это папка в Studio, поэтому роль отделена на уровне клиента, а не на уровне сервиса.
 
 ```
 ReplicatedStorage/Shared                ← src/shared   (один экземпляр на обе стороны)
-  core/         ModuleManager, Initializer, Bootstrap, DebugMenu, GameMode
+  core/         ModuleManager, Initializer, Bootstrap, DebugMenu, GameMode, UiRegistry
   config/       ScaleConfig, MovementProfiles, MovementConfig, CameraConfig,
                 UiConfig, WeaponConfig, EnemyConfig
   data/         WeaponData, EnemyData, DifficultyData, PickupData, PlayerData,
                 LevelData_MAP01, LevelData_MAP02
-  maps/         MapKit, MapDefs, Map01, Map02, Parkour01, MapBuilder,
-                MapInstancer, MapReport
+  maps/         MapKit, MapDefs, Map01, Map02, Parkour01, MapPlan, MapParts, MapReport
   movement/     CollisionWorld, GoldSrcMovement, GoldSrcPlayerMove
   services/     MapService, PhysicsService, PlaytimeService
   diagnostics/  ActionLog, PlaceDump
@@ -853,22 +852,25 @@ ReplicatedStorage/Shared                ← src/shared   (один экземп�
 
 ServerScriptService/Server              ← src/server
   Init.server.luau                       ← ЕДИНСТВЕННЫЙ серверный скрипт
-ServerScriptService/Shared              ← src/shared  (тот же исходник)
+ServerScriptService/Shared              ← src/shared
 
 StarterPlayer/StarterPlayerScripts/Client ← src/client
   Init.client.luau                       ← ЕДИНСТВЕННЫЙ клиентский скрипт
-  camera/       FirstPersonCameraController
-  movement/     GoldSrcController, WorldCollisionAdapter, SinglePartBody,
-                R6BodyCollider
-  modules/      Movement, Camera, Hud, Menu, Overlays, Diagnostics
-  ui/           MainMenu, MovementDebugHud, Automap, CustomLeaderboard,
-                UiRegistry
+  core/         Diagnostics               (жизненный цикл сессии)
+  services/     Movement, Camera, Hud, MenuService, Overlays
+  camera/       CameraController
+  movement/     MovementSystem, CollisionAdapter, CharacterBody, CharacterCollider
+  ui/           Menu, DebugHudPanel, LeaderboardPanel, Automap
 StarterPlayer/StarterPlayerScripts/Shared ← src/shared
 ```
 
-`src/shared` мапится **трижды** — в `ReplicatedStorage`, в `ServerScriptService` и в `StarterPlayerScripts`. Это не дублирование кода: Rojo копирует одну и ту же папку в три сервиса, и `require` на каждой стороне находит её у себя. Одно определение, три места, где оно доступно.
+Папка отвечает на вопрос «что это за штука» **до** того, как файл открыт: `ui/` только рисует, `services/` владеет куском сессии, `core/` держит жизненный цикл, `movement/` и `camera/` — механику. Раньше на это отвечал только список импортов внутри файла.
 
-**Почему клиент в `StarterPlayerScripts`, а не в `StarterCharacterScripts`.** Раньше он жил в `StarterCharacterScripts` с обоснованием «контроллеру нужен `Humanoid` до первого тика». Это перестало быть правдой, когда контроллеры получили `AttachCharacter` и подписку на `CharacterAdded`; остался только побочный эффект — бутстрап перезапускался на каждый респавн и пересоздавал четыре GUI (`PlayerGui` рос `5 → 9 → 13`). Теперь он запускается **один раз на игрока**.
+`src/shared` мапится **трижды** — в `ReplicatedStorage`, `ServerScriptService` и `StarterPlayerScripts`. Одно определение, три места, где оно доступно.
+
+**Почему клиент в `StarterPlayerScripts`.** Раньше он жил в `StarterCharacterScripts` с обоснованием «контроллеру нужен `Humanoid` до первого тика». Это перестало быть правдой, когда контроллеры получили `AttachCharacter`; остался побочный эффект — бутстрап перезапускался на каждый респавн и пересоздавал четыре GUI (`PlayerGui` рос `5 → 9 → 13`). Теперь — один запуск на игрока.
+
+**Чего в проекте НЕТ.** Модулей, которые никто не запускает. Проверка `every module is reachable from an initializer or a require` проходит по всему `src` и падает на файле, которого нет ни в манифесте, ни в чужом `require`. Так нашлись десять таблиц в `data/` и `config/` (оружие, враги, UI-строки): они грузились в сервис и не использовались. Теперь они в манифесте и видны в `graph()`.
 
 ### 4.1.1 Менеджер модулей
 

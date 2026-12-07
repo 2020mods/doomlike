@@ -67,7 +67,25 @@ local configFolder = shared:WaitForChild("config")
 local MapDefs = require(mapsFolder:WaitForChild("MapDefs"))
 local MapKit = require(mapsFolder:WaitForChild("MapKit"))
 local GameMode = require(configFolder:WaitForChild("GameMode"))
-local UiRegistry = require(script.Parent:WaitForChild("UiRegistry"))
+--[=[
+	UiRegistry IS ADDRESSED BY PATH, NOT BY SIBLING LOOKUP.
+
+	It was `require(script.Parent:WaitForChild("UiRegistry"))`, which is the
+	pattern this whole reorganisation removes: the widget does not say "I need
+	the UI registry", it says "the registry happens to be my sibling". Move the
+	registry -- or hand this widget to a different folder -- and the require
+	breaks in a way that looks like a missing file.
+
+	Widgets are factories loaded by the initializer, not managed modules with
+	Dependencies, so they cannot ask the manager. The absolute path is the next
+	best thing: it is true from anywhere in the tree and it breaks loudly.
+]=]
+local UiRegistry = require(
+	game:GetService("ReplicatedStorage")
+		:WaitForChild("Shared")
+		:WaitForChild("core")
+		:WaitForChild("UiRegistry")
+)
 
 --[=[
 	THE PALETTE.

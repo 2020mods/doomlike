@@ -27,7 +27,7 @@ local controller: any = nil
 local movement: any = nil
 
 function Camera.Init(_self: any, manager: any)
-	controller = manager:get("FirstPersonCameraController").new()
+	controller = manager:get("CameraController").new()
 	movement = manager:get("Movement")
 
 	local movementController = movement.controller()

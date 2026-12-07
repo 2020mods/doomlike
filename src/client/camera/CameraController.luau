@@ -97,10 +97,10 @@ type InternalCameraController = CameraController & {
 	_onRenderStep: (self: InternalCameraController, dt: number) -> (),
 }
 
-local FirstPersonCameraController = {}
-FirstPersonCameraController.__index = FirstPersonCameraController
+local CameraController = {}
+CameraController.__index = CameraController
 
-function FirstPersonCameraController.new(): CameraController
+function CameraController.new(): CameraController
 	local self = (
 		setmetatable({
 			_character = nil,
@@ -119,7 +119,7 @@ function FirstPersonCameraController.new(): CameraController
 			_connections = {},
 			_characterConnections = {},
 			_destroyed = false,
-		}, FirstPersonCameraController) :: any
+		}, CameraController) :: any
 	) :: InternalCameraController
 
 	table.insert(
@@ -188,7 +188,7 @@ function FirstPersonCameraController.new(): CameraController
 	return self
 end
 
-function FirstPersonCameraController._updateMouseLock(self: InternalCameraController)
+function CameraController._updateMouseLock(self: InternalCameraController)
 	--[=[
 		THE MENU OWNS THE MOUSE.
 
@@ -216,7 +216,7 @@ function FirstPersonCameraController._updateMouseLock(self: InternalCameraContro
 	end
 end
 
-function FirstPersonCameraController._applyCharacterTransparency(
+function CameraController._applyCharacterTransparency(
 	_self: InternalCameraController,
 	character: Model,
 	value: number
@@ -228,7 +228,7 @@ function FirstPersonCameraController._applyCharacterTransparency(
 	end
 end
 
-function FirstPersonCameraController.AttachCharacter(
+function CameraController.AttachCharacter(
 	self: InternalCameraController,
 	character: Model
 )
@@ -284,7 +284,7 @@ function FirstPersonCameraController.AttachCharacter(
 	self:_updateMouseLock()
 end
 
-function FirstPersonCameraController.DetachCharacter(self: InternalCameraController)
+function CameraController.DetachCharacter(self: InternalCameraController)
 	for _, conn in self._characterConnections do
 		conn:Disconnect()
 	end
@@ -306,7 +306,7 @@ end
 	movement controller, never by the render loop, so the delta is read exactly
 	once per frame and applied exactly once per step.
 ]=]
-function FirstPersonCameraController.StepLook(
+function CameraController.StepLook(
 	self: InternalCameraController,
 	deltaX: number,
 	deltaY: number
@@ -328,15 +328,15 @@ function FirstPersonCameraController.StepLook(
 	)
 end
 
-function FirstPersonCameraController.GetYaw(self: InternalCameraController): number
+function CameraController.GetYaw(self: InternalCameraController): number
 	return self._yaw
 end
 
-function FirstPersonCameraController.GetPitch(self: InternalCameraController): number
+function CameraController.GetPitch(self: InternalCameraController): number
 	return self._pitch
 end
 
-function FirstPersonCameraController.SetYaw(self: InternalCameraController, yaw: number)
+function CameraController.SetYaw(self: InternalCameraController, yaw: number)
 	self._yaw = MathUtil.wrapAngleRadians(yaw)
 end
 
@@ -345,7 +345,7 @@ end
 	window, no TextBox, and a live character. `getYaw` stays available otherwise so
 	the character keeps its facing while a menu is open.
 ]=]
-function FirstPersonCameraController.IsLookActive(self: InternalCameraController): boolean
+function CameraController.IsLookActive(self: InternalCameraController): boolean
 	return self._windowFocused
 		and not self._textBoxFocused
 		and not self._uiUnlockHeld
@@ -353,11 +353,11 @@ function FirstPersonCameraController.IsLookActive(self: InternalCameraController
 		and not self._destroyed
 end
 
-function FirstPersonCameraController.IsMouseLocked(self: InternalCameraController): boolean
+function CameraController.IsMouseLocked(self: InternalCameraController): boolean
 	return UserInputService.MouseBehavior == Enum.MouseBehavior.LockCenter
 end
 
-function FirstPersonCameraController.SetMovementState(
+function CameraController.SetMovementState(
 	self: InternalCameraController,
 	horizontalSpeed: number,
 	isGrounded: boolean
@@ -366,7 +366,7 @@ function FirstPersonCameraController.SetMovementState(
 	self._isGrounded = isGrounded
 end
 
-function FirstPersonCameraController._onRenderStep(self: InternalCameraController, dt: number)
+function CameraController._onRenderStep(self: InternalCameraController, dt: number)
 	local camera = workspace.CurrentCamera
 	local character = self._character
 	if not camera or not character then
@@ -442,7 +442,7 @@ function FirstPersonCameraController._onRenderStep(self: InternalCameraControlle
 		* CFrame.Angles(self._pitch, 0, 0)
 end
 
-function FirstPersonCameraController.Destroy(self: InternalCameraController)
+function CameraController.Destroy(self: InternalCameraController)
 	if self._destroyed then
 		return
 	end
@@ -460,4 +460,4 @@ function FirstPersonCameraController.Destroy(self: InternalCameraController)
 	UserInputService.MouseIconEnabled = true
 end
 
-return FirstPersonCameraController
+return CameraController

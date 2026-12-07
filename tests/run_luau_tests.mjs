@@ -45,7 +45,7 @@ const PURE_MODULES = [
 	// requires every map, and the builder takes the map list as an argument
 	// rather than looking it up: that is what keeps the graph acyclic.
 	["shared/maps/MapKit.luau", "MapKit"],
-	["shared/maps/MapBuilder.luau", "MapBuilder"],
+	["shared/maps/MapPlan.luau", "MapPlan"],
 	["shared/maps/Map01.luau", "Map01"],
 	["shared/maps/Map02.luau", "Map02"],
 	["shared/maps/Parkour01.luau", "Parkour01"],
@@ -54,7 +54,7 @@ const PURE_MODULES = [
 	["shared/core/DebugMenu.luau", "DebugMenu"],
 	["shared/maps/MapDefs.luau", "MapDefs"],
 	["shared/core/GameMode.luau", "GameMode"],
-	["shared/maps/MapInstancer.luau", "MapInstancer"],
+	["shared/maps/MapParts.luau", "MapParts"],
 ];
 
 //[=[
@@ -306,7 +306,7 @@ workspace.Name = "Workspace"
 						: "maps";
 		lines.push(`do`);
 		//[=[
-		// GetFullName is needed by MapInstancer.commandBar, which builds the
+		// GetFullName is needed by MapParts.commandBar, which builds the
 		// Command Bar line from where the module actually is. The node carries
 		// its own path, so the generated line is checked against the real tree
 		// rather than against a hard-coded string.
@@ -2575,7 +2575,7 @@ local function assertNear(actual, expected, eps, label)
 	end
 end
 
-local plans = MapBuilder.buildAll(MapDefs.ALL)
+local plans = MapPlan.buildAll(MapDefs.ALL)
 assert(#plans == #MapDefs.ALL, "every registered map must produce a plan")
 
 for _, plan in plans do
@@ -2701,9 +2701,9 @@ end
 -- This is the line a person actually types, so it is worth a test: a wrong path
 -- or a missing bracket is a five-minute detour every time it happens, and it
 -- happens to me as often as to anyone.
-local ids = MapInstancer.ids()
+local ids = MapParts.ids()
 assert(#ids >= 3, "MapInstancer must list the maps")
-local call = MapInstancer.commandBar("MAP01")
+local call = MapParts.commandBar("MAP01")
 assert(type(call) == "string" and #call > 0, "commandBar must return text")
 assert(string.find(call, 'build("MAP01")', 1, true),
 	"the invocation must call build with the map id: " .. call)
@@ -2726,7 +2726,7 @@ assert(string.find(call, "MODE", 1, true), "the invocation must name the executi
 -- world. build cannot do it -- it calls clear() first, so a loop leaves one
 -- map standing. buildAll must therefore use a different folder per map, and
 -- the folders must not overlap.
-local allCall = MapInstancer.commandBar("*")
+local allCall = MapParts.commandBar("*")
 assert(string.find(allCall, "buildAll(", 1, true),
 	"commandBar(\"*\") must invoke buildAll: " .. allCall)
 local allOpens, allCloses = 0, 0
@@ -2735,11 +2735,11 @@ for char in allCall:gmatch("[%(%)]") do
 end
 assert(allOpens == allCloses,
 	string.format("unbalanced brackets in the buildAll invocation (%d open, %d close): %s", allOpens, allCloses, allCall))
-assert(type(MapInstancer.buildAll) == "function", "MapInstancer.buildAll must exist")
+assert(type(MapParts.buildAll) == "function", "MapParts.buildAll must exist")
 
 -- The layout is verified by RUNNING buildAll, not by recomputing it here.
 -- A test that re-derives the algorithm from the algorithm agrees with itself.
-local report = MapInstancer.buildAll()
+local report = MapParts.buildAll()
 assert(type(report) == "string" and #report > 0, "buildAll must return a report")
 
 -- One folder per map, named after the map, and nothing else.
@@ -2796,7 +2796,7 @@ assert(string.find(report, "parts", 1, true), "the buildAll report must carry a 
 
 -- clear() must remove EVERY island, not just the base folder name. This is the
 -- bug that would make a second buildAll stack a second survey on the first.
-MapInstancer.clear()
+MapParts.clear()
 local leftovers = 0
 for _, child in workspace:GetChildren() do
 	if child.ClassName == "Model" then
@@ -2806,7 +2806,7 @@ end
 assert(leftovers == 0, string.format("clear() left %d island folders behind", leftovers))
 
 -- And a second buildAll must produce exactly one survey again.
-local second = MapInstancer.buildAll()
+local second = MapParts.buildAll()
 local again = 0
 for _, child in workspace:GetChildren() do
 	if child.ClassName == "Model" then
@@ -2814,10 +2814,10 @@ for _, child in workspace:GetChildren() do
 	end
 end
 assert(again == #ids, string.format("a second buildAll produced %d folders, expected %d", again, #ids))
-MapInstancer.clear()
+MapParts.clear()
 
 -- 12. The help text must name every map-- 12. The help text must name every map, or it is a stale copy of the registry.
-local helpText = MapInstancer.help()
+local helpText = MapParts.help()
 for _, id in ids do
 	assert(string.find(helpText, id, 1, true), "help() does not mention " .. id)
 end

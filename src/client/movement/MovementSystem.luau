@@ -40,15 +40,15 @@ local sharedRoot = ReplicatedStorage:WaitForChild("Shared")
 local configRoot = sharedRoot:WaitForChild("config")
 local MovementConfig = require(configRoot:WaitForChild("MovementConfig"))
 local MovementProfiles = require(configRoot:WaitForChild("MovementProfiles"))
-local R6BodyCollider = require(script.Parent:WaitForChild("R6BodyCollider"))
-local SinglePartBody = require(script.Parent:WaitForChild("SinglePartBody"))
+local CharacterCollider = require(script.Parent:WaitForChild("CharacterCollider"))
+local CharacterBody = require(script.Parent:WaitForChild("CharacterBody"))
 local ScaleConfig = require(configRoot:WaitForChild("ScaleConfig"))
 local CameraConfig = require(configRoot:WaitForChild("CameraConfig"))
 local GoldSrcMovement = require(sharedRoot:WaitForChild("movement"):WaitForChild("GoldSrcMovement"))
 local CollisionWorld = require(sharedRoot:WaitForChild("movement"):WaitForChild("CollisionWorld"))
 local GoldSrcPlayerMove =
 	require(sharedRoot:WaitForChild("movement"):WaitForChild("GoldSrcPlayerMove"))
-local WorldCollisionAdapter = require(script.Parent:WaitForChild("WorldCollisionAdapter"))
+local CollisionAdapter = require(script.Parent:WaitForChild("CollisionAdapter"))
 
 -- The movement core takes its collaborators by injection rather than by
 -- `require`, so that the offline tests can hand it the same modules without a
@@ -225,15 +225,15 @@ type InternalMovementController = MovementController & {
 	_onPreSimulation: (self: InternalMovementController, frameDt: number) -> (),
 }
 
-local GoldSrcController = {}
-GoldSrcController.__index = GoldSrcController
+local MovementSystem = {}
+MovementSystem.__index = MovementSystem
 
 -- The step is a property of the ACTIVE PROFILE, not a compile-time constant:
 -- every GoldSrc profile currently runs the engine's 100 Hz model, and a profile
 -- that needed another rate would carry its own SimulationRate.
 local DEFAULT_PROFILE = MovementProfiles.DefaultProfileId
 
-function GoldSrcController.new(): MovementController
+function MovementSystem.new(): MovementController
 	local self = (
 		setmetatable({
 			_lookSink = nil,
@@ -288,7 +288,7 @@ function GoldSrcController.new(): MovementController
 			_connections = {},
 			_characterConnections = {},
 			_destroyed = false,
-		}, GoldSrcController) :: any
+		}, MovementSystem) :: any
 	) :: InternalMovementController
 
 	--[=[
@@ -325,7 +325,7 @@ function GoldSrcController.new(): MovementController
 	return self
 end
 
-function GoldSrcController.SetLookSink(self: InternalMovementController, sink: LookSink)
+function MovementSystem.SetLookSink(self: InternalMovementController, sink: LookSink)
 	self._lookSink = sink
 end
 
@@ -337,14 +337,14 @@ end
 	controller runs in every test, and a module that prints cannot be tested
 	for silence. ClientBootstrap decides that the line goes to Output.
 ]=]
-function GoldSrcController.SetActionSummaryCallback(
+function MovementSystem.SetActionSummaryCallback(
 	self: InternalMovementController,
 	callback: ((text: string) -> ())?
 ): ()
 	self._onActionSummary = callback
 end
 
-function GoldSrcController.SetStateCallback(
+function MovementSystem.SetStateCallback(
 	self: InternalMovementController,
 	callback: ((
 		horizontalSpeed: number,
@@ -354,7 +354,7 @@ function GoldSrcController.SetStateCallback(
 	self._onStateUpdated = callback
 end
 
-function GoldSrcController.AttachCharacter(self: InternalMovementController, character: Model)
+function MovementSystem.AttachCharacter(self: InternalMovementController, character: Model)
 	self:DetachCharacter()
 
 	local rootPart = character:WaitForChild("HumanoidRootPart", 10)
@@ -452,9 +452,9 @@ function GoldSrcController.AttachCharacter(self: InternalMovementController, cha
 		the body with the model; MovementConfig keeps the 72-unit defaults for
 		anything that reads it before a profile is resolved.
 	]=]
-	if MovementConfig.SinglePartBody then
+	if MovementConfig.CharacterBody then
 		if not self._singlePartBody then
-			self._singlePartBody = SinglePartBody.new()
+			self._singlePartBody = CharacterBody.new()
 		end
 		local hull = self._profile.StandingHullStuds
 		self._feetOffset = hull.height * 0.5
@@ -487,7 +487,7 @@ function GoldSrcController.AttachCharacter(self: InternalMovementController, cha
 		end
 	else
 		if not self._bodyCollider then
-			self._bodyCollider = R6BodyCollider.new()
+			self._bodyCollider = CharacterCollider.new()
 		end
 		local profileForHull = self._profile
 		self._bodyCollider:Apply(character, {
@@ -502,7 +502,7 @@ function GoldSrcController.AttachCharacter(self: InternalMovementController, cha
 
 		PM_FlyMove needs a world it can trace a hull against, and it needs that
 		world to be made of numbers so the result is the same offline as it is
-		here. WorldCollisionAdapter converts the anchored, collidable parts around
+		here. CollisionAdapter converts the anchored, collidable parts around
 		the player into axis-aligned boxes in map units; the player's own
 		character is filtered out, and so is anything that is not axis-aligned
 		(a sloped or rotated decorative part cannot be represented and is skipped
@@ -517,7 +517,7 @@ function GoldSrcController.AttachCharacter(self: InternalMovementController, cha
 		worldRoot_.Name = "__GodlikeWorldRoot"
 		worldRoot_.Parent = workspace
 	end
-	self._worldAdapter = WorldCollisionAdapter.new(workspace, function(part: BasePart): boolean
+	self._worldAdapter = CollisionAdapter.new(workspace, function(part: BasePart): boolean
 		-- Skip the player's own body, the world marker folder, and any part with
 		-- CanQuery or collision disabled (already checked via CanCollide).
 		if part:IsDescendantOf(character) then
@@ -587,7 +587,7 @@ function GoldSrcController.AttachCharacter(self: InternalMovementController, cha
 	)
 end
 
-function GoldSrcController.DetachCharacter(self: InternalMovementController)
+function MovementSystem.DetachCharacter(self: InternalMovementController)
 	for _, conn in self._characterConnections do
 		conn:Disconnect()
 	end
@@ -638,7 +638,7 @@ end
 	    jump, friction, acceleration, PM_WalkMove/PM_AirMove, PM_FlyMove collision
 	    against the world, and PM_CategorizePosition.
 	  * the world is a table of axis-aligned boxes in MAP UNITS, built by
-	    WorldCollisionAdapter from the parts around the player.
+	    CollisionAdapter from the parts around the player.
 	  * the controller only carries numbers across the boundary: Roblox yaw ->
 	    engine yaw, the world position in studs -> the state origin in map units,
 	    and the result back into the root part's CFrame and linear velocity.
@@ -646,7 +646,7 @@ end
 	Body physics is therefore deterministic and identical offline and in Studio;
 	Roblox no longer resolves any of the player's own collision.
 ]=]
-function GoldSrcController._simulateStep(
+function MovementSystem._simulateStep(
 	self: InternalMovementController,
 	rootPart: BasePart,
 	dt: number,
@@ -690,7 +690,7 @@ function GoldSrcController._simulateStep(
 		camera's look vector at 0, 45 and 180; with -(t + pi/2) it is positive
 		and equal in magnitude at every angle.
 	]=]
-	local gsYaw = GoldSrcController.goldSrcYaw(yaw)
+	local gsYaw = MovementSystem.goldSrcYaw(yaw)
 	--[=[
 		The strafe axis flips for the same reason: the engine->world axis map
 		(+X->+X, +Y->+Z) is a REFLECTION (determinant -1), not a rotation, so it
@@ -825,7 +825,7 @@ function GoldSrcController._simulateStep(
 	--[=[
 		Velocity is NOT written here any more, and that is deliberate.
 
-		The body is anchored (see SinglePartBody), so the solver never integrates
+		The body is anchored (see CharacterBody), so the solver never integrates
 		it and a velocity vector on it is inert -- it would look like it drives
 		the body while doing nothing at all, which is the kind of lie that costs
 		a play-test to disprove. The engine's own velocity lives in
@@ -868,7 +868,7 @@ end
 	holding Shift halves the speed, and `IsRunning` is its inverse. MovementConfig
 t	no longer carries a run/walk toggle -- the CS 1.6 bind is the contract.
 ]=]
-function GoldSrcController._readInputs(self: InternalMovementController): InputSnapshot
+function MovementSystem._readInputs(self: InternalMovementController): InputSnapshot
 	if UserInputService:GetFocusedTextBox() ~= nil then
 		return {
 			forward = 0,
@@ -953,11 +953,11 @@ end
 	`hullFits` short-circuits on the first box that contains the hull.
 ]=]
 --- True when a Terrain instance was deliberately left out of the world.
-function GoldSrcController.IsTerrainSkipped(self: InternalMovementController): boolean
+function MovementSystem.IsTerrainSkipped(self: InternalMovementController): boolean
 	return self._worldAdapter ~= nil and self._worldAdapter:SkippedTerrain()
 end
 
-function GoldSrcController._resettleAfterStream(self: InternalMovementController): ()
+function MovementSystem._resettleAfterStream(self: InternalMovementController): ()
 	local state = self._engineState
 	if not state or not self._collisionWorld then
 		return
@@ -1001,7 +1001,7 @@ function GoldSrcController._resettleAfterStream(self: InternalMovementController
 	state.ox, state.oy, state.oz = settled[1], settled[2], settled[3]
 end
 
-function GoldSrcController._onPreSimulation(self: InternalMovementController, frameDt: number)
+function MovementSystem._onPreSimulation(self: InternalMovementController, frameDt: number)
 	local rootPart = self._rootPart
 	local humanoid = self._humanoid
 	if not rootPart or not rootPart.Parent or not humanoid or not self._isAlive then
@@ -1134,7 +1134,7 @@ end
 	-- comes from the profile, so switching modes never touches the simulation
 	loop. Rebuilds the fixed-step options for the new rate.
 ]=]
-function GoldSrcController._setProfileInternal(
+function MovementSystem._setProfileInternal(
 	self: InternalMovementController,
 	profile: MovementProfiles.MovementProfile
 )
@@ -1158,7 +1158,7 @@ function GoldSrcController._setProfileInternal(
 	self._accumulator = 0
 end
 
-function GoldSrcController.SetProfile(
+function MovementSystem.SetProfile(
 	self: InternalMovementController,
 	profileId: MovementProfiles.ProfileId
 ): boolean
@@ -1170,7 +1170,7 @@ function GoldSrcController.SetProfile(
 	return true
 end
 
-function GoldSrcController.GetProfileId(self: InternalMovementController): string
+function MovementSystem.GetProfileId(self: InternalMovementController): string
 	return self._profile.Id
 end
 
@@ -1185,7 +1185,7 @@ end
 	diagnostic field was renamed, and a diagnostic cannot lie about what the
 	player sees.
 ]=]
-function GoldSrcController.GetDiagnostics(self: InternalMovementController): any
+function MovementSystem.GetDiagnostics(self: InternalMovementController): any
 	local state = self._engineState
 	local studsPerUnit = ScaleConfig.StudsPerMapUnit
 	local adapterStats = if self._worldAdapter then self._worldAdapter:stats() else nil
@@ -1193,7 +1193,7 @@ function GoldSrcController.GetDiagnostics(self: InternalMovementController): any
 		wiring = {
 			playerMoveInjected = PLAYER_MOVE_INJECTED,
 			worldAdapterPresent = self._worldAdapter ~= nil,
-			singlePartBody = MovementConfig.SinglePartBody,
+			singlePartBody = MovementConfig.CharacterBody,
 			bodyCollider = self._bodyCollider ~= nil,
 			profileId = self._profile and self._profile.Id,
 			family = self._profile and self._profile.Family,
@@ -1299,14 +1299,14 @@ end
 	+Y to world +Z. So the engine forward that reproduces the camera is
 	(-sin t, -cos t) = (cos g, sin g) at g = -(t + pi/2).
 ]=]
-function GoldSrcController.goldSrcYaw(robloxYaw: number): number
+function MovementSystem.goldSrcYaw(robloxYaw: number): number
 	return -(robloxYaw + math.pi / 2)
 end
 
-function GoldSrcController.GetTelemetry(self: InternalMovementController): MovementTelemetry
+function MovementSystem.GetTelemetry(self: InternalMovementController): MovementTelemetry
 	local speed = math.sqrt(self._vx * self._vx + self._vz * self._vz)
 	local yaw = if self._lookSink then self._lookSink:GetYaw() else 0
-	local gsYawForTelemetry = GoldSrcController.goldSrcYaw(yaw)
+	local gsYawForTelemetry = MovementSystem.goldSrcYaw(yaw)
 	return {
 		HorizontalSpeed = speed,
 		-- The HUD's "u/s" readout: studs back into ENGINE units. 1 unit is
@@ -1348,7 +1348,7 @@ function GoldSrcController.GetTelemetry(self: InternalMovementController): Movem
 	}
 end
 
-function GoldSrcController.Destroy(self: InternalMovementController)
+function MovementSystem.Destroy(self: InternalMovementController)
 	if self._destroyed then
 		return
 	end
@@ -1361,4 +1361,4 @@ function GoldSrcController.Destroy(self: InternalMovementController)
 	table.clear(self._connections)
 end
 
-return GoldSrcController
+return MovementSystem

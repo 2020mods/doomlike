@@ -36,17 +36,35 @@ type InternalLeaderboard = Leaderboard & {
 	created twice. The failure this prevents: four modules each creating their
 	own ScreenGui on every respawn, and the PlayerGui growing 5 -> 9 -> 13.
 ]=]
-local UiRegistry = require(script.Parent:WaitForChild("UiRegistry"))
+--[=[
+	UiRegistry IS ADDRESSED BY PATH, NOT BY SIBLING LOOKUP.
 
-local CustomLeaderboard = {}
-CustomLeaderboard.__index = CustomLeaderboard
+	It was `require(script.Parent:WaitForChild("UiRegistry"))`, which is the
+	pattern this whole reorganisation removes: the widget does not say "I need
+	the UI registry", it says "the registry happens to be my sibling". Move the
+	registry -- or hand this widget to a different folder -- and the require
+	breaks in a way that looks like a missing file.
+
+	Widgets are factories loaded by the initializer, not managed modules with
+	Dependencies, so they cannot ask the manager. The absolute path is the next
+	best thing: it is true from anywhere in the tree and it breaks loudly.
+]=]
+local UiRegistry = require(
+	game:GetService("ReplicatedStorage")
+		:WaitForChild("Shared")
+		:WaitForChild("core")
+		:WaitForChild("UiRegistry")
+)
+
+local LeaderboardPanel = {}
+LeaderboardPanel.__index = LeaderboardPanel
 
 local function formatPlaytimeHours(seconds: number): string
 	local hours = math.max(0, seconds) / 3600
 	return string.format("%.2f hrs", hours)
 end
 
-function CustomLeaderboard.new(): Leaderboard
+function LeaderboardPanel.new(): Leaderboard
 	-- Disable default Roblox PlayerList (retry briefly in case CoreGui is still initializing).
 	task.spawn(function()
 		for _ = 1, 10 do
@@ -68,7 +86,7 @@ function CustomLeaderboard.new(): Leaderboard
 		it.
 	]=]
 	local playerGui, gui = UiRegistry.claim("ParkourCustomLeaderboard")
-	assert(playerGui and gui, "CustomLeaderboard.new needs a PlayerGui")
+	assert(playerGui and gui, "LeaderboardPanel.new needs a PlayerGui")
 	gui.IgnoreGuiInset = false
 	gui.DisplayOrder = 50
 	gui.Parent = playerGui
@@ -141,7 +159,7 @@ function CustomLeaderboard.new(): Leaderboard
 			_connections = {},
 			_playerConnections = {},
 			_destroyed = false,
-		}, CustomLeaderboard) :: any
+		}, LeaderboardPanel) :: any
 	) :: InternalLeaderboard
 
 	for _, player in Players:GetPlayers() do
@@ -177,7 +195,7 @@ function CustomLeaderboard.new(): Leaderboard
 	return self
 end
 
-function CustomLeaderboard._addPlayerRow(self: InternalLeaderboard, player: Player)
+function LeaderboardPanel._addPlayerRow(self: InternalLeaderboard, player: Player)
 	if self._rows[player] then
 		return
 	end
@@ -228,7 +246,7 @@ function CustomLeaderboard._addPlayerRow(self: InternalLeaderboard, player: Play
 		end)
 end
 
-function CustomLeaderboard._updatePlayerRow(self: InternalLeaderboard, player: Player)
+function LeaderboardPanel._updatePlayerRow(self: InternalLeaderboard, player: Player)
 	local row = self._rows[player]
 	if not row then
 		return
@@ -242,7 +260,7 @@ function CustomLeaderboard._updatePlayerRow(self: InternalLeaderboard, player: P
 	end
 end
 
-function CustomLeaderboard._removePlayerRow(self: InternalLeaderboard, player: Player)
+function LeaderboardPanel._removePlayerRow(self: InternalLeaderboard, player: Player)
 	local conn = self._playerConnections[player]
 	if conn then
 		conn:Disconnect()
@@ -256,12 +274,12 @@ function CustomLeaderboard._removePlayerRow(self: InternalLeaderboard, player: P
 	end
 end
 
-function CustomLeaderboard.SetVisible(self: InternalLeaderboard, visible: boolean)
+function LeaderboardPanel.SetVisible(self: InternalLeaderboard, visible: boolean)
 	self._visible = visible
 	self._gui.Enabled = visible
 end
 
-function CustomLeaderboard.Destroy(self: InternalLeaderboard)
+function LeaderboardPanel.Destroy(self: InternalLeaderboard)
 	if self._destroyed then
 		return
 	end
@@ -281,4 +299,4 @@ function CustomLeaderboard.Destroy(self: InternalLeaderboard)
 	self._gui:Destroy()
 end
 
-return CustomLeaderboard
+return LeaderboardPanel

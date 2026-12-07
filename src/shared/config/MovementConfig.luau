@@ -13,7 +13,7 @@
 	  * the fixed-step budget, which belongs to Roblox's frame loop rather than
 	    to the engine;
 	  * the gravity the project enforces on the client, mirrored from ScaleConfig;
-	  * one body switch, `SinglePartBody`, which decides whether the character is
+	  * one body switch, `CharacterBody`, which decides whether the character is
 	    replaced by a single GoldSrc-sized box.
 
 	Nothing here is a physics constant that a profile should own. If a number
@@ -73,7 +73,7 @@ MovementConfig.Gravity = GRAVITY_STUDS
 	The gold-source collision geometry itself lives in the movement modules;
 	this flag only decides whether the visual body follows it.
 ]=]
-MovementConfig.SinglePartBody = true
+MovementConfig.CharacterBody = true
 
 --[=[
 	The GoldSrc standing hull, in studs, for the body builder.

@@ -17,7 +17,7 @@
 
 local Overlays = {
 	Name = "Overlays",
-	Dependencies = { "Camera", "Movement", "Automap", "CustomLeaderboard" },
+	Dependencies = { "Camera", "Movement", "Automap", "LeaderboardPanel" },
 }
 
 local automap: any = nil
@@ -27,7 +27,7 @@ function Overlays.Start(_self: any, manager: any)
 	local camera = manager:get("Camera")
 	local player = game:GetService("Players").LocalPlayer
 
-	leaderboard = manager:get("CustomLeaderboard").new()
+	leaderboard = manager:get("LeaderboardPanel").new()
 
 	local factory = manager:get("Automap")
 	automap = factory.new(function(): BasePart?

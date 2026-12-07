@@ -18,7 +18,7 @@ local Players = game:GetService("Players")
 
 local Hud = {
 	Name = "Hud",
-	Dependencies = { "GameMode", "Movement", "Camera", "MovementDebugHud" },
+	Dependencies = { "GameMode", "Movement", "Camera", "DebugHudPanel" },
 }
 
 local hud: any = nil
@@ -34,7 +34,7 @@ function Hud.Init(_self: any, manager: any)
 end
 
 function Hud.Start(_self: any, manager: any)
-	local factory = manager:get("MovementDebugHud")
+	local factory = manager:get("DebugHudPanel")
 
 	hud = factory.new(function()
 		local telemetry = movement.controller():GetTelemetry()

@@ -502,7 +502,7 @@ local function scriptsSection(): { string }
 	--[=[
 		Every script in the DataModel, with its full path. This is the mapping
 		that turns an Output line such as
-		`Workspace.Sodium.GodlikeClient.movement.GoldSrcController:651`
+		`Workspace.Sodium.GodlikeClient.movement.MovementSystem:651`
 		into a file you can open, and it exposes leftovers: a second copy of the
 		client, a disabled script somebody forgot, a stray LocalScript.
 	]=]

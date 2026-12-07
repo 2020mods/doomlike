@@ -12,7 +12,7 @@
 
 	WHAT IT BUILDS WITH.
 
-	The same MapBuilder the offline tests and the Command Bar use. There is no
+	The same MapPlan the offline tests and the Command Bar use. There is no
 	second code path for "the real one" -- which is the reason the build report
 	proves something about the game rather than about a preview.
 
@@ -46,7 +46,7 @@ local MapService = {
 		The manager resolves these before Init, so a missing or broken map module
 		is a startup failure with a name, not a nil index on the first deploy.
 	]=]
-	Dependencies = { "MapDefs", "MapBuilder", "MapInstancer", "MapReport" },
+	Dependencies = { "MapDefs", "MapPlan", "MapParts", "MapReport" },
 }
 
 local defs: any
@@ -197,8 +197,8 @@ end
 
 function MapService.Init(_self: any, manager: any)
 	defs = manager:get("MapDefs")
-	builder = manager:get("MapBuilder")
-	instancer = manager:get("MapInstancer")
+	builder = manager:get("MapPlan")
+	instancer = manager:get("MapParts")
 	report = manager:get("MapReport")
 end
 

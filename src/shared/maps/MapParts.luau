@@ -12,7 +12,7 @@
 
 	From the Command Bar, which is how maps are previewed and flown around:
 
-	    require(game.ReplicatedStorage.Shared.maps.MapInstancer)
+	    require(game.ReplicatedStorage.Shared.maps.MapParts)
 	        .buildFromCommandBar("MAP01")
 
 	That destroys the previously built map, builds the requested one, and
@@ -31,16 +31,16 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 
 local MapKit = require(script.Parent.MapKit)
-local MapBuilder = require(script.Parent.MapBuilder)
+local MapPlan = require(script.Parent.MapPlan)
 local MapDefs = require(script.Parent.MapDefs)
 local MapReport = require(script.Parent.MapReport)
 
-local MapInstancer = {}
+local MapParts = {}
 
 --- The folder every built map lives in. One at a time: two maps in the
 --- workspace at once means the collision adapter sees both and the player can
 --- walk from one into the other.
-MapInstancer.FOLDER_NAME = "GodlikeMap"
+MapParts.FOLDER_NAME = "GodlikeMap"
 
 --- Destroy whatever was built before. Safe when nothing was.
 ---
@@ -48,8 +48,8 @@ MapInstancer.FOLDER_NAME = "GodlikeMap"
 --- (`GodlikeMap_MAP01`, `GodlikeMap_MAP02`, ...). Clearing only the exact
 --- `GodlikeMap` name would leave every island standing and the next build
 --- would stack a second survey on top of the first.
-function MapInstancer.clear()
-	local prefix = MapInstancer.FOLDER_NAME
+function MapParts.clear()
+	local prefix = MapParts.FOLDER_NAME
 	for _, child in workspace:GetChildren() do
 		if child.Name == prefix or string.sub(child.Name, 1, #prefix + 1) == prefix .. "_" then
 			child:Destroy()
@@ -58,15 +58,15 @@ function MapInstancer.clear()
 end
 
 --- Create the Instances for a plan and parent them under a fresh folder.
----@param plan MapBuilder.Plan
+---@param plan MapPlan.Plan
 ---@param stamp string
 ---@param offset Vector3?  shifts every part, so several maps can share the world
 ---@param folderName string?  defaults to FOLDER_NAME
 ---@return Model
-function MapInstancer.instantiate(plan: MapBuilder.Plan, stamp: string, offset: Vector3?, folderName: string?): Model
+function MapParts.instantiate(plan: MapPlan.Plan, stamp: string, offset: Vector3?, folderName: string?): Model
 	local shift = offset or Vector3.zero
 	local folder = Instance.new("Model")
-	folder.Name = folderName or MapInstancer.FOLDER_NAME
+	folder.Name = folderName or MapParts.FOLDER_NAME
 	folder:SetAttribute("MapId", plan.MapId)
 	folder:SetAttribute("BuildStamp", stamp)
 	folder:SetAttribute("Mode", plan.Mode)
@@ -146,16 +146,16 @@ end
 	paragraph to invoke does not get invoked. Everything optional has a sane
 	default:
 
-	    MapInstancer.build("MAP01")              -- preview one map
-	    MapInstancer.build("MAP01", true)        -- ... and print every part
-	    MapInstancer.build("PARKOUR01")
+	    MapParts.build("MAP01")              -- preview one map
+	    MapParts.build("MAP01", true)        -- ... and print every part
+	    MapParts.build("PARKOUR01")
 
 	Returns the report text so the caller can decide where it goes.
 ]=]
 ---@param mapId string
 ---@param verbose boolean?
 ---@return string
-function MapInstancer.build(mapId: string, verbose: boolean?): string
+function MapParts.build(mapId: string, verbose: boolean?): string
 	local map = MapDefs.get(mapId)
 	if not map then
 		local ids: { string } = {}
@@ -165,13 +165,13 @@ function MapInstancer.build(mapId: string, verbose: boolean?): string
 		return string.format("no map called %q. Known maps: %s", mapId, table.concat(ids, ", "))
 	end
 
-	local plan = MapBuilder.build(map)
-	MapInstancer.clear()
-	MapInstancer.instantiate(plan, map.BuildStamp)
+	local plan = MapPlan.build(map)
+	MapParts.clear()
+	MapParts.instantiate(plan, map.BuildStamp)
 
 	local lines = MapReport.lines(plan, { Verbose = verbose })
 	table.insert(lines, 1, "")
-	table.insert(lines, 1, string.format("[godlike map] built %s into Workspace.%s", mapId, MapInstancer.FOLDER_NAME))
+	table.insert(lines, 1, string.format("[godlike map] built %s into Workspace.%s", mapId, MapParts.FOLDER_NAME))
 	return table.concat(lines, "\n")
 end
 
@@ -195,7 +195,7 @@ end
 
 	THE GAP IS COMPUTED, NOT GUESSED.
 
-	Each map's plan already knows its own extent: `MapBuilder.build` produces a
+	Each map's plan already knows its own extent: `MapPlan.build` produces a
 	room list with origins and sizes, so the footprint is knowable before a
 	single Part exists. Using a fixed guess like 500 studs would silently break
 	the day a map grows. Instead the widest room of each map is measured and the
@@ -210,7 +210,7 @@ end
 ]=]
 
 --- The extent of a plan's rooms, in studs, as (minX, maxX, minZ, maxZ).
-local function planBounds(plan: MapBuilder.Plan): (number, number, number, number)
+local function planBounds(plan: MapPlan.Plan): (number, number, number, number)
 	local minX, maxX = math.huge, -math.huge
 	local minZ, maxZ = math.huge, -math.huge
 	for _, room in plan.Rooms do
@@ -229,10 +229,10 @@ end
 --- cleared first, so running it twice does not double the world.
 ---@param verbose boolean?
 ---@return string
-function MapInstancer.buildAll(verbose: boolean?): string
-	MapInstancer.clear()
+function MapParts.buildAll(verbose: boolean?): string
+	MapParts.clear()
 
-	local ids = MapInstancer.ids()
+	local ids = MapParts.ids()
 	if #ids == 0 then
 		return "[godlike map] there are no maps to build"
 	end
@@ -248,7 +248,7 @@ function MapInstancer.buildAll(verbose: boolean?): string
 		the workspace has been touched at all. A half-built survey (three maps
 		in, one error out) is harder to reason about than a clean refusal.
 	]=]
-	type Entry = { map: MapKit.MapDef, plan: MapBuilder.Plan, width: number }
+	type Entry = { map: MapKit.MapDef, plan: MapPlan.Plan, width: number }
 	local entries: { Entry } = {}
 	local problems: { string } = {}
 
@@ -258,14 +258,14 @@ function MapInstancer.buildAll(verbose: boolean?): string
 			table.insert(problems, string.format("%s: not in the registry", id))
 			continue
 		end
-		local ok, plan = pcall(MapBuilder.build, map)
+		local ok, plan = pcall(MapPlan.build, map)
 		if not ok then
 			table.insert(problems, string.format("%s: the builder failed -- %s", id, tostring(plan)))
 			continue
 		end
-		local minX, maxX = planBounds(plan :: MapBuilder.Plan)
+		local minX, maxX = planBounds(plan :: MapPlan.Plan)
 		local width = math.max(maxX - minX, 1)
-		table.insert(entries, { map = map, plan = plan :: MapBuilder.Plan, width = width })
+		table.insert(entries, { map = map, plan = plan :: MapPlan.Plan, width = width })
 	end
 
 	if #problems > 0 then
@@ -294,8 +294,8 @@ function MapInstancer.buildAll(verbose: boolean?): string
 	for _, entry in entries do
 		local minX, maxX, minZ, maxZ = planBounds(entry.plan)
 		local shift = Vector3.new(cursor - minX, 0, -(minZ + maxZ) / 2)
-		local folderName = string.format("%s_%s", MapInstancer.FOLDER_NAME, entry.map.Id)
-		local folder = MapInstancer.instantiate(entry.plan, entry.map.BuildStamp, shift, folderName)
+		local folderName = string.format("%s_%s", MapParts.FOLDER_NAME, entry.map.Id)
+		local folder = MapParts.instantiate(entry.plan, entry.map.BuildStamp, shift, folderName)
 
 		local partCount = 0
 		for _, child in folder:GetChildren() do
@@ -335,7 +335,7 @@ function MapInstancer.buildAll(verbose: boolean?): string
 		(function()
 			local names: { string } = {}
 			for _, entry in entries do
-				table.insert(names, string.format("%s_%s", MapInstancer.FOLDER_NAME, entry.map.Id))
+				table.insert(names, string.format("%s_%s", MapParts.FOLDER_NAME, entry.map.Id))
 			end
 			return names
 		end)(),
@@ -348,13 +348,13 @@ end
 --- Build every map and report, without touching the workspace. For a quick
 --- "is anything broken" from the Command Bar.
 ---@return string
-function MapInstancer.check()
+function MapParts.check()
 	return MapReport.all(MapDefs.ALL)
 end
 
 --- All map ids, for tab completion by a human.
 ---@return { string }
-function MapInstancer.ids(): { string }
+function MapParts.ids(): { string }
 	local out: { string } = {}
 	for _, map in MapDefs.ALL do
 		table.insert(out, map.Id)
@@ -370,11 +370,11 @@ end
 	it fail, and then spends ten minutes working out which of the three things
 	was wrong: the path, the API, or the execution context.
 
-	So the module ships its own invocation. `MapInstancer.commandBar("MAP01")`
+	So the module ships its own invocation. `MapParts.commandBar("MAP01")`
 	returns the text a person can paste, with the correct path already resolved
 	from where this module actually is:
 
-	    require(game.ReplicatedStorage.Shared.maps.MapInstancer).build("MAP01")
+	    require(game.ReplicatedStorage.Shared.maps.MapParts).build("MAP01")
 
 	Built from `script:GetFullName()` rather than hard-coded, because a hard-coded
 	path is a second copy of the project layout that drifts the moment anything
@@ -397,7 +397,7 @@ end
 ---@param mapId string
 ---@param verbose boolean?
 ---@return string
-function MapInstancer.commandBar(mapId: string, verbose: boolean?): string
+function MapParts.commandBar(mapId: string, verbose: boolean?): string
 	local path = script:GetFullName()
 
 	--[=[
@@ -433,25 +433,25 @@ end
 
 --- The whole command bar helper, for pasting into a fresh session.
 ---@return string
-function MapInstancer.help(): string
-	local ids = table.concat(MapInstancer.ids(), ", ")
+function MapParts.help(): string
+	local ids = table.concat(MapParts.ids(), ", ")
 	return table.concat({
 		"[godlike map] paste into the Command Bar:",
 		"",
 		"  -- ALL maps at once, side by side (this is the one you want)",
-		"  require(game.ReplicatedStorage.Shared.maps.MapInstancer).buildAll()",
+		"  require(game.ReplicatedStorage.Shared.maps.MapParts).buildAll()",
 		"",
 		"  -- one map (edit mode writes it into the place file)",
-		'  require(game.ReplicatedStorage.Shared.maps.MapInstancer).build("MAP01")',
+		'  require(game.ReplicatedStorage.Shared.maps.MapParts).build("MAP01")',
 		"",
 		"  -- one map, with every part listed",
-		'  require(game.ReplicatedStorage.Shared.maps.MapInstancer).build("MAP02", true)',
+		'  require(game.ReplicatedStorage.Shared.maps.MapParts).build("MAP02", true)',
 		"",
 		"  -- verify every map without touching the workspace",
-		"  require(game.ReplicatedStorage.Shared.maps.MapInstancer).check()",
+		"  require(game.ReplicatedStorage.Shared.maps.MapParts).check()",
 		"",
 		"  -- what can be built",
-		"  require(game.ReplicatedStorage.Shared.maps.MapInstancer).ids()",
+		"  require(game.ReplicatedStorage.Shared.maps.MapParts).ids()",
 		"",
 		"  maps: " .. ids,
 		"",
@@ -459,4 +459,4 @@ function MapInstancer.help(): string
 	}, "\n")
 end
 
-return MapInstancer
+return MapParts

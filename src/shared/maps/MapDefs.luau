@@ -5,7 +5,7 @@
 
 	Deliberately thin. The types, the palette and the physical constants live in
 	`MapKit`; the maps live in `Map01`, `Map02`, `Parkour01`; the builder lives in
-	`MapBuilder`. This file only knows the LIST.
+	`MapPlan`. This file only knows the LIST.
 
 	That split is not tidiness, it is what makes the dependency graph acyclic.
 	The first version had the type module require the maps so it could expose
@@ -52,7 +52,7 @@ function MapDefs.Init(_self: any, manager: any)
 		THE MAPS MUST AGREE WITH THE KIT, AND THIS IS THE MOMENT TO SAY SO.
 
 		A map that uses a surface the kit does not define, or a room size the
-		builder cannot lay out, used to fail inside MapBuilder with a message
+		builder cannot lay out, used to fail inside MapPlan with a message
 		about the builder. Init is the one place where the registry holds both
 		sides, so the check belongs here.
 	]=]

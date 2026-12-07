@@ -20,7 +20,7 @@ local Players = game:GetService("Players")
 
 local Menu = {
 	Name = "Menu",
-	Dependencies = { "GameMode", "MainMenu" },
+	Dependencies = { "GameMode", "Menu" },
 }
 
 local menu: any = nil
@@ -57,7 +57,7 @@ end
 
 function Menu.Init(_self: any, manager: any)
 	gameMode = manager:get("GameMode")
-	local factory = manager:get("MainMenu")
+	local factory = manager:get("Menu")
 
 	menu = factory.new()
 	menu:SetOnDeploy(function(mapId: string, _mode: string)
