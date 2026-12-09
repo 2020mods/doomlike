@@ -176,12 +176,19 @@ export function tokenize(src) {
 			}
 			if (c === '"' || c === "'") {
 				push("str", "");
+				const quoted = tokens[tokens.length - 1];
+				const start = i + 1;
 				i += 1;
 				while (i < src.length && src[i] !== c) {
 					if (src[i] === "\\") i += 1;
 					if (src[i] === "\n") line += 1;
 					i += 1;
 				}
+				// The raw text between the quotes, for callers that look for
+				// a literal class name in `Instance.new("Frame")`. It is kept
+				// out of `v` so that a string holding "(" is never taken for
+				// the symbol.
+				quoted.text = src.slice(start, i);
 				i += 1;
 				continue;
 			}

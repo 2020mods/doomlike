@@ -101,8 +101,8 @@ export type Palette = {
 
 export type Theme = {
 	Palette: Palette,
-	-- The chrome face. Trebuchet MS in the reference, which Roblox does not
-	-- ship; Tahoma is its own documented fallback and is the closest match.
+	-- The chrome face: an `Enum.Font` item name. Tahoma in the reference, which
+	-- Roblox does not ship; see THE TWO FACES below.
 	Font: string,
 	-- The HUD font: a monospace, because a number that changes every frame
 	-- must not change width while it is being read.
@@ -213,13 +213,22 @@ local Theme: Theme = {
 		the honest substitute for GoldSrc's bitmap HUD digits, which are a
 		monospace by construction.
 
-		`Tahoma` is the chrome face. The reference's ClientScheme names Trebuchet
-		MS with Tahoma and Verdana as fallbacks; Roblox ships neither Trebuchet
-		nor Verdana, and Tahoma is the closest of the three it does have.
+		`Arimo` is the chrome face, and it is a SUBSTITUTE. The reference's
+		ClientScheme names Trebuchet MS with Tahoma and Verdana as fallbacks.
+		Roblox ships none of the three: this field said "Tahoma" on the belief
+		that it did, and the client died on its first `require` with
+		`Tahoma is not a valid member of "Enum.Font"`. Arimo is the engine's
+		Arial -- the plain Windows dialog sans of the same years, with a real
+		bold -- and it is a choice made by description, not by eye: any other
+		`Enum.Font` name here changes every window at once.
+
+		All three names are checked against the engine's own list of
+		`Enum.Font` items (tests/roblox_api.json), not against a list written
+		by hand.
 	]=]
-	Font = "Tahoma",
+	Font = "Arimo",
 	HudFont = "Code",
-	FontBold = "TahomaBold",
+	FontBold = "ArimoBold",
 
 	TitleSize = 13,
 	TitleBarHeight = 16,
