@@ -87,6 +87,13 @@ local UiRegistry = require(
 		:WaitForChild("UiRegistry")
 )
 
+local HudLayout = require(
+	game:GetService("ReplicatedStorage")
+		:WaitForChild("Shared")
+		:WaitForChild("config")
+		:WaitForChild("HudLayout")
+)
+
 local DebugHudPanel = {}
 DebugHudPanel.__index = DebugHudPanel
 
@@ -113,22 +120,39 @@ function DebugHudPanel.new(provider: TelemetryProvider): DebugHud
 	]=]
 	gui.DisplayOrder = 100
 	gui.Enabled = false
+	--[=[
+		BELOW THE ROBLOX TOP BAR, BY THE ENGINE'S OWN MEASURE.
+
+		The panel sits in the corner the Roblox buttons occupy. It used to
+		step around them with a literal 66 px, which is the bar's height on
+		one build and at one scale. This GUI alone does not ignore the inset,
+		so its top edge is wherever the engine says the bar ends.
+	]=]
+	gui.IgnoreGuiInset = false
 	gui.Parent = playerGui
 
+	--[=[
+		ON THE CANVAS, AT THE SIZE ITS TEXT NEEDS.
+
+		It was 330 x 216 monitor pixels: a third of a small window and a
+		postage stamp on a large one, and wide enough to reach the clock.
+		`HudLayout.Blocks.Debug` is twelve lines of forty-two characters and
+		ends before the clock starts.
+	]=]
+	local canvas = UiRegistry.canvas(gui)
 	local frame = Instance.new("Frame")
 	frame.Name = "Panel"
-	frame.Position = UDim2.fromOffset(14, 66)
-	frame.Size = UDim2.fromOffset(330, 216)
+	HudLayout.place(frame, HudLayout.Blocks.Debug)
 	frame.BackgroundColor3 = Color3.fromRGB(16, 18, 22)
 	frame.BackgroundTransparency = 0.25
 	frame.BorderSizePixel = 0
-	frame.Parent = gui
+	frame.Parent = canvas
 
 	local padding = Instance.new("UIPadding")
-	padding.PaddingLeft = UDim.new(0, 10)
-	padding.PaddingRight = UDim.new(0, 10)
-	padding.PaddingTop = UDim.new(0, 8)
-	padding.PaddingBottom = UDim.new(0, 8)
+	padding.PaddingLeft = UDim.new(0, HudLayout.DEBUG_PADDING)
+	padding.PaddingRight = UDim.new(0, HudLayout.DEBUG_PADDING)
+	padding.PaddingTop = UDim.new(0, HudLayout.DEBUG_PADDING)
+	padding.PaddingBottom = UDim.new(0, HudLayout.DEBUG_PADDING)
 	padding.Parent = frame
 
 	local label = Instance.new("TextLabel")
@@ -136,7 +160,7 @@ function DebugHudPanel.new(provider: TelemetryProvider): DebugHud
 	label.Size = UDim2.fromScale(1, 1)
 	label.BackgroundTransparency = 1
 	label.Font = Enum.Font.Code
-	label.TextSize = 14
+	label.TextSize = HudLayout.DEBUG_TEXT_SIZE
 	label.TextColor3 = Color3.fromRGB(235, 240, 245)
 	label.TextXAlignment = Enum.TextXAlignment.Left
 	label.TextYAlignment = Enum.TextYAlignment.Top

@@ -55,6 +55,7 @@ local Shared = ReplicatedStorage:WaitForChild("Shared")
 local UiRegistry = require(Shared:WaitForChild("core"):WaitForChild("UiRegistry"))
 local UiTheme = require(Shared:WaitForChild("config"):WaitForChild("UiTheme"))
 local Vgui = require(Shared:WaitForChild("config"):WaitForChild("Vgui"))
+local HudLayout = require(Shared:WaitForChild("config"):WaitForChild("HudLayout"))
 local MapDefs = require(Shared:WaitForChild("maps"):WaitForChild("MapDefs"))
 
 export type Handlers = {
@@ -150,17 +151,14 @@ local HOVER = UiTheme.color(UiTheme.Palette.InkBright)
 ---@param dark Color3
 local function drawBevel(parent: Instance, name: string, bevel: number, light: Color3, dark: Color3)
 	--[=[
-		FRACTIONS, BECAUSE A BEVEL IS ONE PIXEL ON ANY WINDOW.
+		A FRACTION ALONG THE EDGE AND PIXELS ACROSS IT.
 
-		The four edges are positioned and sized in `Scale` units of a 1 x 1
-		box, which is the same rectangle set `Vgui.bevel` returns for a
-		normalised panel -- so the arithmetic is shared with the tests, and the
-		frames follow the parent when the window resizes. Reading
-		`AbsoluteSize` here instead would need a `GetPropertyChangedSignal`
-		callback to stay correct, and would make the widget unreachable from a
-		headless test.
+		`Vgui.edges` returns each edge as a `UDim2` pair, so the frames
+		follow the parent when the window resizes and stay one bevel thick.
+		Reading `AbsoluteSize` here instead would need a
+		`GetPropertyChangedSignal` callback to stay correct.
 	]=]
-	local edges = Vgui.bevel({ X = 0, Y = 0, W = 1, H = 1 }, bevel)
+	local edges = Vgui.edges(bevel)
 	local kindFor = {
 		top = { edges.top, light },
 		left = { edges.left, light },
@@ -170,8 +168,8 @@ local function drawBevel(parent: Instance, name: string, bevel: number, light: C
 	for kind, pair in kindFor do
 		local edge = Instance.new("Frame")
 		edge.Name = name .. "_" .. kind
-		edge.Position = UDim2.fromScale(pair[1].X, pair[1].Y)
-		edge.Size = UDim2.fromScale(pair[1].W, pair[1].H)
+		edge.Position = pair[1].Position
+		edge.Size = pair[1].Size
 		edge.BackgroundColor3 = pair[2]
 		edge.BorderSizePixel = 0
 		edge.ZIndex = 2
@@ -258,18 +256,27 @@ local function controlsPage(parent: Frame)
 	for _, row in CONTROLS do
 		table.insert(list, row)
 	end
+	--[=[
+		ONE COLUMN: A KEY, THEN WHAT IT DOES, TO THE END OF THE PAGE.
+
+		This was two columns 212 px apart on a page some 330 px wide. An
+		action of thirty characters ("FREE THE CURSOR, OR DUCK WITH IT")
+		ran under the next column's key, and the second column's actions ran
+		off the window. Fifteen rows of 15 px fit the page in one column,
+		and the key column is as wide as its longest key in the HUD face.
+	]=]
+	local keyWidth = HudLayout.textWidth(13, UiTheme.PageTextSize)
 	local y = 0
 	for index, row in list do
-		local column = (index - 1) % 2
-		local line = math.floor((index - 1) / 2)
-		local key = label(parent, "Key_" .. row[1], UDim2.fromOffset(column * 212, line * 15), UDim2.fromOffset(74, 14), UiTheme.PageTextSize, 0.05)
+		local top = (index - 1) * 15
+		local key = label(parent, "Key_" .. row[1], UDim2.fromOffset(0, top), UDim2.fromOffset(keyWidth, 14), UiTheme.PageTextSize, 0.05)
 		key.Font = UiTheme.font(UiTheme.HudFont)
 		key.TextColor3 = ORANGE
 		key.Text = row[1]
-		local action = label(parent, "Action_" .. row[1], UDim2.fromOffset(column * 212 + 76, line * 15), UDim2.fromOffset(130, 14), UiTheme.PageTextSize, 0.4)
+		local action = label(parent, "Action_" .. row[1], UDim2.fromOffset(keyWidth + 6, top), UDim2.new(1, -(keyWidth + 6), 0, 14), UiTheme.PageTextSize, 0.4)
 		action.Text = row[2]
 	end
-	y = math.ceil(#list / 2) * 15
+	y = #list * 15
 	local note = label(parent, "Note", UDim2.fromOffset(0, y + 8), UDim2.new(1, 0, 0, 14), UiTheme.FooterSize, 0.55)
 	note.Text = "SPEED IS IN CS 1.6 UNITS: 250 IS RUNNING SPEED, 400 IS A GOOD CHAIN."
 end
@@ -359,11 +366,14 @@ function GameMenu.new(): GameMenu
 	sheet.Name = "Sheet"
 	sheet.AnchorPoint = Vector2.new(0.5, 0.5)
 	sheet.Position = UDim2.fromScale(0.5, 0.5)
-	sheet.Size = UDim2.fromScale(UiTheme.MenuWidthFraction, UiTheme.MenuHeightFraction)
+	-- A fixed size on the design screen, like every window: the canvas
+	-- scales it with its type. As a fraction of the window it grew with the
+	-- monitor while the rows inside it did not.
+	sheet.Size = UDim2.fromOffset(UiTheme.MenuWidth, UiTheme.MenuHeight)
 	sheet.BackgroundColor3 = SHEET
 	sheet.BackgroundTransparency = 0
 	sheet.BorderSizePixel = 0
-	sheet.Parent = gui
+	sheet.Parent = UiRegistry.canvas(gui)
 
 	--[=[
 		THE BEVEL IS DRAWN ON THE SHEET, AND THE CONTENT IS INSET BY IT.

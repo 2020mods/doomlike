@@ -138,7 +138,9 @@ function Automap.new(getRootPart: () -> BasePart?, getYaw: () -> number): Automa
 	backdrop.BackgroundColor3 = UiTheme.color(UiTheme.Palette.HudPanel)
 	backdrop.BackgroundTransparency = UiTheme.Palette.HudPanelAlpha
 	backdrop.BorderSizePixel = 0
-	backdrop.Parent = gui
+	-- On the canvas, so the arrow, the caption and the map's own offsets are
+	-- all in the same design pixels.
+	backdrop.Parent = UiRegistry.canvas(gui)
 
 	local canvas = Instance.new("Frame")
 	canvas.Name = "VectorCanvas"
@@ -327,9 +329,17 @@ function Automap._render(self: InternalAutomap)
 	-- Roblox +yaw turns left (CCW); screen rotation +deg turns CW, so negate yaw.
 	self._arrowHolder.Rotation = -math.deg(yaw)
 
-	local absSize = self._canvas.AbsoluteSize
-	local centerX = absSize.X * 0.5
-	local centerY = absSize.Y * 0.5
+	--[=[
+		THE CENTRE IS HALF THE CANVAS, SAID AS A SCALE.
+
+		This read `AbsoluteSize` and added half of it to every offset. That
+		number is in window pixels and an offset is in design pixels, so on
+		a scaled canvas the map's centre would be somewhere other than the
+		arrow. `UDim2.new(0.5, x, 0.5, y)` is the same point with no size
+		read at all, and it follows a resize on its own.
+	]=]
+	local centerX = 0
+	local centerY = 0
 	local zoom = self._zoom
 
 	self:_ensureLinePool(#self._segments)
@@ -349,7 +359,7 @@ function Automap._render(self: InternalAutomap)
 			line.Visible = false
 		else
 			line.Visible = true
-			line.Position = UDim2.fromOffset((sx1 + sx2) * 0.5, (sy1 + sy2) * 0.5)
+			line.Position = UDim2.new(0.5, (sx1 + sx2) * 0.5, 0.5, (sy1 + sy2) * 0.5)
 			line.Size = UDim2.fromOffset(math.ceil(len), 2)
 			line.Rotation = math.deg(math.atan2(dy, dx))
 			line.BackgroundColor3 = seg.color

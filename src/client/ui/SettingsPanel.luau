@@ -30,6 +30,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local SettingsCore = require(ReplicatedStorage.Shared.settings.SettingsCore)
 local UiTheme = require(ReplicatedStorage.Shared.config.UiTheme)
+local Vgui = require(ReplicatedStorage.Shared.config.Vgui)
 local GameMode = require(ReplicatedStorage.Shared.core.GameMode)
 
 local UiRegistry = require(ReplicatedStorage.Shared.core.UiRegistry)
@@ -203,6 +204,7 @@ end
 ---@param parent Frame? draw inside this instead of on a page of its own
 function SettingsPanel.new(parent: Frame?): SettingsPanel
 	local playerGui, gui
+	local canvas: Frame? = nil
 	local backdrop: Frame? = nil
 	local box: Frame
 
@@ -226,6 +228,7 @@ function SettingsPanel.new(parent: Frame?): SettingsPanel
 		gui.DisplayOrder = 200
 		gui.Enabled = false
 		gui.Parent = playerGui
+		canvas = UiRegistry.canvas(gui)
 
 		box = Instance.new("Frame")
 		box.Name = "Box"
@@ -236,7 +239,7 @@ function SettingsPanel.new(parent: Frame?): SettingsPanel
 		box.BackgroundColor3 = SHEET
 		box.BackgroundTransparency = 0
 		box.BorderSizePixel = 0
-		box.Parent = gui :: any
+		box.Parent = canvas
 
 		--[=[
 			THE MODAL GETS THE SAME BEVEL AND TITLE BAR AS EVERY OTHER WINDOW.
@@ -250,18 +253,19 @@ function SettingsPanel.new(parent: Frame?): SettingsPanel
 			menu wear, in the same colour.
 		]=]
 		local bevelWidth = UiTheme.BevelWidth
+		local ring = Vgui.edges(bevelWidth)
 		for _, spec in
 			{
-				{ name = "BevelTop", pos = UDim2.fromScale(0, 0), size = UDim2.new(1, 0, 0, bevelWidth), colour = BEVEL_LIGHT },
-				{ name = "BevelLeft", pos = UDim2.fromScale(0, 0), size = UDim2.new(0, bevelWidth, 1, 0), colour = BEVEL_LIGHT },
-				{ name = "BevelBottom", pos = UDim2.fromScale(0, 1), size = UDim2.new(1, 0, 0, bevelWidth), colour = BEVEL_DARK },
-				{ name = "BevelRight", pos = UDim2.fromScale(1, 0), size = UDim2.new(0, bevelWidth, 1, 0), colour = BEVEL_DARK },
+				{ name = "BevelTop", edge = ring.top, colour = BEVEL_LIGHT },
+				{ name = "BevelLeft", edge = ring.left, colour = BEVEL_LIGHT },
+				{ name = "BevelBottom", edge = ring.bottom, colour = BEVEL_DARK },
+				{ name = "BevelRight", edge = ring.right, colour = BEVEL_DARK },
 			}
 		do
 			local line = Instance.new("Frame")
 			line.Name = spec.name
-			line.Position = spec.pos
-			line.Size = spec.size
+			line.Position = spec.edge.Position
+			line.Size = spec.edge.Size
 			line.BackgroundColor3 = spec.colour
 			line.BorderSizePixel = 0
 			line.Parent = box
@@ -290,14 +294,14 @@ function SettingsPanel.new(parent: Frame?): SettingsPanel
 	end
 
 	-- The modal's dimmed page. Embedded, the menu's own sheet is already there.
-	if not parent and gui then
+	if not parent and canvas then
 		backdrop = Instance.new("Frame")
 		backdrop.Name = "Backdrop"
 		backdrop.Size = UDim2.fromScale(1, 1)
 		backdrop.BackgroundColor3 = WASH
 		backdrop.BackgroundTransparency = 0.08
 		backdrop.BorderSizePixel = 0
-		backdrop.Parent = gui
+		backdrop.Parent = canvas
 	end
 
 	local padding = Instance.new("UIPadding")

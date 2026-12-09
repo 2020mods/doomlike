@@ -800,6 +800,48 @@ check(
 		"it is the single authority on whether a GUI already exists",
 	);
 
+	//[=[
+	// 3b. EVERY WIDGET BUILDS ON THE CANVAS, AND NONE ON ITS ScreenGui.
+	//
+	// The interface was sized in monitor pixels: the same 24 px number on a
+	// 640 px window and on a 2560 px one. `UiRegistry.canvas(gui)` is the
+	// frame that is scaled to the window; a frame parented to the ScreenGui
+	// itself is beside that frame, not inside it, and stays in pixels.
+	//
+	// The ClientBoot suite lays the built GUIs out and reports the same thing
+	// with the object's name. This is the reading that does not need a run:
+	// the file has to ask for a canvas, and no line may hand a child to `gui`.
+	//]=]
+	for (const file of uiFiles) {
+		const source = fs.readFileSync(path.join(uiDir, file), "utf8");
+		check(
+			/UiRegistry\.canvas\(\s*gui\s*\)/.test(source),
+			`${file} builds on UiRegistry.canvas`,
+			"without it the widget is in monitor pixels and does not follow the window",
+		);
+		const stray = source.split("\n").findIndex((line) => /\.Parent\s*=\s*gui\b/.test(line) && !/^\s*--/.test(line));
+		check(
+			stray === -1,
+			`${file} parents nothing to its ScreenGui`,
+			`line ${stray + 1} parents to gui; parent to the canvas so it scales`,
+		);
+	}
+	{
+		const registry = fs.readFileSync(path.join(SRC, "shared", "core", "UiRegistry.luau"), "utf8");
+		check(/Instance\.new\("UIScale"\)/.test(registry) && /function UiRegistry\.canvas/.test(registry),
+			"the canvas carries a UIScale", "that one object is what makes design pixels into window pixels");
+		check(/GetPropertyChangedSignal\("ViewportSize"\)/.test(registry) && /GetPropertyChangedSignal\("CurrentCamera"\)/.test(registry),
+			"and follows the window", "a factor computed once is right until the window is resized");
+		check(/Vgui\.scale\(/.test(registry) && /UiTheme\.BaseWidth/.test(registry),
+			"with the factor from Vgui.scale over the design screen", "a second formula here is a second answer");
+	}
+	for (const file of ["Menu.luau", "GameMenu.luau", "WeaponPanel.luau", "LeaderboardPanel.luau", "SettingsPanel.luau"]) {
+		const source = fs.readFileSync(path.join(uiDir, file), "utf8");
+		check(/Vgui\.edges\(/.test(source) && !/Vgui\.bevel\(\{\s*X = 0, Y = 0, W = 1, H = 1\s*\}/.test(source),
+			`${file} draws its bevel from Vgui.edges`,
+			"Vgui.bevel on a 1 x 1 panel, used as Scale, is one edge the size of the window and three of size zero");
+	}
+
 	// 4. The HUD must start hidden and be gated by the mode.
 	const hud = fs.readFileSync(path.join(uiDir, "DebugHudPanel.luau"), "utf8");
 	check(hud.includes("gui.Enabled = false"), "the debug HUD starts hidden", "it was born visible and drew over the menu");
@@ -992,7 +1034,9 @@ check(
 		check(/Instance\.new\("UIStroke"\)/.test(hud) && /ApplyStrokeMode/.test(hud),
 			"and every one of them has a shadow, which is what makes type read on the world",
 			"a fill was the first answer and it is not the reference's");
-		check(/Vgui\.corners\(/.test(hud), "and is placed from the shared corner arithmetic");
+		check(/HudLayout\.place\(/.test(hud) && /HudLayout\.Blocks/.test(hud) && /HudLayout\.Lines/.test(hud),
+			"and is placed from the shared HUD table",
+			"a readout with its own numbers is how the jump counter came to be drawn over the weapon list");
 		check(/Vgui\.crosshair\(/.test(hud),
 			"the crosshair is drawn, because the cursor is hidden and nothing else draws one");
 	}

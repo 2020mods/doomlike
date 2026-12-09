@@ -488,11 +488,26 @@ local function screenSection(): { string }
 	for _, child in gui:GetChildren() do
 		if child:IsA("ScreenGui") then
 			local enabled = child.Enabled
+			--[=[
+				WHERE THINGS ARE, AS THE ENGINE LAID THEM OUT.
+
+				The names alone said what exists. Whether the interface fits
+				the window is a question about rectangles, and the only
+				place those are real is here: the offline tests compute them
+				from a model of the engine's layout, and this is what the
+				model is checked against. `scale` is the factor on the GUI's
+				canvas (see `UiRegistry.canvas`); every object carries its
+				top-left corner and size in window pixels.
+			]=]
+			local scaler = child:FindFirstChildWhichIsA("UIScale", true)
 			lines[#lines + 1] = string.format(
-				"  %s : ScreenGui enabled=%s children=%d%s",
+				"  %s : ScreenGui enabled=%s children=%d size=%dx%d scale=%s%s",
 				child.Name,
 				tostring(enabled),
 				#child:GetChildren(),
+				child.AbsoluteSize.X,
+				child.AbsoluteSize.Y,
+				if scaler then string.format("%.3f", scaler.Scale) else "none",
 				attributeClause(child)
 			)
 			local shown = 0
@@ -500,7 +515,15 @@ local function screenSection(): { string }
 				if d:IsA("GuiObject") and d.Visible then
 					shown += 1
 					if shown <= 12 then
-						lines[#lines + 1] = string.format("      %s : %s", d.Name, d.ClassName)
+						lines[#lines + 1] = string.format(
+							"      %s : %s  at %d,%d  %dx%d",
+							d.Name,
+							d.ClassName,
+							d.AbsolutePosition.X,
+							d.AbsolutePosition.Y,
+							d.AbsoluteSize.X,
+							d.AbsoluteSize.Y
+						)
 					end
 				end
 			end

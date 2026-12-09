@@ -48,6 +48,10 @@
 
 local Players = game:GetService("Players")
 
+local Shared = game:GetService("ReplicatedStorage"):WaitForChild("Shared")
+local UiTheme = require(Shared:WaitForChild("config"):WaitForChild("UiTheme"))
+local Vgui = require(Shared:WaitForChild("config"):WaitForChild("Vgui"))
+
 local UiRegistry = {}
 
 --[=[
@@ -107,6 +111,110 @@ function UiRegistry.claim(name: string): (PlayerGui?, ScreenGui?)
 	gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 	gui.IgnoreGuiInset = true
 	return playerGui, gui
+end
+
+--[=[
+	THE CANVAS: A 640 x 480 SCREEN STRETCHED OVER THE WINDOW.
+
+	THE FAILURE THIS EXISTS TO PREVENT.
+
+	Every widget sized itself in pixels of the monitor. A 24 px number is a
+	headline in a 640 px Studio viewport and a footnote on a 2560 px
+	monitor; a window that was 54 % of the screen grew with the monitor
+	while the type inside it did not. The interface looked right on exactly
+	one window size, and nobody could say which.
+
+	HOW IT WORKS.
+
+	`canvas(gui)` puts one Frame under the ScreenGui and a `UIScale` under
+	the Frame. The scale is the factor from `Vgui.scale`; the Frame's size
+	is the window divided by that factor, so after scaling it covers the
+	window exactly. Everything a widget parents to the Frame is laid out on
+	a screen that is at least 640 x 480 design pixels and is then enlarged
+	as a whole: positions, sizes, text and strokes together.
+
+	A widget therefore parents to the canvas and never to its ScreenGui. A
+	frame parented to the ScreenGui is in monitor pixels and does not scale.
+
+	ONE FACTOR FOR EVERY GUI.
+
+	The factor comes from the camera's `ViewportSize`, not from each GUI's
+	own size, so a GUI that respects the top-bar inset is scaled by the
+	same number as one that ignores it. All canvases follow one connection
+	to the camera, and that connection follows `CurrentCamera`.
+]=]
+local canvases: { [Frame]: UIScale } = {}
+local watching = false
+local cameraConnection: RBXScriptConnection? = nil
+
+--- The factor every canvas is scaled by at this moment.
+---@return number
+function UiRegistry.scale(): number
+	local camera = workspace.CurrentCamera
+	if not camera then
+		return 1
+	end
+	local size = camera.ViewportSize
+	return Vgui.scale(size.X, size.Y, UiTheme.BaseWidth, UiTheme.BaseHeight)
+end
+
+local function fit(root: Frame, scaler: UIScale, factor: number)
+	scaler.Scale = factor
+	root.Size = UDim2.fromScale(1 / factor, 1 / factor)
+end
+
+local function refit()
+	local factor = UiRegistry.scale()
+	for root, scaler in canvases do
+		fit(root, scaler, factor)
+	end
+end
+
+local function watch()
+	if watching then
+		return
+	end
+	watching = true
+
+	local function follow()
+		if cameraConnection then
+			cameraConnection:Disconnect()
+			cameraConnection = nil
+		end
+		local camera = workspace.CurrentCamera
+		if camera then
+			cameraConnection = camera:GetPropertyChangedSignal("ViewportSize"):Connect(refit)
+		end
+		refit()
+	end
+
+	workspace:GetPropertyChangedSignal("CurrentCamera"):Connect(follow)
+	follow()
+end
+
+--- The Frame a widget builds on: design pixels in, window pixels out.
+---@param gui ScreenGui
+---@return Frame
+function UiRegistry.canvas(gui: ScreenGui): Frame
+	local root = Instance.new("Frame")
+	root.Name = "Canvas"
+	root.BackgroundTransparency = 1
+	root.BorderSizePixel = 0
+
+	local scaler = Instance.new("UIScale")
+	scaler.Name = "Scale"
+	scaler.Parent = root
+
+	canvases[root] = scaler
+	root.Destroying:Connect(function()
+		canvases[root] = nil
+	end)
+
+	fit(root, scaler, UiRegistry.scale())
+	watch()
+
+	root.Parent = gui
+	return root
 end
 
 --[=[

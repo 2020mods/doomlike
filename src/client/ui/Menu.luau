@@ -166,19 +166,19 @@ MainMenu.__index = MainMenu
 ]=]
 ---@param parent Instance
 local function drawBevel(parent: Instance)
-	local edges = Vgui.bevel({ X = 0, Y = 0, W = 1, H = 1 }, UiTheme.BevelWidth)
+	local edges = Vgui.edges(UiTheme.BevelWidth)
 	for _, spec in
 		{
-			{ name = "BevelTop", rect = edges.top, colour = BEVEL_LIGHT },
-			{ name = "BevelLeft", rect = edges.left, colour = BEVEL_LIGHT },
-			{ name = "BevelBottom", rect = edges.bottom, colour = BEVEL_DARK },
-			{ name = "BevelRight", rect = edges.right, colour = BEVEL_DARK },
+			{ name = "BevelTop", edge = edges.top, colour = BEVEL_LIGHT },
+			{ name = "BevelLeft", edge = edges.left, colour = BEVEL_LIGHT },
+			{ name = "BevelBottom", edge = edges.bottom, colour = BEVEL_DARK },
+			{ name = "BevelRight", edge = edges.right, colour = BEVEL_DARK },
 		}
 	do
 		local line = Instance.new("Frame")
 		line.Name = spec.name
-		line.Position = UDim2.fromScale(spec.rect.X, spec.rect.Y)
-		line.Size = UDim2.fromScale(spec.rect.W, spec.rect.H)
+		line.Position = spec.edge.Position
+		line.Size = spec.edge.Size
 		line.BackgroundColor3 = spec.colour
 		line.BorderSizePixel = 0
 		line.ZIndex = 2
@@ -424,7 +424,7 @@ function MainMenu.new(): MainMenu
 	window.BackgroundTransparency = 0
 	window.BorderSizePixel = 0
 	window.ZIndex = 1
-	window.Parent = gui
+	window.Parent = UiRegistry.canvas(gui)
 
 	drawBevel(window)
 

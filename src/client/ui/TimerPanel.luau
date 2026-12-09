@@ -43,6 +43,7 @@ local RunService = game:GetService("RunService")
 local Shared = game:GetService("ReplicatedStorage"):WaitForChild("Shared")
 local UiRegistry = require(Shared:WaitForChild("core"):WaitForChild("UiRegistry"))
 local UiTheme = require(Shared:WaitForChild("config"):WaitForChild("UiTheme"))
+local HudLayout = require(Shared:WaitForChild("config"):WaitForChild("HudLayout"))
 
 export type Timer = {
 	SetVisible: (self: Timer, visible: boolean) -> (),
@@ -101,6 +102,25 @@ function TimerPanel.new(): Timer
 	gui.Enabled = false
 
 	--[=[
+		ONE BOX AT THE TOP CENTRE, FROM THE SHARED LAYOUT.
+
+		The total, the bar and the splits are rows of a single box whose
+		place and size are `HudLayout.Blocks.Clock`. The total used to be a
+		label the full width of the screen and the splits one that was 40 px
+		tall whatever it held, so what the clock covered was whatever its
+		text happened to reach.
+	]=]
+	local canvas = UiRegistry.canvas(gui)
+	local rows = HudLayout.Lines.Clock
+	local clock = Instance.new("Frame")
+	clock.Name = "Clock"
+	clock.BackgroundTransparency = 1
+	clock.BorderSizePixel = 0
+	clock.ZIndex = 4
+	HudLayout.place(clock, HudLayout.Blocks.Clock)
+	clock.Parent = canvas
+
+	--[=[
 		THE CLOCK IS TYPE OVER THE WORLD, NOT A PANEL.
 
 		The reference's round timer has no fill behind it: it is ochre digits at
@@ -110,18 +130,17 @@ function TimerPanel.new(): Timer
 	]=]
 	local total = Instance.new("TextLabel")
 	total.Name = "Total"
-	total.AnchorPoint = Vector2.new(0.5, 0)
-	total.Position = UDim2.new(0.5, 0, 0, UiTheme.HudMargin - 4)
-	total.Size = UDim2.new(1, 0, 0, UiTheme.HudTimerSize + 4)
+	total.Position = UDim2.fromOffset(0, rows.Total.Y)
+	total.Size = UDim2.new(1, 0, 0, rows.Total.H)
 	total.BackgroundTransparency = 1
 	total.Font = UiTheme.font(UiTheme.HudFont)
-	total.TextSize = UiTheme.HudTimerSize
+	total.TextSize = rows.Total.Size
 	total.TextColor3 = COLORS.text
 	total.TextXAlignment = Enum.TextXAlignment.Center
 	total.TextYAlignment = Enum.TextYAlignment.Top
 	total.Text = "00:00.00"
 	total.ZIndex = 5
-	total.Parent = gui
+	total.Parent = clock
 
 	-- The same one-pixel shadow every HUD number has: the clock sits over the
 	-- brightest part of most skies, which is where a shadow is load-bearing.
@@ -141,17 +160,15 @@ function TimerPanel.new(): Timer
 		slider: a `Frame` whose `Size.X.Scale` is set is the cheapest thing that
 		can show a ratio, and it cannot be interacted with by accident.
 	]=]
-	local barWidth = 150
 	local track = Instance.new("Frame")
 	track.Name = "Track"
-	track.AnchorPoint = Vector2.new(0.5, 0)
-	track.Position = UDim2.new(0.5, 0, 0, UiTheme.HudMargin + UiTheme.HudTimerSize + 1)
-	track.Size = UDim2.fromOffset(barWidth, 3)
+	track.Position = UDim2.fromOffset(0, rows.Track.Y)
+	track.Size = UDim2.new(1, 0, 0, rows.Track.H)
 	track.BackgroundColor3 = EDGE
 	track.BackgroundTransparency = 0.55
 	track.BorderSizePixel = 0
 	track.ZIndex = 4
-	track.Parent = gui
+	track.Parent = clock
 
 	local fill = Instance.new("Frame")
 	fill.Name = "Progress"
@@ -171,24 +188,25 @@ function TimerPanel.new(): Timer
 	]=]
 	local splits = Instance.new("TextLabel")
 	splits.Name = "Splits"
-	splits.AnchorPoint = Vector2.new(0.5, 0)
-	splits.Position = UDim2.new(0.5, 0, 0, UiTheme.HudMargin + UiTheme.HudTimerSize + 8)
-	splits.Size = UDim2.new(1, -12, 0, 40)
+	splits.Position = UDim2.fromOffset(0, rows.Splits.Y)
+	splits.Size = UDim2.new(1, 0, 0, rows.Splits.H)
 	splits.BackgroundTransparency = 1
 	splits.Font = UiTheme.font(UiTheme.HudFont)
-	splits.TextSize = UiTheme.HudLabelSize + 1
+	splits.TextSize = rows.Splits.Size
 	splits.TextColor3 = COLORS.dim
 	splits.TextTransparency = 0.35
 	splits.Text = ""
 	splits.TextXAlignment = Enum.TextXAlignment.Center
 	splits.TextYAlignment = Enum.TextYAlignment.Top
 	splits.ZIndex = 5
-	splits.Parent = gui
+	splits.Parent = clock
 	local splitStroke = Instance.new("UIStroke")
 	splitStroke.Name = "Shadow"
 	splitStroke.Color = Color3.fromRGB(0, 0, 0)
-	splitStroke.Thickness = 1.5
-	splitStroke.Transparency = 0.3
+	-- One pixel under 12 px type: the 1.5 the total carries fills the
+	-- counters of letters this small.
+	splitStroke.Thickness = 1
+	splitStroke.Transparency = 0.4
 	splitStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Contextual
 	splitStroke.Parent = splits
 
@@ -251,8 +269,18 @@ function TimerPanel.SetProgress(self: InternalTimer, fraction: number)
 	self._progress.Size = UDim2.fromScale(math.clamp(fraction, 0, 1), 1)
 end
 
+--[=[
+	THE NEWEST SPLITS, AND NO MORE THAN THE BOX HAS ROWS FOR.
+
+	The run adds a line every time a zone is entered, and a player who laps
+	two zones adds one every few seconds. All of them were drawn, one under
+	another, down the middle of the screen. The rows that fit are the last
+	`HudLayout.SPLIT_ROWS`; each keeps its own number, so the list reads
+	"7. 8. 9. 10." and says by itself that there were six before.
+]=]
 function TimerPanel.SetSplits(self: InternalTimer, lines: { string })
-	self._splits.Text = table.concat(lines, "\n")
+	local first = math.max(1, #lines - HudLayout.SPLIT_ROWS + 1)
+	self._splits.Text = table.concat(lines, "\n", first, #lines)
 end
 
 --- Draw attention to the total for one second. Used on the finish.

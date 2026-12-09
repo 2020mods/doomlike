@@ -4,9 +4,10 @@
 
 	THE RUN HUD, IN THE GOLDSRC GRAMMAR.
 
+	    (note)
 	    SPEED  497                       JUMPS   12
-	    PEAK   512                       GAIN   +23
-	                                     CHAIN   x4
+	    PEAK   512.3                      GAIN  +23
+	    RANKED                           CHAIN   x4
 
 	    [bottom-left, ochre numbers]     [bottom-right, ochre numbers]
 
@@ -37,8 +38,10 @@
 
 	WHY IT DOES NOT MOVE.
 
-	Every readout is anchored to a corner and positioned through `Vgui.corners`,
-	so a window resize moves it, not a frame. Nothing here reacts to the value
+	Every readout is anchored to a corner and placed from `HudLayout`, the
+	one table that knows where the other HUD boxes are, on the canvas
+	`UiRegistry.canvas` scales to the window. So a window resize moves and
+	resizes it, not a frame. Nothing here reacts to the value
 	it draws -- a readout that grows with its number moves the player's eye
 	every frame, which in a bhop game is every frame.
 
@@ -50,6 +53,7 @@ local Shared = game:GetService("ReplicatedStorage"):WaitForChild("Shared")
 local UiRegistry = require(Shared:WaitForChild("core"):WaitForChild("UiRegistry"))
 local UiTheme = require(Shared:WaitForChild("config"):WaitForChild("UiTheme"))
 local Vgui = require(Shared:WaitForChild("config"):WaitForChild("Vgui"))
+local HudLayout = require(Shared:WaitForChild("config"):WaitForChild("HudLayout"))
 local Speedometer = require(Shared:WaitForChild("maps"):WaitForChild("Speedometer"))
 
 export type RunHudPanel = {
@@ -72,6 +76,7 @@ type Internal = RunHudPanel & {
 	_jumps: TextLabel,
 	_gain: TextLabel,
 	_chain: TextLabel,
+	_chainCaption: TextLabel,
 	_note: TextLabel,
 	_rank: TextLabel,
 	_crossOrigin: Frame,
@@ -91,11 +96,13 @@ RunHudPanel.__index = RunHudPanel
 	GoldSrc draws its HUD sprites additively, so a glyph's dark pixels are
 	transparent and its bright pixels add to whatever is behind them. The net
 	effect on screen is bright ochre over a darkened neighbourhood -- which is
-	what a one-pixel black shadow reproduces, and why the numbers in the
-	reference have a crisp edge even over a white wall.
+	what a thin black shadow reproduces, and why the numbers in the reference
+	have a crisp edge even over a white wall.
 
-	`UIStroke` with `Contextual`/`Border` at 1.5 px is that shadow, drawn behind
-	the glyphs rather than offset copies of them.
+	`UIStroke` with `Contextual` is that shadow, drawn behind the glyphs. Its
+	thickness follows the type: 1.5 px under a 24 px number, 1 px under an
+	11 px caption. The same 1.5 px under both filled the counters of the
+	small letters and turned `PEAK` and `RANKED` into blots.
 ]=]
 local ORANGE = UiTheme.color(UiTheme.Palette.HudOrange)
 local WHITE = UiTheme.color(UiTheme.Palette.InkBright)
@@ -107,86 +114,109 @@ local MONO = UiTheme.font(UiTheme.HudFont)
 
 --- A shadow for a HUD label. Every number on this screen has one.
 ---@param parent Instance
-local function shadow(parent: Instance)
+---@param size number the text size the shadow sits under
+local function shadow(parent: Instance, size: number)
 	local stroke = Instance.new("UIStroke")
 	stroke.Name = "Shadow"
 	stroke.Color = SHADOW
-	stroke.Thickness = 1.5
-	stroke.Transparency = 0.25
+	stroke.Thickness = if size >= UiTheme.HudBigValueSize then 1.5 else 1
+	stroke.Transparency = if size >= UiTheme.HudBigValueSize then 0.25 else 0.4
 	stroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Contextual
 	stroke.Parent = parent
 end
 
---[=[
-	A HUD READOUT: A SMALL LABEL AND A BIG NUMBER, IN ONE ANCHORED COLUMN.
-
-	The label is 11 px of `Ink`, the number 24 px of `HudOrange`. Both are laid
-	out from `Vgui.corners`, so the readout is positioned from the screen edge
-	and not from any other widget's height.
-]=]
+--- One piece of HUD type: a transparent label at a fixed place in its box.
 ---@param parent Instance
 ---@param name string
----@param corner { Anchor: Vector2, Position: UDim2 }
+---@param x number
 ---@param width number
----@param align Enum.TextXAlignment
----@return Frame
-local function readout(parent: Instance, name: string, corner: { Anchor: Vector2, Position: UDim2 }, width: number, align: Enum.TextXAlignment): Frame
-	local frame = Instance.new("Frame")
-	frame.Name = name
-	frame.AnchorPoint = corner.Anchor
-	frame.Position = corner.Position
-	frame.Size = UDim2.fromOffset(width, UiTheme.HudBigValueSize + UiTheme.HudLabelSize + 6)
-	frame.BackgroundTransparency = 1
-	frame.ZIndex = 4
-	frame.Parent = parent
-
-	-- The unit sits to the right of the number, on its baseline: appending it
-	-- to the number would make the number's own width change as it grows.
-	local unit = Instance.new("TextLabel")
-	unit.Name = "Unit"
-	unit.AnchorPoint = Vector2.new(0, 1)
-	unit.Position = UDim2.new(0, 0, 1, -4)
-	unit.Size = UDim2.fromOffset(width, UiTheme.HudLabelSize + 2)
-	unit.BackgroundTransparency = 1
-	unit.Font = MONO
-	unit.TextSize = UiTheme.HudLabelSize
-	unit.TextColor3 = WHITE
-	unit.TextTransparency = 0.45
-	unit.TextXAlignment = align
-	unit.TextYAlignment = Enum.TextYAlignment.Bottom
-	unit.Text = ""
-	unit.ZIndex = 5
-	unit.Parent = frame
-	shadow(unit)
-
-	return frame
-end
-
---- A line of the readout: `LABEL    VALUE`, both monospace, the value in ochre.
----@param parent Instance
----@param name string
----@param y number
----@param width number
+---@param row HudLayout.Line
 ---@param size number
 ---@param colour Color3
 ---@param align Enum.TextXAlignment
 ---@return TextLabel
-local function line(parent: Instance, name: string, y: number, width: number, size: number, colour: Color3, align: Enum.TextXAlignment): TextLabel
-	local text = Instance.new("TextLabel")
-	text.Name = name
-	text.Position = UDim2.fromOffset(0, y)
-	text.Size = UDim2.fromOffset(width, size + 4)
-	text.BackgroundTransparency = 1
-	text.Font = MONO
-	text.TextSize = size
-	text.TextColor3 = colour
-	text.TextXAlignment = align
-	text.TextYAlignment = Enum.TextYAlignment.Top
-	text.Text = ""
-	text.ZIndex = 5
-	shadow(text)
-	text.Parent = parent
-	return text
+local function readout(
+	parent: Instance,
+	name: string,
+	x: number,
+	width: number,
+	row: HudLayout.Line,
+	size: number,
+	colour: Color3,
+	align: Enum.TextXAlignment
+): TextLabel
+	local label = Instance.new("TextLabel")
+	label.Name = name
+	label.Position = UDim2.fromOffset(x, row.Y)
+	label.Size = UDim2.fromOffset(width, row.H)
+	label.BackgroundTransparency = 1
+	label.Font = MONO
+	label.TextSize = size
+	label.TextColor3 = colour
+	label.TextXAlignment = align
+	label.TextYAlignment = Enum.TextYAlignment.Bottom
+	label.Text = ""
+	label.ZIndex = 5
+	shadow(label, size)
+	label.Parent = parent
+	return label
+end
+
+--[=[
+	A CAPTION: THE SMALL WORD BESIDE A NUMBER.
+
+	`SPEED` in the label size and dimmed, the number at its own size in
+	ochre. The header of this file always said that was the relationship;
+	the code drew the word and the number as one 24 px string, so the widest
+	thing on the HUD was the word "SPEED".
+
+	Both sit on the bottom of the same row. A big glyph's baseline is higher
+	above the bottom of its line than a small one's, so the caption is
+	lifted by the difference to share it.
+]=]
+---@param parent Instance
+---@param name string
+---@param x number
+---@param width number
+---@param row HudLayout.Line
+---@param word string
+---@param align Enum.TextXAlignment
+---@return TextLabel
+local function caption(
+	parent: Instance,
+	name: string,
+	x: number,
+	width: number,
+	row: HudLayout.Line,
+	word: string,
+	align: Enum.TextXAlignment
+): TextLabel
+	local label = readout(parent, name, x, width, row, UiTheme.HudLabelSize, WHITE, align)
+	-- As tall as its own type and resting on the row's bottom less the lift,
+	-- so it stays inside the row whatever the row's height.
+	local height = UiTheme.HudLabelSize + 2
+	local lift = math.floor((row.Size - UiTheme.HudLabelSize) * 0.2 + 0.5)
+	label.Size = UDim2.fromOffset(width, height)
+	label.Position = UDim2.fromOffset(x, row.Y + row.H - height - lift)
+	label.TextTransparency = 0.35
+	label.Text = word
+	return label
+end
+
+--- A transparent box at its place in `HudLayout`.
+---@param parent Instance
+---@param name string
+---@param box HudLayout.Block
+---@return Frame
+local function boxAt(parent: Instance, name: string, box: HudLayout.Block): Frame
+	local frame = Instance.new("Frame")
+	frame.Name = name
+	frame.BackgroundTransparency = 1
+	frame.BorderSizePixel = 0
+	frame.ZIndex = 4
+	HudLayout.place(frame, box)
+	frame.Parent = parent
+	return frame
 end
 
 function RunHudPanel.new(): RunHudPanel
@@ -198,73 +228,66 @@ function RunHudPanel.new(): RunHudPanel
 	gui.IgnoreGuiInset = true
 	gui.Enabled = false
 
-	local place = Vgui.corners(UiTheme.HudMargin)
+	local canvas = UiRegistry.canvas(gui)
+	local blocks = HudLayout.Blocks
+	local CAPTION = HudLayout.CAPTION_WIDTH
+	local LEFT = Enum.TextXAlignment.Left
+	local RIGHT = Enum.TextXAlignment.Right
 
 	--[=[
 		THE LEFT READOUT: SPEED, THEN THE RUN'S OWN NUMBERS.
 
-		Left-aligned against the screen edge, and the big number is the only
-		thing in the group at `HudBigValueSize`.
+		Captions in a column on the left, values in a column beside it, and
+		the big number is the only thing in the group at `HudBigValueSize`.
+		The note above and the rank below belong to the same box, so the box
+		is what the layout reserves and nothing of it can leave the screen.
 	]=]
-	local LEFT_WIDTH = 176
-	local left = readout(gui, "Left", place.bottomLeft, LEFT_WIDTH, Enum.TextXAlignment.Left)
+	local left = boxAt(canvas, "Speed", blocks.Speed)
+	local leftRows = HudLayout.Lines.Speed
+	local leftValues = blocks.Speed.W - CAPTION
 
-	local speed = line(left, "Speed", 0, LEFT_WIDTH, UiTheme.HudBigValueSize, ORANGE, Enum.TextXAlignment.Left)
-	local peak = line(left, "Peak", UiTheme.HudBigValueSize + 3, LEFT_WIDTH, UiTheme.HudValueSize, WHITE, Enum.TextXAlignment.Left)
+	caption(left, "SpeedCaption", 0, CAPTION, leftRows.Speed, "SPEED", LEFT)
+	local speed = readout(left, "Speed", CAPTION, leftValues, leftRows.Speed, UiTheme.HudBigValueSize, ORANGE, LEFT)
+	caption(left, "PeakCaption", 0, CAPTION, leftRows.Peak, "PEAK", LEFT)
+	local peak = readout(left, "Peak", CAPTION, leftValues, leftRows.Peak, UiTheme.HudValueSize, WHITE, LEFT)
 	peak.TextTransparency = 0.25
+
+	--[=[
+		THE RUN'S MESSAGE LINE, ABOVE THE SPEED.
+
+		Respawns and stage clears say one thing and get out of the way. It
+		lives on the left because the left is where the player already
+		looks.
+	]=]
+	local note = readout(left, "Note", 0, blocks.Speed.W, leftRows.Note, UiTheme.HudLabelSize, WHITE, LEFT)
+	note.TextTransparency = 0.15
+
+	--- Whether the run still counts. Under the peak, where it is read once.
+	local rank = readout(left, "Rank", 0, blocks.Speed.W, leftRows.Rank, UiTheme.HudLabelSize, WHITE, LEFT)
+	rank.TextTransparency = 0.5
 
 	--[=[
 		THE RIGHT READOUT: JUMPS, GAIN, CHAIN.
 
-		Right-aligned, because it is anchored to the right edge and a column of
-		numbers that starts at a fixed offset from the edge would leave a gap
-		that changes width with the digits. Three rows of the same height, and
-		the chain only appears once there is one -- "x0" is a number that is
-		wrong the moment it is drawn.
+		Right-aligned, because it is anchored to the right edge: the values
+		end on the margin and their captions end where the value column
+		begins, so neither moves when a number gains a digit. The chain only
+		appears once there is one -- "x0" is a number that is wrong the
+		moment it is drawn -- and its caption appears with it.
 	]=]
-	local RIGHT_WIDTH = 150
-	local right = readout(gui, "Right", place.bottomRight, RIGHT_WIDTH, Enum.TextXAlignment.Right)
+	local right = boxAt(canvas, "Jumps", blocks.Jumps)
+	local rightRows = HudLayout.Lines.Jumps
+	local VALUES = HudLayout.VALUE_WIDTH
+	local valueX = blocks.Jumps.W - VALUES
+	local captionWidth = valueX - 6
 
-	local jumps = line(right, "Jumps", 0, RIGHT_WIDTH, UiTheme.HudBigValueSize, ORANGE, Enum.TextXAlignment.Right)
-	local gain = line(right, "Gain", UiTheme.HudBigValueSize + 3, RIGHT_WIDTH, UiTheme.HudValueSize, WHITE, Enum.TextXAlignment.Right)
+	caption(right, "JumpsCaption", 0, captionWidth, rightRows.Jumps, "JUMPS", RIGHT)
+	local jumps = readout(right, "Jumps", valueX, VALUES, rightRows.Jumps, UiTheme.HudBigValueSize, ORANGE, RIGHT)
+	caption(right, "GainCaption", 0, captionWidth, rightRows.Gain, "GAIN", RIGHT)
+	local gain = readout(right, "Gain", valueX, VALUES, rightRows.Gain, UiTheme.HudValueSize, WHITE, RIGHT)
 	gain.TextTransparency = 0.25
-	local chain = line(right, "Chain", UiTheme.HudBigValueSize + 3 + UiTheme.HudValueSize + 3, RIGHT_WIDTH, UiTheme.HudValueSize, ORANGE, Enum.TextXAlignment.Right)
-
-	-- The note sits above the left readout and fades on its own clock: the run
-	-- can be finished, and a finished run has no clock to hang a message on.
-	local note = Instance.new("TextLabel")
-	note.Name = "Note"
-	note.AnchorPoint = Vector2.new(0, 1)
-	note.Position = UDim2.new(0, UiTheme.HudMargin, 1, -(UiTheme.HudMargin + UiTheme.HudBigValueSize + UiTheme.HudLabelSize + 18))
-	note.Size = UDim2.fromOffset(LEFT_WIDTH + 120, UiTheme.HudLabelSize + 4)
-	note.BackgroundTransparency = 1
-	note.Font = MONO
-	note.TextSize = UiTheme.HudLabelSize
-	note.TextColor3 = WHITE
-	note.TextTransparency = 0.15
-	note.TextXAlignment = Enum.TextXAlignment.Left
-	note.TextYAlignment = Enum.TextYAlignment.Bottom
-	note.Text = ""
-	note.ZIndex = 5
-	shadow(note)
-	note.Parent = gui
-
-	-- The rank line sits under the speed number, outside the readout: it is a
-	-- comment on the run, not a measurement of it.
-	local rank = Instance.new("TextLabel")
-	rank.Name = "Rank"
-	rank.AnchorPoint = Vector2.new(0, 0)
-	rank.Position = UDim2.new(0, UiTheme.HudMargin, 1, -UiTheme.HudMargin + 2)
-	rank.Size = UDim2.fromOffset(LEFT_WIDTH + 80, UiTheme.HudLabelSize + 3)
-	rank.BackgroundTransparency = 1
-	rank.Font = MONO
-	rank.TextSize = UiTheme.HudLabelSize
-	rank.TextColor3 = WHITE
-	rank.TextTransparency = 0.5
-	rank.TextXAlignment = Enum.TextXAlignment.Left
-	rank.ZIndex = 5
-	shadow(rank)
-	rank.Parent = gui
+	local chainCaption = caption(right, "ChainCaption", 0, captionWidth, rightRows.Chain, "", RIGHT)
+	local chain = readout(right, "Chain", valueX, VALUES, rightRows.Chain, UiTheme.HudValueSize, ORANGE, RIGHT)
 
 	--[=[
 		THE CROSSHAIR, BECAUSE THE CURSOR IS HIDDEN AND THERE IS NO OTHER ONE.
@@ -275,19 +298,14 @@ function RunHudPanel.new(): RunHudPanel
 		the piece of the reference that cannot be left out without removing
 		the ability to play.
 
-		Four frames, positioned from `Vgui.crosshair`, and the gap grows with
-		speed. GoldSrc's own crosshair is a thin green cross with a gap; this
-		one is the HUD's white, because the interface has one palette.
+		Four frames, positioned from `Vgui.crosshair` around the centre of a
+		box that covers their whole reach, and the gap grows with speed.
+		GoldSrc's own crosshair is a thin green cross with a gap; this one is
+		the HUD's white, because the interface has one palette.
 	]=]
 	local cross: { Frame } = {}
-	local crossOrigin = Instance.new("Frame")
-	crossOrigin.Name = "Crosshair"
-	crossOrigin.AnchorPoint = Vector2.new(0.5, 0.5)
-	crossOrigin.Position = UDim2.fromScale(0.5, 0.5)
-	crossOrigin.Size = UDim2.fromOffset(2, 2)
-	crossOrigin.BackgroundTransparency = 1
+	local crossOrigin = boxAt(canvas, "Crosshair", blocks.Crosshair)
 	crossOrigin.ZIndex = 6
-	crossOrigin.Parent = gui
 
 	for index, arm in { "up", "down", "left", "right" } do
 		local bar = Instance.new("Frame")
@@ -307,6 +325,7 @@ function RunHudPanel.new(): RunHudPanel
 		_jumps = jumps,
 		_gain = gain,
 		_chain = chain,
+		_chainCaption = chainCaption,
 		_note = note,
 		_rank = rank,
 		_crossOrigin = crossOrigin,
@@ -340,23 +359,29 @@ function RunHudPanel.Set(self: Internal, reading: Speedometer.Reading)
 		white. The jump count is never coloured: it is a count, not a
 		measurement.
 	]=]
-	self._speed.Text = string.format("SPEED  %s", Speedometer.format(reading.Speed))
+	self._speed.Text = Speedometer.format(reading.Speed)
 	self._speed.TextColor3 = if Speedometer.band(reading.Speed) == "fast" then WHITE else ORANGE
-	self._speed.TextSize = UiTheme.HudBigValueSize
 
-	self._peak.Text = string.format("PEAK   %s", Speedometer.formatPrecise(reading.Peak))
-	self._jumps.Text = string.format("JUMPS  %d", reading.Jumps)
-	self._gain.Text = string.format("GAIN   %s", Speedometer.formatGain(reading.LastJumpGain))
+	self._peak.Text = Speedometer.formatPrecise(reading.Peak)
+	self._jumps.Text = string.format("%d", reading.Jumps)
+	self._gain.Text = Speedometer.formatGain(reading.LastJumpGain)
 	self._gain.TextColor3 = if reading.LastJumpGain < 0 then ALERT elseif reading.LastJumpGain > 0 then GAIN else WHITE
 
 	if reading.Chain >= 2 then
-		self._chain.Text = string.format("CHAIN  x%d", reading.Chain)
+		self._chain.Text = string.format("x%d", reading.Chain)
+		self._chainCaption.Text = "CHAIN"
 	else
 		self._chain.Text = ""
+		self._chainCaption.Text = ""
 	end
 
 	self:_spread(reading.Speed)
 end
+
+-- An arm's length, and the widest gap that keeps the arm inside the box the
+-- layout reserves for the crosshair.
+local CROSS_LENGTH = 5
+local CROSS_SPREAD = HudLayout.CROSSHAIR_REACH - CROSS_LENGTH - 1
 
 --[=[
 	THE CROSSHAIR OPENS WITH SPEED, AND ONLY WHEN THE NUMBER CHANGES.
@@ -368,18 +393,19 @@ end
 ]=]
 ---@param speed number engine units per second
 function RunHudPanel._spread(self: Internal, speed: number)
-	local spread = math.floor(math.clamp(speed / 90, 2, 10))
+	local spread = math.floor(math.clamp(speed / 90, 2, CROSS_SPREAD))
 	if spread == self._lastSpread then
 		return
 	end
 	self._lastSpread = spread
 
-	local cross = Vgui.crosshair(spread, 5, 2)
+	-- The widest spread plus the arm's length is `HudLayout.CROSSHAIR_REACH`.
+	local cross = Vgui.crosshair(spread, CROSS_LENGTH, 2)
 	local arms = { cross.up, cross.down, cross.left, cross.right }
 	for index, rect in arms do
 		local bar = self._cross[index]
 		if bar then
-			bar.Position = UDim2.fromOffset(rect.X, rect.Y)
+			bar.Position = UDim2.new(0.5, rect.X, 0.5, rect.Y)
 			bar.Size = UDim2.fromOffset(math.max(1, rect.W), math.max(1, rect.H))
 		end
 	end
