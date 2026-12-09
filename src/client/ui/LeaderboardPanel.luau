@@ -193,18 +193,18 @@ function LeaderboardPanel.new(isBlocked: (() -> boolean)?, ownRun: (() -> { [str
 	title.Text = "PLAYERS"
 	title.Parent = sheet
 
-	local table = Instance.new("Frame")
-	table.Name = "Table"
-	table.Position = UDim2.new(0.08, 0, 0, 168)
-	table.Size = UDim2.new(0.84, 0, 1, -320)
-	table.BackgroundTransparency = 1
-	table.Parent = sheet
+	local grid = Instance.new("Frame")
+	grid.Name = "Table"
+	grid.Position = UDim2.new(0.08, 0, 0, 168)
+	grid.Size = UDim2.new(0.84, 0, 1, -320)
+	grid.BackgroundTransparency = 1
+	grid.Parent = sheet
 
 	local header = Instance.new("Frame")
 	header.Name = "Header"
 	header.Size = UDim2.new(1, 0, 0, 30)
 	header.BackgroundTransparency = 1
-	header.Parent = table
+	header.Parent = grid
 	for _, column in COLUMNS do
 		local label = cell(header, column.x, column.w, column.align, 0, 30, 15, 0.35)
 		label.Name = column.key
@@ -218,7 +218,7 @@ function LeaderboardPanel.new(isBlocked: (() -> boolean)?, ownRun: (() -> { [str
 	rule.BackgroundColor3 = INK
 	rule.BackgroundTransparency = 0.75
 	rule.BorderSizePixel = 0
-	rule.Parent = table
+	rule.Parent = grid
 
 	local rows = Instance.new("Frame")
 	rows.Name = "Rows"
@@ -226,7 +226,7 @@ function LeaderboardPanel.new(isBlocked: (() -> boolean)?, ownRun: (() -> { [str
 	rows.Size = UDim2.new(1, 0, 1, -44)
 	rows.BackgroundTransparency = 1
 	rows.ClipsDescendants = true
-	rows.Parent = table
+	rows.Parent = grid
 
 	local empty = cell(rows, 0, 1, Enum.TextXAlignment.Left, 40, 28, 18, 0.4)
 	empty.Name = "Empty"

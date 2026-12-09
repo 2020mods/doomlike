@@ -52,7 +52,9 @@ export type SettingsPanel = {
 }
 
 type Internal = SettingsPanel & {
-	_gui: ScreenGui,
+	--- nil when the panel is embedded in the menu: there is no ScreenGui of its
+	--- own, only the frame it was handed.
+	_gui: ScreenGui?,
 	_box: Frame,
 	_rows: { Frame },
 	_values: { [string]: any },
@@ -410,10 +412,18 @@ end
 function SettingsPanel.SetValues(self: SettingsPanel, values: { [string]: any })
 	local internal = self :: any
 	internal._values = values
-	-- Only redraw what is on screen. Building here would undo the "nothing is
-	-- drawn until it is opened" rule the constructor documents, and the values
-	-- are applied before the first open.
-	if internal._gui.Enabled then
+	--[=[
+		ONLY REDRAW WHAT IS ON SCREEN, AND ASK THE FLAG THAT KNOWS.
+
+		This read `_gui.Enabled` and the embedded tab does not have a `_gui` at
+		all -- so the first settings load, which happens BEFORE the menu is ever
+		opened, raised "attempt to index nil with 'Enabled'" and took
+		`GameMenuService.Start` down with it. `_shown` is the flag both shapes
+		own, which is the same reason `IsVisible` reads it. Registered while
+		nothing is shown, this function now does nothing at all, which is the
+		contract the constructor documents.
+	]=]
+	if internal._shown then
 		internal:_build()
 	end
 end
