@@ -1,39 +1,3 @@
-### 4.6 The main menu
-
-The menu is a **VGUI window**, not a page. It is 328 px wide, its height is computed from
-the number of maps (`Vgui.windowHeight`), and it has a 16 px title bar with the place's name
-at the left and a small square `x` at the right. Under the bar there is one header line
-(`Server:   PARKOUR TEST PLACE`), a hairline, the map rows, and a footer that carries the
-status and the key hint. The window body is the scheme's `WindowBG` (`62,70,55`), its title
-bar is `TitleBG` (`76,88,68`), and the borders are one pixel of light on the top and left
-and one of dark on the bottom and right.
-
-Two earlier designs were thrown out and both are worth naming, because they are the two
-easy ways to get this wrong. The first was a website: modes on the left, a scrolling list on
-the right, a card of actions below. The second was a "grey VGUI sheet" that filled 86% of the
-screen at 88% of its height with a 64 px white title and 24 px rows. CS 1.6 is neither. Its
-menus are small, dark, olive, and set in 12 to 13 px type, and its items are **bare text**
-that goes white under the cursor -- there is no plaque behind a menu item anywhere in the
-reference. Only a *list selection* has a fill, and that fill is the scheme's gold
-`SelectionBG (149,136,49)` with near-black type on it.
-
-**One theme, and it is the game's own.** Colours, faces and measurements live in
-`src/shared/config/UiTheme.luau`; the arithmetic of a window -- the four bevel edges, the
-title bar and its close button, the row grid, the height from a row count -- lives in
-`src/shared/config/Vgui.luau` and is asserted without an engine. The colours are taken from
-the scheme files the game ships (`ClientScheme.res`), not from memory: the window body, the
-title bar, `BaseText (216,222,211)`, `DimBaseText (160,170,149)`, `SelectionBG`, the two
-bevel tones, the HUD ochre `RGB_YELLOWISH (255,160,0)`, `RGB_REDISH (255,16,16)` and the
-console's `con_color (255,180,30)`.
-
-**Two ways to paint a row, because there are two kinds of row.** `UiTheme.paintRow` fills a
-list row with gold and darkens its type -- the map list, the settings list and the held
-weapon all use it. `UiTheme.paintItem` leaves a menu item bare and only swaps its colour --
-the game menu's tab column uses it.
-
-Keyboard control remains (up/down, `Enter`), but it is a convenience rather than the only
-path: the mouse in the menu is free.
-
 # Parkour Test Place -- technical specification
 
 **Version:** 2.1 (rewritten in English)
@@ -1245,19 +1209,39 @@ The timer and the splits are the new part, and they are checked offline: 10 inva
 
 ### 4.6 The main menu
 
-The layout is the reference picture: a black page, the name centred at the top, the maps in two columns filled down each column, and `2020mods` with its image placeholder in the bottom-right corner. Nothing is outlined, nothing is boxed; the selection is a white slab with black text on it and everything else is white text at reduced opacity.
+The menu is a **VGUI window**, not a page. It is 328 px wide, its height is computed from
+the number of maps (`Vgui.windowHeight`), and it has a 16 px title bar with the place's name
+at the left and a small square `x` at the right. Under the bar there is one header line
+(`Server:   PARKOUR TEST PLACE`), a hairline, the map rows, and a footer that carries the
+status and the key hint. The window body is the scheme's `WindowBG` (`62,70,55`), its title
+bar is `TitleBG` (`76,88,68`), and the borders are one pixel of light on the top and left
+and one of dark on the bottom and right.
 
-**One theme, not five.** Colours, the font, the title and row sizes, the column count and the footer sizes live in `src/shared/config/UiTheme.luau`, and both the menu and the settings panel paint through it. `paintRow` is the whole visual grammar: one white row with black text, the rest white at lower opacity. The brief was to keep exactly this style everywhere, and a style copied into five widgets is five definitions of it.
+Two earlier designs were thrown out and both are worth naming, because they are the two
+easy ways to get this wrong. The first was a website: modes on the left, a scrolling list on
+the right, a card of actions below. The second was a "grey VGUI sheet" that filled 86% of the
+screen at 88% of its height with a 64 px white title and 24 px rows. CS 1.6 is neither. Its
+menus are small, dark, olive, and set in 12 to 13 px type, and its items are **bare text**
+that goes white under the cursor -- there is no plaque behind a menu item anywhere in the
+reference. Only a *list selection* has a fill, and that fill is the scheme's gold
+`SelectionBG (149,136,49)` with near-black type on it.
 
-**The name is longer than the old one.** "PARKOUR TEST PLACE" at 72 pt is close to the width of a 1280 px window, so the label scales to fit and a `UITextSizeConstraint` keeps the ceiling at the theme size: a wide screen gets the large title from the reference, a narrow one gets the whole name.
+**One theme, and it is the game's own.** Colours, faces and measurements live in
+`src/shared/config/UiTheme.luau`; the arithmetic of a window -- the four bevel edges, the
+title bar and its close button, the row grid, the height from a row count -- lives in
+`src/shared/config/Vgui.luau` and is asserted without an engine. The colours are taken from
+the scheme files the game ships (`ClientScheme.res`), not from memory: the window body, the
+title bar, `BaseText (216,222,211)`, `DimBaseText (160,170,149)`, `SelectionBG`, the two
+bevel tones, the HUD ochre `RGB_YELLOWISH (255,160,0)`, `RGB_REDISH (255,16,16)` and the
+console's `con_color (255,180,30)`.
 
-The first version of the menu was a card layout: modes on the left, a scrolling map list on the right, an action panel below. That is a website layout, not the front door of a game; it was thrown out entirely.
+**Two ways to paint a row, because there are two kinds of row.** `UiTheme.paintRow` fills a
+list row with gold and darkens its type -- the map list, the settings list and the held
+weapon all use it. `UiTheme.paintItem` leaves a menu item bare and only swaps its colour --
+the game menu's tab column uses it.
 
-Keyboard control remains (up/down, `Enter`), but it is a convenience rather than the only path: the mouse in the menu is free.
-
-**The order that matters -- and that is now expressed as a dependency.** The deploy callback used to close the menu and raise the HUD, but the HUD was declared **after** the menu, so the closure captured `nil` -- a local slot, not a future value. The HUD could not be raised by deploy: it was visible in the menu and vanished in game, exactly backwards. Now it is not a question of file position: `Hud` is a module, and `Menu` does not know it; both read `GameMode`, and the HUD's visibility is decided by the one module that owns it.
-
-**And the same class of fault, for the settings panel.** `SettingsPanel` was registered before `UiConfig` in `init.client.luau`, so its factory call failed and the panel was never built -- RightShift opened nothing. A missing factory now warns instead of returning silently, and a structural check reads the registration order out of `init.client.luau` and fails when any widget is loaded before a module it requires. Verified by mutation: moving `UiConfig` to the end fails it with the widget and both line numbers.
+Keyboard control remains (up/down, `Enter`), but it is a convenience rather than the only
+path: the mouse in the menu is free.
 
 ### 4.65 The HUD, the scoreboard and the rest of the chrome
 
