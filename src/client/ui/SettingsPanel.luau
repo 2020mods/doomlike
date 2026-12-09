@@ -90,14 +90,17 @@ SettingsPanel.__index = SettingsPanel
 	agree on and it works in both.
 ]=]
 local FONT = UiTheme.font(UiTheme.Font)
+local MONO = UiTheme.font(UiTheme.HudFont)
 local TEXT = UiTheme.PanelTextSize
-local SMALL = 16
+local SMALL = UiTheme.HeaderTextSize
 
 local SHEET = UiTheme.color(UiTheme.Palette.MenuSheet)
 local INK = UiTheme.color(UiTheme.Palette.Ink)
-local WASH = UiTheme.color(UiTheme.Palette.HudPanel)
-local BEVEL_DARK = UiTheme.color(UiTheme.Palette.MenuBevel)
+local ORANGE = UiTheme.color(UiTheme.Palette.HudOrange)
+local WASH = UiTheme.color(UiTheme.Palette.Background)
+local BEVEL_DARK = UiTheme.color(UiTheme.Palette.BevelDark)
 local BEVEL_LIGHT = UiTheme.color(UiTheme.Palette.BevelLight)
+local TITLE_BAR = UiTheme.color(UiTheme.Palette.MenuTitleBar)
 
 --[=[
 	ONE ROW: a label on the left, a value on the right, and a selection bar.
@@ -137,6 +140,14 @@ local function makeRow(order: number, row: SettingsCore.Row, value: any, selecte
 	label.Text = row.Label
 	label.Parent = frame
 
+	--[=[
+		A CHANGEABLE ROW SHOWS ITS ARROWS ONLY WHEN IT IS SELECTED.
+
+		The reference does this: an option you can change shows `< value >` only
+		under the cursor, and the rest of the list is quiet. It is also what
+		makes a 7-row dialog readable -- fourteen chevrons at rest is a wall of
+		punctuation.
+	]=]
 	local valueText = SettingsCore.format(row, value)
 	if (row.Kind == "choice" or row.Kind == "number") and selected then
 		valueText = "< " .. valueText .. " >"
@@ -154,8 +165,18 @@ local function makeRow(order: number, row: SettingsCore.Row, value: any, selecte
 	shown.Parent = frame
 
 	UiTheme.paintRow(label, slab, selected)
-	shown.TextColor3 = label.TextColor3
+	--[=[
+		THE VALUE IS THE THING THAT CHANGES, SO IT IS THE THING IN OCHRE.
+
+		`paintRow` colours the label; the value keeps the HUD ochre unless the
+		row is selected, in which case it inherits the dark ink of the gold
+		slab. That split -- a name in paper, a value in ochre -- is the same one
+		the HUD uses between `PEAK` and its number.
+	]=]
+	shown.TextColor3 = if selected then label.TextColor3 else ORANGE
 	shown.TextTransparency = label.TextTransparency
+	label.Font = FONT
+	shown.Font = MONO
 	return frame
 end
 
@@ -215,12 +236,15 @@ function SettingsPanel.new(parent: Frame?): SettingsPanel
 		box.Parent = gui :: any
 
 		--[=[
-			THE MODAL GETS THE SAME BEVEL AS THE ESCAPE PAGE.
+			THE MODAL GETS THE SAME BEVEL AND TITLE BAR AS EVERY OTHER WINDOW.
 
-			Two pixels: light on the top and left, dark on the bottom and
-			right. Without it the settings box is the only panel in the place
-			with no edge, and on the sheet grey it disappears into the wash
-			behind it.
+			One pixel: light on the top and left, dark on the bottom and right.
+			Without it the settings box is the only panel in the place with no
+			edge, and on the sheet colour it disappears into the wash behind it.
+
+			The band across the top is what makes it a WINDOW rather than a
+			floating pile of rows -- the same band the main menu and the game
+			menu wear, in the same colour.
 		]=]
 		local bevelWidth = UiTheme.BevelWidth
 		for _, spec in
@@ -239,6 +263,27 @@ function SettingsPanel.new(parent: Frame?): SettingsPanel
 			line.BorderSizePixel = 0
 			line.Parent = box
 		end
+
+		local band = Instance.new("Frame")
+		band.Name = "TitleBar"
+		band.Position = UDim2.new(0, bevelWidth, 0, bevelWidth)
+		band.Size = UDim2.new(1, -bevelWidth * 2, 0, UiTheme.TitleBarHeight)
+		band.BackgroundColor3 = TITLE_BAR
+		band.BorderSizePixel = 0
+		band.Parent = box
+
+		local bandTitle = Instance.new("TextLabel")
+		bandTitle.Name = "BandTitle"
+		bandTitle.Position = UDim2.fromOffset(5, 0)
+		bandTitle.Size = UDim2.new(1, -10, 1, 0)
+		bandTitle.BackgroundTransparency = 1
+		bandTitle.Font = UiTheme.font(UiTheme.FontBold)
+		bandTitle.TextSize = UiTheme.TitleSize
+		bandTitle.TextColor3 = INK
+		bandTitle.TextXAlignment = Enum.TextXAlignment.Left
+		bandTitle.TextYAlignment = Enum.TextYAlignment.Center
+		bandTitle.Text = "OPTIONS"
+		bandTitle.Parent = band
 	end
 
 	-- The modal's dimmed page. Embedded, the menu's own sheet is already there.
@@ -253,27 +298,37 @@ function SettingsPanel.new(parent: Frame?): SettingsPanel
 	end
 
 	local padding = Instance.new("UIPadding")
-	padding.PaddingLeft = UDim.new(0, 18)
-	padding.PaddingRight = UDim.new(0, 18)
-	padding.PaddingTop = UDim.new(0, 16)
-	padding.PaddingBottom = UDim.new(0, 16)
+	padding.PaddingLeft = UDim.new(0, 9)
+	padding.PaddingRight = UDim.new(0, 9)
+	-- Below the title band when there is one; the embedded tab has the game
+	-- menu's own band above it and needs no second one.
+	padding.PaddingTop = UDim.new(0, if parent then 4 else UiTheme.TitleBarHeight + 6)
+	padding.PaddingBottom = UDim.new(0, 6)
 	padding.Parent = box
 
 	local layout = Instance.new("UIListLayout")
 	layout.SortOrder = Enum.SortOrder.LayoutOrder
-	layout.Padding = UDim.new(0, 4)
+	layout.Padding = UDim.new(0, 2)
 	layout.Parent = box
 
+	--[=[
+		THE TITLE IS A 13 PX WINDOW TITLE, NOT A 40 PX POSTER.
+
+		The rejected settings dialog had a 40 px centred heading -- the same
+		mistake as the menu's 64 px one, in the same redesign. A dialog's title
+		is one short line in the title bar, which is what the modal draws above
+		this box and what the embedded tab already has in the game menu's bar.
+	]=]
 	local title = Instance.new("TextLabel")
 	title.Name = "Title"
 	title.BackgroundTransparency = 1
-	title.Size = UDim2.new(1, 0, 0, 44)
+	title.Size = UDim2.new(1, 0, 0, UiTheme.TitleSize + 4)
 	title.Font = FONT
-	title.TextSize = 40
-	title.TextColor3 = INK
-	title.TextXAlignment = Enum.TextXAlignment.Center
+	title.TextSize = UiTheme.TitleSize
+	title.TextColor3 = ORANGE
+	title.TextXAlignment = Enum.TextXAlignment.Left
 	-- Embedded, the tab already says SETTINGS; the page must not say it twice.
-	title.Text = if parent then "" else "SETTINGS"
+	title.Text = if parent then "" else "OPTIONS"
 	title.LayoutOrder = 0
 	title.Parent = box
 
@@ -293,8 +348,8 @@ function SettingsPanel.new(parent: Frame?): SettingsPanel
 	local status = Instance.new("TextLabel")
 	status.Name = "Status"
 	status.BackgroundTransparency = 1
-	status.Size = UDim2.new(1, 0, 0, 24)
-	status.Font = FONT
+	status.Size = UDim2.new(1, 0, 0, 14)
+	status.Font = MONO
 	status.TextSize = SMALL
 	status.TextXAlignment = Enum.TextXAlignment.Left
 	status.TextColor3 = INK
@@ -305,8 +360,8 @@ function SettingsPanel.new(parent: Frame?): SettingsPanel
 	local hint = Instance.new("TextLabel")
 	hint.Name = "Hint"
 	hint.BackgroundTransparency = 1
-	hint.Size = UDim2.new(1, 0, 0, 40)
-	hint.Font = FONT
+	hint.Size = UDim2.new(1, 0, 0, 14)
+	hint.Font = MONO
 	hint.TextSize = SMALL
 	hint.TextColor3 = INK
 	hint.TextTransparency = 0.55

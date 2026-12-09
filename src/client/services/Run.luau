@@ -289,8 +289,26 @@ function Run.Start(_self: any, _manager: any)
 			end
 		end
 
-		timer:SetTotal(if state.Phase == "finished" then "FINISHED" else RunCore.format(RunCore.totalSeconds(state, now)))
+		local elapsed = RunCore.totalSeconds(state, now)
+		timer:SetTotal(if state.Phase == "finished" then "FINISHED" else RunCore.format(elapsed))
 		timer:SetSplits(RunCore.lines(state, now))
+
+		--[=[
+			THE BAR UNDER THE CLOCK IS "HOW MUCH OF MY BEST RUN IS GONE".
+
+			It needs a reference, and the only reference the client has is the
+			best time the server wrote to the player. With no best time there is
+			nothing to compare against, so the bar stays empty rather than
+			filling against an invented number -- an empty bar on the first
+			attempt is honest, and a bar that fills against a guess is not.
+		]=]
+		local player = Players.LocalPlayer
+		local best = if player and mapId then player:GetAttribute("GodlikeBest_" .. mapId) else nil
+		if type(best) == "number" and best > 0 then
+			timer:SetProgress(elapsed / best)
+		else
+			timer:SetProgress(0)
+		end
 	end)
 end
 

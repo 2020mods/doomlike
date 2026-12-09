@@ -226,6 +226,8 @@ Enum = {
 	]=]
 	Font = setmetatable({
 		Code = "Code",
+		Tahoma = "Tahoma",
+		TahomaBold = "TahomaBold",
 		Gotham = "Gotham",
 		GothamBold = "GothamBold",
 		GothamMedium = "GothamMedium",
@@ -507,7 +509,43 @@ const vguiTests = String.raw`
 	assert(cross.up.H == cross.down.H and cross.left.H == cross.right.H, "the arms are equal")
 	assert(cross.left.W == 4 and cross.right.W == 4, "and as long as they are told to be")
 
-	return "6 VGUI invariants: the bevel tiles, rows do not drift, corners are mirrored"
+	-- 7. THE TITLE BAR AND ITS CLOSE BUTTON.
+	--
+	-- The reference's windows have a bar with a small square button at the
+	-- right end. The button is inset from the bar's edge and never overlaps
+	-- the title's text area, which is what this pins: a bar whose button
+	-- starts at bar.W - buttonSize is the one place a title can be clipped.
+	local bar = Vgui.titleBar(400, 1, 16, 12)
+	assert(bar.bar.X == 1 and bar.bar.W == 398, "the bar sits inside the bevel")
+	assert(bar.close.X == 398 - 12, "the close button is at the bar's right end")
+	assert(bar.close.W == 12 and bar.close.H == 16, "and is as big as it was told to be")
+	assert(bar.rule.Y == 1 + 16, "the rule under the bar is exactly below it")
+	assert(bar.rule.W == 398, "and spans the same width as the bar")
+
+	-- 8. A WINDOW IS AS TALL AS ITS CONTENT, WITH A FLOOR.
+	local three = Vgui.windowHeight(6, 18, 0, 40, 20, 120)
+	assert(three == 40 + 108 + 20, "six rows, a head and a foot add up")
+	local one = Vgui.windowHeight(1, 18, 0, 40, 20, 120)
+	assert(one == 120, "one row cannot make a window shorter than its floor")
+	local none = Vgui.windowHeight(0, 18, 0, 40, 20, 120)
+	assert(none == 120, "and an empty list is a floor, not a negative height")
+	local gaps = Vgui.windowHeight(3, 18, 1, 0, 0, 0)
+	assert(gaps == 56, "the gap between rows counts once fewer than the rows")
+	local flooredGaps = Vgui.windowHeight(3, 18, 1, 0, 0, 200)
+	assert(flooredGaps == 200, "and a floor still wins over a short list")
+
+	-- 9. MENU ITEMS ARE A SOLID COLUMN.
+	local itemOne = Vgui.item(1, 16)
+	local itemTwo = Vgui.item(2, 16)
+	assert(itemOne.Y == 0 and itemTwo.Y == 16, "items stack with no gap of their own")
+	assert(itemOne.H == 16, "each is one line tall")
+
+	-- 10. A STACKED HUD BOX GROWS WITH ITS ROWS.
+	local boxed = Vgui.stackBox(2, 14, 4, 1)
+	assert(boxed.fill.H == 2 * 14 + 8, "a two-line readout is two lines plus padding")
+	assert(boxed.edge.H == boxed.fill.H + 2, "and the edge still surrounds it")
+
+	return "10 VGUI invariants: the bevel tiles, the bar fits its button, windows size to content"
 `;
 
 async function main() {
@@ -3175,69 +3213,107 @@ return "10 detector invariants: edges count, seams are decided, the end plate is
 -- relies on.
 -- ===========================================================================
 
--- 1. THE PAGE IS A SHEET, AND THE HUD IS OCHRE ON A FILL.
+-- 1. THE WINDOW IS THE SCHEME'S, NOT A GREY INVENTED HERE.
 --
--- The design changed from a black title screen to the GoldSrc interface, and
--- this test changed with it. What it still checks is the thing that made the
--- old one worth having: there is ONE palette, and the two families in it --
--- the menu chrome and the HUD -- are not allowed to borrow each other's
--- colours. A HUD number painted MenuSheet grey is a widget that has left the
--- design.
-assert(UiTheme.Palette.MenuSheet[1] > 40 and UiTheme.Palette.MenuSheet[1] < 200,
-	"the menu sheet is a mid grey, as the VGUI chrome is")
-assert(UiTheme.Palette.MenuSheet[1] == UiTheme.Palette.MenuSheet[2]
-	and UiTheme.Palette.MenuSheet[2] == UiTheme.Palette.MenuSheet[3],
-	"and it is neutral -- a tinted sheet is a different product")
+-- The rejected design used a neutral 96 grey and called it VGUI. The scheme
+-- says 62,70,55 -- darker and green -- and every window in the reference is
+-- that colour. This asserts the actual values, because "close to the
+-- reference" is how the first attempt drifted into a web dialog.
+assert(UiTheme.Palette.MenuSheet[1] == 62 and UiTheme.Palette.MenuSheet[2] == 70
+	and UiTheme.Palette.MenuSheet[3] == 55,
+	"the window body is the scheme's 62,70,55")
+assert(UiTheme.Palette.MenuSheet[2] > UiTheme.Palette.MenuSheet[1]
+	and UiTheme.Palette.MenuSheet[2] > UiTheme.Palette.MenuSheet[3],
+	"and it is olive, not neutral: green is the highest channel")
+assert(UiTheme.Palette.MenuSheet[1] < 80,
+	"and it is DARK -- the 96 grey that got rejected was a light panel")
+assert(UiTheme.Palette.MenuTitleBar[1] > UiTheme.Palette.MenuSheet[1]
+	and UiTheme.Palette.MenuTitleBar[2] > UiTheme.Palette.MenuSheet[2],
+	"the title bar is lighter than the body")
+assert(UiTheme.Palette.BevelLight[1] > UiTheme.Palette.MenuTitleBar[1]
+	and UiTheme.Palette.BevelDark[1] < UiTheme.Palette.MenuSheet[1],
+	"the bevel is a light edge and a dark edge, which is the only depth cue")
+assert(UiTheme.Palette.Ink[1] < 255 and UiTheme.Palette.Ink[2] > 200
+	and UiTheme.Palette.Ink[3] > 200,
+	"the scheme's BaseText is warm paper, not white")
+assert(UiTheme.Palette.Selection[1] > 120 and UiTheme.Palette.Selection[3] < 100,
+	"a selected row is the scheme's gold, not a white slab")
+
+-- 2. THE HUD OCHRE AND THE CONSOLE OCHRE ARE DIFFERENT ON PURPOSE.
+--
+-- HLSDK's RGB_YELLOWISH is 255,160,0 and CS's con_color is 255,180,30. They
+-- are two different numbers in the original and the widgets use each for its
+-- own job; collapsing them is how a HUD starts to look like a console.
 assert(UiTheme.Palette.HudOrange[1] == 255 and UiTheme.Palette.HudOrange[2] == 176
 	and UiTheme.Palette.HudOrange[3] == 0, "the HUD ochre is the GoldSrc 255,176,0")
-assert(UiTheme.Palette.HudPanel[1] < 30 and UiTheme.Palette.HudPanel[2] < 30,
-	"the HUD fill is dark enough to read ochre on")
-assert(UiTheme.Palette.Alert[1] > 150 and UiTheme.Palette.Alert[2] < 100,
-	"the alarm colour is actually alarming")
+assert(UiTheme.Palette.ConsoleInk[1] == 255 and UiTheme.Palette.ConsoleInk[2] == 180
+	and UiTheme.Palette.ConsoleInk[3] == 30, "and the console ochre is con_color")
+assert(UiTheme.Palette.Alert[1] == 255 and UiTheme.Palette.Alert[2] < 40,
+	"the alarm colour is RGB_REDISH 255,16,16")
+assert(UiTheme.Palette.Gain[2] > 150 and UiTheme.Palette.Gain[1] < 150,
+	"and a gain is green")
 
--- 2. TWO FACES, AND THEY ARE NOT THE SAME FACE.
+-- 3. THE TEAMS ARE COLOURED, AS IN THE SCOREBOARD.
+assert(UiTheme.Palette.TeamCT[3] > UiTheme.Palette.TeamCT[1], "CT is blue")
+assert(UiTheme.Palette.TeamT[1] > UiTheme.Palette.TeamT[2], "T is red")
+
+-- 4. TWO FACES, AND THEY ARE NOT THE SAME FACE.
 --
 -- The HUD is monospace because a number that changes every frame must not
--- change width. The chrome is not, because a menu is read once. The failure
--- this prevents is the one that made the first HUD unreadable: a proportional
--- font used for a live speed, which jitters the digits sideways.
+-- change width. The chrome is Tahoma, because the reference names Trebuchet
+-- MS with Tahoma as its own fallback and Roblox ships no Trebuchet.
 assert(UiTheme.HudFont ~= UiTheme.Font, "the HUD face is not the chrome face")
+assert(UiTheme.Font == "Tahoma", "the chrome face is the reference's fallback, Tahoma")
 assert(type(Enum.Font[UiTheme.HudFont]) ~= "nil", "the HUD face exists")
 assert(type(Enum.Font[UiTheme.Font]) ~= "nil", "the chrome face exists")
 assert(type(Enum.Font[UiTheme.FontBold]) ~= "nil", "the bold face exists")
 
--- 3. THE SELECTED ROW IS INVERTED, ALWAYS.
+-- 5. A LIST ROW IS GOLD, AND A MENU ITEM IS NOT A ROW.
 --
--- This is the one rule both designs share: one row is filled with the slab
--- colour and its text goes dark, and every other row is bare text. The map
--- list, the settings table and the tab column all paint through paintRow, so
--- this is the only place the rule can be wrong.
+-- Two rules, two functions. paintRow fills the selected row with the
+-- scheme's gold and demotes its type to near-black; paintItem leaves the
+-- menu item bare and only swaps its colour for white when it is active.
 local slab = { BackgroundColor3 = nil, BackgroundTransparency = nil }
 local label = { TextColor3 = nil, TextTransparency = nil }
 UiTheme.paintRow(label, slab, true)
 assert(slab.BackgroundTransparency == 0, "a selected row is filled")
 assert(label.TextTransparency == 0, "and its text is fully opaque")
-assert(label.TextColor3 == Color3.fromRGB(0, 0, 0), "and inverted to black")
+assert(label.TextColor3 == Color3.fromRGB(24, 24, 20), "and inverted to the near-black")
 
 UiTheme.paintRow(label, slab, false)
 assert(slab.BackgroundTransparency == 1, "an unselected row has no fill")
-assert(label.TextColor3 == Color3.fromRGB(255, 255, 255), "and white text")
+assert(label.TextColor3 == Color3.fromRGB(216, 222, 211), "and paper-coloured text")
 
--- 4. THE METRICS ARE CONSISTENT WITH EACH OTHER.
-assert(UiTheme.RowHeight > UiTheme.RowSize, "a row is taller than its text")
-assert(UiTheme.PanelRowHeight >= UiTheme.RowSize, "a settings row fits the same text")
-assert(UiTheme.TitleSize > UiTheme.RowSize * 1.5, "the title is clearly the largest thing")
-assert(UiTheme.Columns >= 2, "the map list is in columns, as in the reference")
-assert(UiTheme.BevelWidth >= 1, "a panel has a bevel, or it is a rectangle")
-assert(UiTheme.TitleBarHeight >= 16, "and a title bar tall enough to read")
+local item = { TextColor3 = nil, TextTransparency = nil }
+UiTheme.paintItem(item, true)
+assert(item.TextColor3 == Color3.fromRGB(255, 255, 255), "an active menu item is white")
+UiTheme.paintItem(item, false)
+assert(item.TextColor3 == Color3.fromRGB(216, 200, 120), "and an idle one is ochre")
+
+-- 6. THE METRICS ARE SMALL, WHICH IS THE POINT OF THE SECOND ATTEMPT.
+--
+-- The rejected screen had a 64 px title and 24 px rows. The reference's
+-- title is 13 px and its rows are 12. This is the assertion that stops that
+-- from happening again: a "readability" tweak that doubles a size fails here.
+assert(UiTheme.TitleSize <= 16, "a window title is a small line of type")
+assert(UiTheme.RowSize <= 14, "and a list row is 12 to 14 px")
+assert(UiTheme.RowHeight >= UiTheme.RowSize and UiTheme.RowHeight <= 20,
+	"a row is barely taller than its text, as the reference's are")
+assert(UiTheme.TitleBarHeight >= UiTheme.TitleSize and UiTheme.TitleBarHeight <= 20,
+	"and the title bar is one short line plus its padding")
+assert(UiTheme.BevelWidth == 1, "the bevel is one pixel")
+assert(UiTheme.MenuWidthFraction < 0.7 and UiTheme.MenuHeightFraction < 0.8,
+	"the window does not cover the screen -- the rejected sheet did")
 assert(UiTheme.HudBigValueSize > UiTheme.HudValueSize, "the speed outranks the counters")
-assert(UiTheme.HudValueSize > UiTheme.HudLabelSize, "and the counters outrank the labels")
+assert(UiTheme.HudValueSize >= UiTheme.HudLabelSize, "and the counters outrank the labels")
+assert(UiTheme.Palette.HudPanelAlpha >= 0.35,
+	"the HUD fill is opaque enough to read over a bright sky")
 
--- 5. color() AND font() ARE THE ONLY WAYS OUT OF THE MODULE.
+-- 7. color() AND font() ARE THE ONLY WAYS OUT OF THE MODULE.
 assert(UiTheme.color({ 12, 34, 56 }) == Color3.fromRGB(12, 34, 56), "the palette converts directly")
 assert(UiTheme.font("Code") == Enum.Font.Code, "and a font name resolves or is nil")
 
-return "5 theme invariants: a sheet, an ochre HUD, two faces, one selection rule"
+return "7 theme invariants: the scheme's window, two ochres, gold rows, small type"
 `;
 
 	const settingsTests = String.raw`

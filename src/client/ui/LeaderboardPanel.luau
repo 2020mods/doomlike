@@ -61,6 +61,8 @@ export type Leaderboard = {
 type InternalLeaderboard = Leaderboard & {
 	_gui: ScreenGui,
 	_rows: Frame,
+	_team: TextLabel,
+	_subtitle: TextLabel,
 	_summary: TextLabel,
 	_empty: TextLabel,
 	_visible: boolean,
@@ -86,22 +88,39 @@ LeaderboardPanel.__index = LeaderboardPanel
 	sheet's grey underneath.
 ]=]
 local FONT = UiTheme.font(UiTheme.Font)
+local MONO = UiTheme.font(UiTheme.HudFont)
 local INK = UiTheme.color(UiTheme.Palette.Ink)
+local INK_BRIGHT = UiTheme.color(UiTheme.Palette.InkBright)
 local INK_DIM = UiTheme.color(UiTheme.Palette.InkDim)
 local ORANGE = UiTheme.color(UiTheme.Palette.HudOrange)
 local SHEET = UiTheme.color(UiTheme.Palette.MenuSheet)
-local BEVEL_DARK = UiTheme.color(UiTheme.Palette.MenuBevel)
+local TITLE_BAR = UiTheme.color(UiTheme.Palette.MenuTitleBar)
+local BEVEL_DARK = UiTheme.color(UiTheme.Palette.BevelDark)
 local BEVEL_LIGHT = UiTheme.color(UiTheme.Palette.BevelLight)
+local TEAM_T = UiTheme.color(UiTheme.Palette.TeamT)
+local TEAM_CT = UiTheme.color(UiTheme.Palette.TeamCT)
+local TEAM_SPEC = UiTheme.color(UiTheme.Palette.TeamSpec)
+local SELECTION = UiTheme.color(UiTheme.Palette.Selection)
+local SELECTION_INK = UiTheme.color(UiTheme.Palette.SelectionInk)
 
--- Column x positions and widths, as fractions of the table. Five columns, and
--- the numbers are the ones that make the longest realistic cell fit: a 20
--- character name, "MAP01", "999", "MAP01 12.40".
+--[=[
+	THE COLUMNS ARE THE REFERENCE'S, IN THE REFERENCE'S ORDER.
+
+	A CS 1.6 scoreboard is `Player   Score   Deaths   Ping`, and in the
+	Russian build the numbers sit right-aligned in a block at the right. The
+	previous version of this screen was a server browser -- PLAYER, TIME, MAP,
+	FINISHES, BEST -- which is a different product. A parkour scoreboard's
+	"score" is the run: the best time, and how many falls it cost.
+
+	The last column is wider than the others because it carries the one cell
+	that is two facts (`MAP01 12.40`).
+]=]
 local COLUMNS = {
-	{ key = "PLAYER", x = 0.0, w = 0.34, align = Enum.TextXAlignment.Left },
-	{ key = "TIME", x = 0.34, w = 0.14, align = Enum.TextXAlignment.Right },
-	{ key = "MAP", x = 0.48, w = 0.14, align = Enum.TextXAlignment.Right },
-	{ key = "FINISHES", x = 0.62, w = 0.14, align = Enum.TextXAlignment.Right },
-	{ key = "BEST", x = 0.76, w = 0.24, align = Enum.TextXAlignment.Right },
+	{ key = "PLAYER", x = 0.0, w = 0.30, align = Enum.TextXAlignment.Left },
+	{ key = "BEST", x = 0.30, w = 0.17, align = Enum.TextXAlignment.Right },
+	{ key = "MAP", x = 0.47, w = 0.15, align = Enum.TextXAlignment.Right },
+	{ key = "FINISHES", x = 0.62, w = 0.13, align = Enum.TextXAlignment.Right },
+	{ key = "TIME", x = 0.75, w = 0.12, align = Enum.TextXAlignment.Right },
 }
 
 --- "2:14" -- hours and minutes. Seconds in a session list are noise; the
@@ -182,26 +201,30 @@ function LeaderboardPanel.new(isBlocked: (() -> boolean)?, ownRun: (() -> { [str
 	gui.Parent = playerGui
 
 	--[=[
-		A PANEL IN THE MIDDLE OF THE SCREEN, NOT A FULL-PAGE WASH.
+		A TRANSLUCENT PANEL IN THE MIDDLE OF THE SCREEN.
 
-		The roster is read while the game is paused behind it, and the
-		reference keeps the world visible around the panel -- the sheet has a
-		margin and a bevel, so it reads as an object laid over the game rather
-		than as a second screen. Opaque, because white text on a 12% wash over
-		a bright sky is the readability problem this whole redesign exists to
-		fix.
+		The reference's scoreboard is the world seen THROUGH it: 60 percent of
+		a dark sheet with a one-pixel light rule, and the map visible behind.
+		An opaque 84 percent-of-the-screen box was the same mistake as the
+		main menu -- it turned a HUD overlay into a second application.
+
+		The sheet is 30 px of row per player, so its height is computed from
+		the roster's size rather than fixed. A fixed 82 percent sheet with two
+		players in it was mostly empty dark.
 	]=]
 	local sheet = Instance.new("Frame")
 	sheet.Name = "Sheet"
 	sheet.AnchorPoint = Vector2.new(0.5, 0.5)
 	sheet.Position = UDim2.fromScale(0.5, 0.5)
-	sheet.Size = UDim2.fromScale(0.84, 0.82)
+	sheet.Size = UDim2.fromScale(UiTheme.MenuWidthFraction + 0.18, UiTheme.MenuHeightFraction - 0.06)
 	sheet.BackgroundColor3 = SHEET
-	sheet.BackgroundTransparency = 0
+	sheet.BackgroundTransparency = 0.4
 	sheet.BorderSizePixel = 0
 	sheet.Parent = gui
 
-	-- The bevel, drawn inside the sheet's bounds.
+	-- The edge: one pixel of light on the top and left and one of dark on the
+	-- bottom and right. In the screenshot the frame is a single light line,
+	-- which is what the light half of this pair reads as against the world.
 	local bevelWidth = UiTheme.BevelWidth
 	for _, spec in
 		{
@@ -220,82 +243,139 @@ function LeaderboardPanel.new(isBlocked: (() -> boolean)?, ownRun: (() -> { [str
 		line.Parent = sheet
 	end
 
-	local titleBar = Instance.new("Frame")
-	titleBar.Name = "TitleBar"
-	titleBar.Position = UDim2.fromOffset(bevelWidth, bevelWidth)
-	titleBar.Size = UDim2.new(1, -bevelWidth * 2, 0, UiTheme.TitleBarHeight)
-	titleBar.BackgroundColor3 = BEVEL_DARK
-	titleBar.BorderSizePixel = 0
-	titleBar.Parent = sheet
+	--[=[
+		THE TITLE IS THE SERVER'S NAME, AS IN THE SCREENSHOT.
 
+		"Counter-Strike" in the reference is the name of the thing you are
+		looking at, in ochre, on the sheet's own body -- there is no title bar
+		on a scoreboard. The map and the player count are on the same line,
+		right-aligned, because both are facts about the match rather than part
+		of its name.
+	]=]
 	local title = Instance.new("TextLabel")
 	title.Name = "Title"
-	title.Position = UDim2.fromOffset(10, 0)
-	title.Size = UDim2.new(1, -20, 1, 0)
+	title.Position = UDim2.fromOffset(8, 4)
+	title.Size = UDim2.new(1, -16, 0, UiTheme.HeaderTextSize + 4)
 	title.BackgroundTransparency = 1
-	title.Font = UiTheme.font(UiTheme.FontBold)
-	title.TextSize = UiTheme.PageTextSize
-	title.TextColor3 = INK
+	title.Font = MONO
+	title.TextSize = UiTheme.HeaderTextSize
+	title.TextColor3 = ORANGE
 	title.TextXAlignment = Enum.TextXAlignment.Left
 	title.TextYAlignment = Enum.TextYAlignment.Center
-	title.Text = "PLAYERS"
-	title.Parent = titleBar
+	title.Text = "PARKOUR TEST PLACE"
+	title.Parent = sheet
+
+	local subtitle = Instance.new("TextLabel")
+	subtitle.Name = "Subtitle"
+	subtitle.AnchorPoint = Vector2.new(1, 0)
+	subtitle.Position = UDim2.new(1, -8, 0, 4)
+	subtitle.Size = UDim2.new(0, 220, 0, UiTheme.HeaderTextSize + 4)
+	subtitle.BackgroundTransparency = 1
+	subtitle.Font = MONO
+	subtitle.TextSize = UiTheme.HeaderTextSize
+	subtitle.TextColor3 = INK_DIM
+	subtitle.TextXAlignment = Enum.TextXAlignment.Right
+	subtitle.TextYAlignment = Enum.TextYAlignment.Center
+	subtitle.Text = "MAP01"
+	subtitle.Parent = sheet
+
+	local top = 4 + UiTheme.HeaderTextSize + 6
+
+	--[=[
+		THE TEAM HEADING, AS THE REFERENCE HAS ONE.
+
+		A CS 1.6 scoreboard groups its rows under a team name in the team's
+		colour with the team's player count beside it. This game has one team,
+		so the heading is the game's own name and the count is the roster's
+		size -- the same object, with the one fact this game actually has.
+
+		The colour is the red team's, because it is the one heading a player in
+		the reference reads first and because a second gold line would compete
+		with the column headers for the eye.
+	]=]
+	local teamHeading = Instance.new("TextLabel")
+	teamHeading.Name = "TeamHeading"
+	teamHeading.Position = UDim2.new(0, 8, 0, top)
+	teamHeading.Size = UDim2.new(1, -16, 0, UiTheme.PanelRowHeight)
+	teamHeading.BackgroundTransparency = 1
+	teamHeading.Font = MONO
+	teamHeading.TextSize = UiTheme.PanelTextSize
+	teamHeading.TextColor3 = TEAM_T
+	teamHeading.TextXAlignment = Enum.TextXAlignment.Left
+	teamHeading.TextYAlignment = Enum.TextYAlignment.Center
+	teamHeading.Text = "Parkour"
+	teamHeading.Parent = sheet
+
+	local gridTop = top + UiTheme.PanelRowHeight
 
 	local grid = Instance.new("Frame")
 	grid.Name = "Table"
-	grid.Position = UDim2.new(0.05, 0, 0, bevelWidth + UiTheme.TitleBarHeight + 26)
-	grid.Size = UDim2.new(0.90, 0, 1, -(bevelWidth + UiTheme.TitleBarHeight + 26) - 70)
+	grid.Position = UDim2.fromOffset(4, gridTop)
+	grid.Size = UDim2.new(1, -8, 1, -gridTop - 26)
 	grid.BackgroundTransparency = 1
 	grid.Parent = sheet
 
+	--[=[
+		THE HEADER ROW: THE COLUMN NAMES, IN OCHRE.
+
+		The reference's header is the only ochre text above the fold, and it is
+		right where the eye looks for it -- over the numbers, not over the
+		names. Sizes here are the theme's, because a scoreboard's type is the
+		same 11 to 12 px as everything else.
+	]=]
 	local header = Instance.new("Frame")
 	header.Name = "Header"
-	header.Size = UDim2.new(1, 0, 0, 30)
+	header.Size = UDim2.new(1, 0, 0, UiTheme.PanelRowHeight)
 	header.BackgroundTransparency = 1
 	header.Parent = grid
 	for _, column in COLUMNS do
-		local label = cell(header, column.x, column.w, column.align, 0, 26, 14, 0.0)
+		local label = cell(header, column.x, column.w, column.align, 0, UiTheme.PanelRowHeight, UiTheme.HeaderTextSize, 0.0)
 		label.Name = column.key
 		label.Text = column.key
-		-- Ochre, because the header names what is being measured and every
-		-- measured column in the reference is ochre.
 		label.TextColor3 = ORANGE
-		label.Font = UiTheme.font(UiTheme.HudFont)
+		label.Font = MONO
 	end
 
 	local rule = Instance.new("Frame")
 	rule.Name = "Rule"
-	rule.Position = UDim2.fromOffset(0, 32)
+	rule.Position = UDim2.fromOffset(0, UiTheme.PanelRowHeight)
 	rule.Size = UDim2.new(1, 0, 0, 1)
-	rule.BackgroundColor3 = ORANGE
-	rule.BackgroundTransparency = 0.75
+	rule.BackgroundColor3 = BEVEL_LIGHT
+	rule.BackgroundTransparency = 0.45
 	rule.BorderSizePixel = 0
 	rule.Parent = grid
 
 	local rows = Instance.new("Frame")
 	rows.Name = "Rows"
-	rows.Position = UDim2.fromOffset(0, 44)
-	rows.Size = UDim2.new(1, 0, 1, -44)
+	rows.Position = UDim2.fromOffset(0, UiTheme.PanelRowHeight + 2)
+	rows.Size = UDim2.new(1, 0, 1, -(UiTheme.PanelRowHeight + 2))
 	rows.BackgroundTransparency = 1
 	rows.ClipsDescendants = true
 	rows.Parent = grid
 
-	local empty = cell(rows, 0, 1, Enum.TextXAlignment.Left, 40, 28, 18, 0.4)
+	local empty = cell(rows, 0, 1, Enum.TextXAlignment.Left, 4, UiTheme.PanelRowHeight, UiTheme.PanelTextSize, 0.4)
 	empty.Name = "Empty"
 	empty.Text = "NOBODY ELSE IS HERE YET"
 
-	local summary = cell(sheet, 0.08, 0.84, Enum.TextXAlignment.Left, 0, 20, 16, 0.45)
+	local summary = cell(sheet, 0, 1, Enum.TextXAlignment.Left, 0, 12, UiTheme.FooterSize, 0.35)
 	summary.Name = "Summary"
 	summary.TextYAlignment = Enum.TextYAlignment.Bottom
-	summary.Position = UDim2.new(0.08, 0, 1, -56)
+	summary.Position = UDim2.new(0, 8, 1, -16)
+	summary.Size = UDim2.new(1, -16, 0, 12)
+	summary.Font = MONO
 
-	local hint = cell(sheet, 0.08, 0.84, Enum.TextXAlignment.Left, 0, 16, 14, 0.6)
+	local hint = cell(sheet, 0, 1, Enum.TextXAlignment.Right, 0, 12, UiTheme.FooterSize, 0.5)
 	hint.Name = "Hint"
+	hint.Position = UDim2.new(0, 8, 1, -16)
+	hint.Size = UDim2.new(1, -16, 0, 12)
 	hint.Text = "TAB -- CLOSE"
+	hint.Font = MONO
 
 	local self = (setmetatable({
 		_gui = gui,
 		_rows = rows,
+		_team = teamHeading,
+		_subtitle = subtitle,
 		_summary = summary,
 		_empty = empty,
 		_visible = false,
@@ -373,7 +453,20 @@ function LeaderboardPanel.Refresh(self: InternalLeaderboard)
 		end
 	end
 
-	local height = 34
+	--[=[
+		ROWS ARE 13 PX OF TYPE ON A 17 PX STRIDE.
+
+		The reference's rows are tight -- a scoreboard of nine players is nine
+		short lines, not nine cards. The previous version used a 34 px stride
+		with 19 px type, which is a server browser's list, and it is why the
+		panel had to be 82 percent of the screen tall.
+
+		The local player's row is the one filled row, in the scheme's gold, so
+		"this one is you" is the same visual fact as "this one is selected" in
+		the map list.
+	]=]
+	local height = UiTheme.PanelRowHeight
+	local fontSize = UiTheme.PanelTextSize
 	for index, row in rows do
 		if type(row) ~= "table" then
 			continue
@@ -385,32 +478,28 @@ function LeaderboardPanel.Refresh(self: InternalLeaderboard)
 		frame.BackgroundTransparency = 1
 		frame.Parent = self._rows
 
-		-- The local player's row is a white slab with black text, the same
-		-- grammar as a selected map in the menu: "this one is you".
 		local mine = row.IsMe == true
 		if mine then
 			local slab = Instance.new("Frame")
 			slab.Name = "Slab"
 			slab.Size = UDim2.fromScale(1, 1)
-			slab.BackgroundColor3 = UiTheme.color(UiTheme.Palette.Slab)
+			slab.BackgroundColor3 = SELECTION
 			slab.BorderSizePixel = 0
 			slab.Parent = frame
 			slab.ZIndex = 1
 		end
 
-		local textColor = if mine then UiTheme.color(UiTheme.Palette.SlabInk) else INK
+		local textColor = if mine then SELECTION_INK else INK_BRIGHT
 		local values = {
-			PLAYER = (if mine then "> " else "") .. tostring(row.Name),
-			TIME = formatSession(tonumber(row.PlaytimeSeconds) or 0),
-			MAP = tostring(row.Map or "menu"),
+			PLAYER = (if mine then "> " else "  ") .. tostring(row.Name),
+			BEST = if row.BestSeconds then formatSeconds(row.BestSeconds) else "--",
+			MAP = if row.BestMap then tostring(row.BestMap) else tostring(row.Map or "--"),
 			FINISHES = string.format("%d", tonumber(row.Finishes) or 0),
-			BEST = if row.BestSeconds then
-				string.format("%s %s", tostring(row.BestMap), formatSeconds(row.BestSeconds))
-			else
-				"--",
+			TIME = formatSession(tonumber(row.PlaytimeSeconds) or 0),
 		}
 		for _, column in COLUMNS do
-			local label = cell(frame, column.x, column.w, column.align, 0, height, 19, 0)
+			local label = cell(frame, column.x, column.w, column.align, 0, height, fontSize, 0)
+			label.Font = MONO
 			label.TextColor3 = textColor
 			label.ZIndex = 2
 			label.Text = values[column.key]
@@ -418,6 +507,26 @@ function LeaderboardPanel.Refresh(self: InternalLeaderboard)
 	end
 
 	self._empty.Visible = #rows == 0
+
+	--[=[
+		THE HEADING CARRIES THE COUNT, AS THE REFERENCE'S TEAM ROW DOES.
+
+		It is set here rather than at construction because the roster's size is
+		only known after the server answers, and a count that is written once at
+		boot is a count that is wrong for the rest of the session.
+	]=]
+	self._team.Text = string.format("Parkour  --  %d player%s", #rows, if #rows == 1 then "" else "s")
+
+	-- The map is whichever map the roster is mostly on; with one map in the
+	-- place that is MAP01, and with none loaded it says so.
+	local mapId = nil
+	for _, row in rows do
+		if type(row) == "table" and type(row.Map) == "string" and row.Map ~= "menu" then
+			mapId = row.Map
+			break
+		end
+	end
+	self._subtitle.Text = tostring(mapId or "MENU")
 
 	-- The summary line says how much of the row is the client's own claim.
 	local me = Players.LocalPlayer

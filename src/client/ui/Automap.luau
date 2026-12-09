@@ -84,8 +84,17 @@ Automap.__index = Automap
 	pure black, so the overlay and the Escape menu are visibly the same object.
 ]=]
 local WALL_COLOR = UiTheme.color(UiTheme.Palette.HudOrange)
-local ELEVATION_COLOR = UiTheme.color(UiTheme.Palette.Edge)
-local PLAYER_ARROW_COLOR = UiTheme.color(UiTheme.Palette.Ink)
+--[=[
+	THE RADAR'S OWN PALETTE.
+
+	GoldSrc's radar is a dark panel whose walls are near-black and whose
+	elevation is a lighter weight -- not DOOM II's red and yellow. Walls stay
+	the HUD ochre so the overlay reads as part of the same interface; the
+	floor and steps are the scheme's dim green, which is the colour the
+	reference's radar map is drawn in.
+]=]
+local FLOOR_COLOR = UiTheme.color({ 107, 143, 90 })
+local PLAYER_ARROW_COLOR = UiTheme.color(UiTheme.Palette.InkBright)
 
 local MIN_ZOOM = 2.0
 local MAX_ZOOM = 14.0
@@ -124,8 +133,10 @@ function Automap.new(getRootPart: () -> BasePart?, getYaw: () -> number): Automa
 	local backdrop = Instance.new("Frame")
 	backdrop.Name = "Backdrop"
 	backdrop.Size = UDim2.fromScale(1, 1)
+	-- The radar sits over the world at the scoreboard's weight: dark, but the
+	-- map behind it stays visible. `HudPanel` at its own alpha is that value.
 	backdrop.BackgroundColor3 = UiTheme.color(UiTheme.Palette.HudPanel)
-	backdrop.BackgroundTransparency = 0.12
+	backdrop.BackgroundTransparency = UiTheme.Palette.HudPanelAlpha
 	backdrop.BorderSizePixel = 0
 	backdrop.Parent = gui
 
@@ -155,14 +166,14 @@ function Automap.new(getRootPart: () -> BasePart?, getYaw: () -> number): Automa
 	local title = Instance.new("TextLabel")
 	title.Name = "MapTitle"
 	title.AnchorPoint = Vector2.new(0, 1)
-	title.Position = UDim2.new(0, 18, 1, -18)
-	title.Size = UDim2.fromOffset(420, 24)
+	title.Position = UDim2.new(0, UiTheme.HudMargin, 1, -(UiTheme.HudMargin + 2))
+	title.Size = UDim2.fromOffset(420, 14)
 	title.BackgroundTransparency = 1
 	title.Font = UiTheme.font(UiTheme.HudFont)
-	title.TextSize = 16
+	title.TextSize = UiTheme.HeaderTextSize
 	title.TextColor3 = UiTheme.color(UiTheme.Palette.HudOrange)
 	title.TextXAlignment = Enum.TextXAlignment.Left
-	title.Text = "MAP01: PARKOUR TEST ARENA  [N close | Scroll zoom]"
+	title.Text = "MAP01: PARKOUR TEST ARENA   [N] close   [scroll] zoom"
 	title.ZIndex = 10
 	title.Parent = backdrop
 
@@ -267,8 +278,8 @@ function Automap._collectArenaSegments(self: InternalAutomap)
 			local c3 = cf:PointToWorldSpace(Vector3.new(halfX, 0, halfZ))
 			local c4 = cf:PointToWorldSpace(Vector3.new(-halfX, 0, halfZ))
 
-			-- Tall obstacles -> red walls; low steps/pads/ramps -> yellow elevation lines.
-			local color = if child.Size.Y >= 8 then WALL_COLOR else ELEVATION_COLOR
+			-- Tall obstacles -> ochre walls; low steps/pads/ramps -> radar green.
+			local color = if child.Size.Y >= 8 then WALL_COLOR else FLOOR_COLOR
 
 			table.insert(
 				self._segments,

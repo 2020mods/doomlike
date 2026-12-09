@@ -122,15 +122,16 @@ GameMenu.__index = GameMenu
 ]=]
 local FONT = UiTheme.font(UiTheme.Font)
 local TEXT = UiTheme.color(UiTheme.Palette.Ink)
+local ORANGE = UiTheme.color(UiTheme.Palette.HudOrange)
 local SLAB = UiTheme.color(UiTheme.Palette.Slab)
 local SLAB_INK = UiTheme.color(UiTheme.Palette.SlabInk)
 
 local SHEET = UiTheme.color(UiTheme.Palette.MenuSheet)
+local TITLE_BAR = UiTheme.color(UiTheme.Palette.MenuTitleBar)
 local BEVEL_LIGHT = UiTheme.color(UiTheme.Palette.BevelLight)
-local BEVEL_DARK = UiTheme.color(UiTheme.Palette.MenuBevel)
-local BUTTON = UiTheme.color(UiTheme.Palette.MenuButton)
-local BUTTON_HOT = UiTheme.color(UiTheme.Palette.MenuButtonHot)
-local BUTTON_INK = Color3.fromRGB(16, 16, 16)
+local BEVEL_DARK = UiTheme.color(UiTheme.Palette.BevelDark)
+local MENU_INK = UiTheme.color(UiTheme.Palette.MenuInk)
+local HOVER = UiTheme.color(UiTheme.Palette.InkBright)
 
 --[=[
 	ONE BEVEL, DRAWN AS FOUR FRAMES.
@@ -238,18 +239,19 @@ end
 
 --- A heading inside a page: "CHECKPOINTS", with a rule under it.
 local function heading(parent: Instance, y: number, text: string): number
-	local head = label(parent, "Heading_" .. text, UDim2.fromOffset(0, y), UDim2.new(1, 0, 0, 24), 15, 0.4)
+	local head = label(parent, "Heading_" .. text, UDim2.fromOffset(0, y), UDim2.new(1, 0, 0, 14), UiTheme.HeaderTextSize, 0.35)
 	head.Text = text
-	head.Font = Enum.Font[UiTheme.Font]
+	head.TextColor3 = ORANGE
+	head.Font = UiTheme.font(UiTheme.FontBold)
 	local rule = Instance.new("Frame")
 	rule.Name = "Rule"
-	rule.Position = UDim2.fromOffset(0, y + 26)
+	rule.Position = UDim2.fromOffset(0, y + 15)
 	rule.Size = UDim2.new(1, 0, 0, 1)
 	rule.BackgroundColor3 = TEXT
-	rule.BackgroundTransparency = 0.8
+	rule.BackgroundTransparency = 0.75
 	rule.BorderSizePixel = 0
 	rule.Parent = parent
-	return y + 40
+	return y + 24
 end
 
 --- Two columns of key/action rows for the controls page.
@@ -262,13 +264,15 @@ local function controlsPage(parent: Frame)
 	for index, row in list do
 		local column = (index - 1) % 2
 		local line = math.floor((index - 1) / 2)
-		local key = label(parent, "Key_" .. row[1], UDim2.fromOffset(column * 340, line * 30), UDim2.fromOffset(150, 24), 19, 0.05)
+		local key = label(parent, "Key_" .. row[1], UDim2.fromOffset(column * 212, line * 15), UDim2.fromOffset(74, 14), UiTheme.PageTextSize, 0.05)
+		key.Font = UiTheme.font(UiTheme.HudFont)
+		key.TextColor3 = ORANGE
 		key.Text = row[1]
-		local action = label(parent, "Action_" .. row[1], UDim2.fromOffset(column * 340 + 150, line * 30), UDim2.fromOffset(190, 24), 18, 0.5)
+		local action = label(parent, "Action_" .. row[1], UDim2.fromOffset(column * 212 + 76, line * 15), UDim2.fromOffset(130, 14), UiTheme.PageTextSize, 0.4)
 		action.Text = row[2]
 	end
-	y = math.ceil(#list / 2) * 30
-	local note = label(parent, "Note", UDim2.fromOffset(0, y + 16), UDim2.new(1, 0, 0, 22), 16, 0.6)
+	y = math.ceil(#list / 2) * 15
+	local note = label(parent, "Note", UDim2.fromOffset(0, y + 8), UDim2.new(1, 0, 0, 14), UiTheme.FooterSize, 0.55)
 	note.Text = "SPEED IS IN CS 1.6 UNITS: 250 IS RUNNING SPEED, 400 IS A GOOD CHAIN."
 end
 
@@ -276,7 +280,7 @@ end
 local function mapPage(parent: Frame): { TextLabel }
 	local lines: { TextLabel } = {}
 	for index = 1, 9 do
-		local line = label(parent, "MapLine_" .. index, UDim2.fromOffset(0, (index - 1) * 30), UDim2.new(1, 0, 0, 26), 19, 0.1)
+		local line = label(parent, "MapLine_" .. index, UDim2.fromOffset(0, (index - 1) * 16), UDim2.new(1, 0, 0, 14), UiTheme.PageTextSize, 0.1)
 		table.insert(lines, line)
 	end
 	return lines
@@ -292,20 +296,20 @@ local function aboutPage(parent: Frame)
 	}
 	local y = 0
 	for index, text in paragraphs do
-		local paragraph = label(parent, "Paragraph_" .. index, UDim2.fromOffset(0, y), UDim2.new(1, 0, 0, 52), 18, 0.3)
+		local paragraph = label(parent, "Paragraph_" .. index, UDim2.fromOffset(0, y), UDim2.new(1, 0, 0, 40), UiTheme.PageTextSize, 0.3)
 		paragraph.TextWrapped = true
 		paragraph.Text = text
-		y += 62
+		y += 46
 	end
-	local mark = label(parent, "Mark", UDim2.fromOffset(0, y + 10), UDim2.new(1, 0, 0, 24), 16, 0.6)
+	local mark = label(parent, "Mark", UDim2.fromOffset(0, y + 6), UDim2.new(1, 0, 0, 14), UiTheme.FooterSize, 0.55)
 	mark.Text = "BUILT BY 2020MODS"
 end
 
 local function quitPage(parent: Frame)
-	local head = label(parent, "Head", UDim2.fromOffset(0, 0), UDim2.new(1, 0, 0, 34), 26, 0)
+	local head = label(parent, "Head", UDim2.fromOffset(0, 0), UDim2.new(1, 0, 0, 16), UiTheme.TitleSize, 0)
 	head.Text = "LEAVE TO MENU?"
 	head.TextWrapped = true
-	local body = label(parent, "Body", UDim2.fromOffset(0, 44), UDim2.new(1, 0, 0, 80), 18, 0.35)
+	local body = label(parent, "Body", UDim2.fromOffset(0, 22), UDim2.new(1, 0, 0, 60), UiTheme.PageTextSize, 0.35)
 	body.TextWrapped = true
 	body.Text = "ENTER OR CLICK THE TAB TO STOP THIS RUN AND GO BACK TO THE MAP LIST. YOUR BEST TIME IS KEPT."
 end
@@ -377,12 +381,12 @@ function GameMenu.new(): GameMenu
 	titleBar.Name = "TitleBar"
 	titleBar.Position = UDim2.fromOffset(bevel, bevel)
 	titleBar.Size = UDim2.new(1, -bevel * 2, 0, UiTheme.TitleBarHeight)
-	titleBar.BackgroundColor3 = BEVEL_DARK
+	titleBar.BackgroundColor3 = TITLE_BAR
 	titleBar.BorderSizePixel = 0
 	titleBar.ZIndex = 3
 	titleBar.Parent = sheet
 
-	local title = label(titleBar, "Title", UDim2.fromOffset(10, 0), UDim2.new(1, -20, 1, 0), UiTheme.PageTextSize, 0)
+	local title = label(titleBar, "Title", UDim2.fromOffset(5, 0), UDim2.new(1, -10, 1, 0), UiTheme.TitleSize, 0)
 	title.Font = UiTheme.font(UiTheme.FontBold)
 	title.TextYAlignment = Enum.TextYAlignment.Center
 	title.ZIndex = 4
@@ -401,8 +405,8 @@ function GameMenu.new(): GameMenu
 
 	local content = Instance.new("Frame")
 	content.Name = "Content"
-	content.Position = UDim2.fromOffset(bevel + 12, bevel + UiTheme.TitleBarHeight + 13)
-	content.Size = UDim2.new(1, -(bevel + 12) * 2, 1, -(bevel + UiTheme.TitleBarHeight + 13) - (bevel + 12))
+	content.Position = UDim2.fromOffset(bevel + 8, bevel + UiTheme.TitleBarHeight + 7)
+	content.Size = UDim2.new(1, -(bevel + 8) * 2, 1, -(bevel + UiTheme.TitleBarHeight + 7) - (bevel + 8))
 	content.BackgroundTransparency = 1
 	content.ZIndex = 3
 	content.Parent = sheet
@@ -416,8 +420,8 @@ function GameMenu.new(): GameMenu
 
 	local page = Instance.new("Frame")
 	page.Name = "Page"
-	page.Position = UDim2.fromOffset(UiTheme.TabColumnWidth + 24, 0)
-	page.Size = UDim2.new(1, -(UiTheme.TabColumnWidth + 24), 1, 0)
+	page.Position = UDim2.fromOffset(UiTheme.TabColumnWidth + 12, 0)
+	page.Size = UDim2.new(1, -(UiTheme.TabColumnWidth + 12), 1, 0)
 	page.BackgroundTransparency = 1
 	page.ZIndex = 3
 	page.Parent = content
@@ -450,58 +454,55 @@ function GameMenu.new(): GameMenu
 	local y = 0
 	for _, tab in TABS do
 		--[=[
-			A VGUI BUTTON IS A GREY SLAB WITH A RAISED BEVEL AND BLACK TEXT.
+			A TAB IS A MENU ITEM, NOT A BUTTON WITH A PLAQUE.
 
-			Not an underlined row, not a transparent label that turns white.
-			The selected tab is PRESSED -- the bevel inverts -- which is how
-			the reference shows which page you are on, and it is a different
-			cue from hover so the two cannot be confused.
+			The reference puts "New Game / Find Servers / Options / Quit" in a
+			column on the left as BARE TYPE: ochre at rest, white under the
+			cursor, nothing behind either state. The rejected design drew a grey
+			slab with a black label and four bevel frames for every item, which
+			is what made the page look like a form.
+
+			The active tab is marked by a `>` in the gutter and the hover
+			colour, which is the whole of the reference's vocabulary for it.
 		]=]
 		local button = Instance.new("TextButton")
 		button.Name = "Tab_" .. tab.Id
 		button.Position = UDim2.fromOffset(0, y)
 		button.Size = UDim2.new(1, 0, 0, UiTheme.TabHeight)
-		button.BackgroundColor3 = BUTTON
-		button.BackgroundTransparency = 0
+		button.BackgroundTransparency = 1
 		button.BorderSizePixel = 0
 		button.Font = FONT
 		button.TextSize = UiTheme.TabTextSize
-		button.TextColor3 = BUTTON_INK
+		button.TextColor3 = MENU_INK
 		button.TextXAlignment = Enum.TextXAlignment.Left
 		button.Text = "   " .. tab.Label
 		button.AutoButtonColor = false
 		button.ZIndex = 4
 		button.Parent = tabColumn
 
-		-- The button's own bevel, light on top-left and dark on bottom-right.
-		-- Drawn as four child frames rather than a stroke, for the reason
-		-- `drawBevel` gives: a stroke is one colour on four sides.
-		for _, spec in
-			{
-				{ name = "TL", pos = UDim2.fromScale(0, 0), size = UDim2.new(1, 0, 0, 1), colour = BEVEL_LIGHT },
-				{ name = "L", pos = UDim2.fromScale(0, 0), size = UDim2.new(0, 1, 1, 0), colour = BEVEL_LIGHT },
-				{ name = "BR", pos = UDim2.fromScale(0, 1), size = UDim2.new(1, 0, 0, 1), colour = BEVEL_DARK },
-				{ name = "R", pos = UDim2.fromScale(1, 0), size = UDim2.new(0, 1, 1, 0), colour = BEVEL_DARK },
-			}
-		do
-			local line = Instance.new("Frame")
-			line.Name = "Edge_" .. spec.name
-			line.Position = spec.pos
-			line.Size = spec.size
-			line.BackgroundColor3 = spec.colour
-			line.BorderSizePixel = 0
-			line.ZIndex = 5
-			line.Parent = button
-		end
+		local marker = Instance.new("TextLabel")
+		marker.Name = "Marker"
+		marker.Position = UDim2.fromOffset(2, 0)
+		marker.Size = UDim2.fromOffset(10, UiTheme.TabHeight)
+		marker.BackgroundTransparency = 1
+		marker.Font = FONT
+		marker.TextSize = UiTheme.TabTextSize
+		marker.TextColor3 = UiTheme.color(UiTheme.Palette.HudOrange)
+		marker.TextXAlignment = Enum.TextXAlignment.Left
+		marker.TextYAlignment = Enum.TextYAlignment.Center
+		marker.Text = ">"
+		marker.Visible = false
+		marker.ZIndex = 5
+		marker.Parent = button
 
 		button.MouseEnter:Connect(function()
 			if self._current ~= tab.Id then
-				button.BackgroundColor3 = BUTTON_HOT
+				button.TextColor3 = HOVER
 			end
 		end)
 		button.MouseLeave:Connect(function()
 			if self._current ~= tab.Id then
-				button.BackgroundColor3 = BUTTON
+				button.TextColor3 = MENU_INK
 			end
 		end)
 		button.MouseButton1Click:Connect(function()
@@ -512,7 +513,7 @@ function GameMenu.new(): GameMenu
 		end)
 		self._tabs[tab.Id] = button
 		table.insert(self._order, tab.Id)
-		y += UiTheme.TabHeight + 6
+		y += UiTheme.TabHeight
 	end
 
 	-- The pages. Every one of them is built once and shown by visibility: the
@@ -624,33 +625,20 @@ function GameMenu.SetTab(self: Internal, id: string)
 			page.Visible = selected
 		end
 		--[=[
-			SELECTED IS PRESSED, NOT COLOURED.
+			THE ACTIVE TAB IS MARKED IN THE GUTTER, AS IN THE REFERENCE.
 
-			The active tab is darker than the others and its bevel is
-			inverted -- light lines on the bottom and right. That is the
-			reference's cue: a pressed button looks pushed in. Colouring the
-			text would be a second vocabulary for the same state, and the
-			menu already uses colour for nothing else.
+			A gold `>` before the label, and the label at full brightness. No
+			fill, no inverted bevel: the reference's menus do not put a plaque
+			behind the item you are on, they point at it.
 		]=]
-		button.BackgroundColor3 = if selected then BEVEL_DARK else BUTTON
-		button.TextColor3 = if selected then TEXT else BUTTON_INK
-		-- The four edges, two light and two dark when raised, swapped when
-		-- pressed. Named in a table so the read is "which corners are light",
-		-- not four near-identical lines.
-		for _, edge in
-			{
-				{ name = "Edge_TL", lit = not selected },
-				{ name = "Edge_L", lit = not selected },
-				{ name = "Edge_BR", lit = selected },
-				{ name = "Edge_R", lit = selected },
-			}
-		do
-			local frame = button:FindFirstChild(edge.name)
-			if frame and frame:IsA("Frame") then
-				frame.BackgroundColor3 = if edge.lit then BEVEL_LIGHT else BEVEL_DARK
-			end
+		local marker = button:FindFirstChild("Marker")
+		if marker and marker:IsA("TextLabel") then
+			marker.Visible = selected
 		end
+		button.TextColor3 = if selected then HOVER else MENU_INK
+		button.TextTransparency = if selected then 0 else 0.08
 	end
+
 	if id == "Map" then
 		self:RefreshMap(self._mapId)
 	end
