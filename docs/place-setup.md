@@ -100,6 +100,47 @@ Keep the maps far apart — the menu teleports between them, it does not hide th
 
 ## 3. Lighting
 
+### First: empty it
+
+A place made from Roblox's own templates starts with children under `Lighting`
+that this project does not want, and two of them **hide properties**:
+
+```
+Lighting
+├── Atmosphere      <- hides FogColor, FogStart, FogEnd
+├── Sky             <- template skybox
+├── Bloom           <- a colour grade, see below
+├── DepthOfField    <- blur
+└── SunRays         <- light shafts
+```
+
+**Delete all five.** Then the fog properties reappear; while an `Atmosphere`
+exists, Studio removes them from the Properties panel entirely (the engine
+still has them, it just stops offering the fog controls because the atmosphere
+wins).
+
+`Bloom`, `DepthOfField`, `SunRays` and any `ColorCorrectionEffect` are the one
+thing that would make the monochrome interface and the world stop agreeing, so
+they go regardless of taste.
+
+### Technology is now LightingStyle
+
+`Lighting.Technology` was deprecated in 2025 and replaced by two properties:
+`LightingStyle` and `PrioritizeLightingQuality`. Neither is scriptable, and the
+engine maps the old values:
+
+| old `Technology` | new |
+|---|---|
+| `Voxel` (what this project wants) | `LightingStyle = Soft`, `PrioritizeLightingQuality = Disabled` |
+| `ShadowMap` | `Soft` + `Enabled` |
+| `Future` | `Realistic` + `Enabled` |
+
+`Voxel` no longer exists in any Studio newer than 2025, which is why it is not
+in the list. **The table below says `Voxel` because that is the intent; set the
+pair in the right-hand column instead.**
+
+### The values
+
 The game is black screens and white text; the world is grey boxes. Settings that match that look:
 
 | Property | Value | Why |
@@ -112,9 +153,13 @@ The game is black screens and white text; the world is grey boxes. Settings that
 | `EnvironmentSpecularScale` | `0.2` | |
 | `GlobalShadows` | `true` | |
 | `FogEnd` | `900` | Far enough to see the next gap, near enough to hide the map's edge. |
-| `Technology` | **Voxel** | `ShadowMap` costs more and buys nothing on untextured boxes. |
+| `Technology` / `LightingStyle` | **`Soft` + `PrioritizeLightingQuality = Disabled`** | the old `Voxel`. `Realistic` costs more and buys nothing on untextured boxes. |
 
-**Atmosphere** (optional): `Density 0.25`, `Offset 0.1`, `Color 190,195,205`. It gives distance without hiding anything. Skip it if the map is small.
+**Fog instead of Atmosphere.** The old note here suggested an `Atmosphere`
+with `Density 0.25`. Do not: it hides the fog controls, it renders on every
+device that can run this game, and `FogEnd` already does the one job that
+matters — hiding the edge of the map at 900 studs. `FogStart` can stay at its
+default; fog that begins at 0 is a grey wash over everything within reach.
 
 `ColorCorrectionEffect`, `BloomEffect`, `BlurEffect`: **off.** The interface is already monochrome; a colour grade is the one thing that would make the menu and the world stop agreeing.
 
