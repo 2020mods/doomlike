@@ -38,6 +38,11 @@ local function context(): { [string]: any }
 	return {
 		Movement = movement.controller(),
 		Character = Players.LocalPlayer and Players.LocalPlayer.Character,
+		-- The checkpoint stage and the speedometer reading. Both are the
+		-- answer to "did the feature I am looking at actually run", and a
+		-- dump without them cannot tell a broken respawn from an unreached
+		-- checkpoint.
+		Speed = if manager then manager:get("Speed") else nil,
 	}
 end
 

@@ -66,7 +66,12 @@ end
 ---@param mapId any
 ---@param seconds any
 ---@return
-local function record(player: Player, mapId: any, seconds: any)
+---@param player Player
+---@param mapId any
+---@param seconds any
+---@param _splits any the per-zone splits, not used by the record itself
+---@param ranked any false when the run used a checkpoint
+local function record(player: Player, mapId: any, seconds: any, _splits: any, ranked: any)
 	if type(mapId) ~= "string" then
 		warn(string.format("[godlike run] %s reported a finish with a non-string map", player.Name))
 		return
@@ -86,6 +91,33 @@ local function record(player: Player, mapId: any, seconds: any)
 			player.Name,
 			mapId,
 			tostring(mapService.mapOf(player))
+		))
+		return
+	end
+
+	--[=[
+		A RUN WITH A CHECKPOINT RESP AWN IS NOT A RECORD.
+
+		The rank is the whole point of having checkpoints in a scored mode: the
+		player who fell and came back to their stage has still done the map,
+		and telling them they are slower than everyone who did not fall is
+		one thing -- but writing a number that was earned with a respawn into
+		the SAME table as the no-respawn times makes the table meaningless.
+
+		So a respawned run is REPORTED and not STORED, and the player is told
+		which of the two happened. The flag comes from the client because the
+		client is where the run lives; a client that lies about it is lying
+		about its place on a scoreboard for friends, which is the same trust
+		boundary RunRecord already runs on. `ranked ~= false` rather than
+		`ranked == true` keeps an older client (`nil`) writing records, so the
+		two versions of the client do not have to ship together.
+	]=]
+	if ranked == false then
+		print(string.format(
+			"[godlike run] %s finished %s in %.2fs with a respawn -- not recorded",
+			player.Name,
+			mapId,
+			seconds :: number
 		))
 		return
 	end

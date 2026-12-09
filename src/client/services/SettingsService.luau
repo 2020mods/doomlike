@@ -198,6 +198,13 @@ local function leaveToMenu()
 	if run then
 		run.leave()
 	end
+	-- The speedometer and the checkpoint state belong to the run too. Leaving
+	-- them behind means the next map opens with the previous map's jumps and
+	-- peak on screen, which reads as a bug in the wrong map.
+	local speed = managerRef and managerRef:get("Speed")
+	if speed then
+		speed.leave()
+	end
 	local menuService = managerRef and managerRef:get("MenuService")
 	if menuService and menuService.show then
 		menuService.show()

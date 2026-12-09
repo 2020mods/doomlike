@@ -171,6 +171,9 @@ add(Shared:WaitForChild("core"), "UiRegistry")
 add(clientRoot:WaitForChild("ui"), "Menu")
 add(clientRoot:WaitForChild("ui"), "DebugHudPanel")
 add(clientRoot:WaitForChild("ui"), "TimerPanel")
+-- The speed/jumps/checkpoint readout. A widget beside the timer, not inside
+-- it: the timer stops when a run ends and the speedometer does not.
+add(clientRoot:WaitForChild("ui"), "RunHudPanel")
 add(clientRoot:WaitForChild("ui"), "Automap")
 add(clientRoot:WaitForChild("ui"), "LeaderboardPanel")
 -- The settings screen. A widget like the ones above, and a factory for the

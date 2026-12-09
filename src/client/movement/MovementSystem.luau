@@ -61,6 +61,9 @@ GoldSrcPlayerMove.init(CollisionWorld, GoldSrcMovement)
 -- wrong world until you can see which of the two was missing.
 local PLAYER_MOVE_INJECTED = true
 local MathUtil = require(sharedRoot:WaitForChild("util"):WaitForChild("MathUtil"))
+-- The speedometer's rules, so the HUD and the engine agree on what a jump
+-- gained rather than each computing it.
+local Speedometer = require(sharedRoot:WaitForChild("maps"):WaitForChild("Speedometer"))
 local ActionLog = require(sharedRoot:WaitForChild("diagnostics"):WaitForChild("ActionLog"))
 
 --[=[
@@ -90,6 +93,23 @@ export type MovementTelemetry = {
 	LastJumpSpeedGain: number,
 	JumpsThisAirborne: number,
 	SpeedAtJumpStart: number,
+	--[=[
+		THE TWO NUMBERS A BHOP HUD CHANGES ITS MIND ON.
+
+		`JumpsThisAirborne` above is the engine's own count and it RESETS to
+		zero on the ground, which makes it useless as a session total: the
+		counter would flicker 0, 1, 0, 1 for a player who is bhopping
+		perfectly. These two are the monotonic versions the speedometer reads:
+
+		  JumpsTotal        every jump the engine applied, since the character
+		                    was created -- never reset, never inferred;
+		  LandedTicksAgo    how many fixed steps ago the body last touched the
+		                    ground, or a large number while it never has. A
+		                    take-off one tick after a landing is a bhop; the
+		                    same take-off ten ticks later is a normal jump.
+	]=]
+	JumpsTotal: number,
+	LandedTicksAgo: number,
 	SimulationHz: number,
 	ProfileId: string,
 	FamiliesModel: string,
@@ -158,6 +178,13 @@ type InternalMovementController = MovementController & {
 	_jumpsThisAirborne: number,
 	_speedAtJumpStart: number,
 	_lastJumpSpeedGain: number,
+	-- Monotonic, unlike _jumpsThisAirborne: see the telemetry notes above.
+	_jumpsTotal: number,
+	-- Fixed steps since the last grounded step. Large means "not since spawn".
+	_ticksSinceLanding: number,
+	-- The horizontal speed at the end of the previous telemetry read, in engine
+	-- units, so a jump's gain is a real difference and not a copy of itself.
+	_speedAtPreviousRead: number,
 	_isAirStrafing: boolean,
 	_airAddSpeed: number,
 	_airAccelSpeed: number,
@@ -248,6 +275,9 @@ function MovementSystem.new(): MovementController
 			_strafeInput = 0,
 			_airborne = false,
 			_jumpsThisAirborne = 0,
+			_jumpsTotal = 0,
+			_ticksSinceLanding = 1000,
+			_speedAtPreviousRead = 0,
 			_speedAtJumpStart = 0,
 			_lastJumpSpeedGain = 0,
 			_isAirStrafing = false,
@@ -396,6 +426,11 @@ function MovementSystem.AttachCharacter(self: InternalMovementController, charac
 	self._jumpsThisAirborne = 0
 	self._lastJumpSpeedGain = 0
 	self._airborne = false
+	-- A new body is a new run: the monotonic counters restart with it, so the
+	-- HUD cannot show the previous character's jumps on this one.
+	self._jumpsTotal = 0
+	self._ticksSinceLanding = 1000
+	self._speedAtPreviousRead = 0
 
 	--[=[
 		Two things have to be true before a custom controller can work at all.
@@ -889,15 +924,36 @@ function MovementSystem._simulateStep(
 		log:NoteLand(posStuds, speedStuds)
 	end
 
+	--[=[
+		THE TWO COUNTERS, AND WHY THEY ARE NOT THE SAME COUNTER.
+
+		`_jumpsThisAirborne` is the engine's, and it clears on the ground --
+		correct for the oldbuttons gate, useless as a session total.
+
+		`_jumpsTotal` counts the same events and never clears, so a player
+		bhopping perfectly sees a number that goes up by one each jump rather
+		than flickering 0,1,0,1. `_ticksSinceLanding` is what tells a bhop
+		from a jump after a walk: it is reset on every grounded step and
+		grows by one per step in the air, so a take-off one tick after a
+		landing is a bhop and the same take-off ten ticks later is not.
+
+		A jump and a landing CAN happen on the same step -- the body lands on
+		the tick the jump is applied, which is exactly a bhop. The landing is
+		counted first, so the take-off sees a fresh landing and the chain
+		survives.
+	]=]
 	if state.onGround then
 		self._airborne = false
 		self._jumpsThisAirborne = 0
+		self._ticksSinceLanding = 0
 	else
 		self._airborne = true
+		self._ticksSinceLanding += 1
 	end
 	if result.events.jumped then
 		self._speedAtJumpStart = math.sqrt(state.vx * state.vx + state.vy * state.vy)
 		self._jumpsThisAirborne += 1
+		self._jumpsTotal += 1
 		self._airborne = true
 	end
 
@@ -1415,9 +1471,20 @@ end
 
 function MovementSystem.GetTelemetry(self: InternalMovementController): MovementTelemetry
 	local speed = math.sqrt(self._vx * self._vx + self._vz * self._vz)
+
 	local yaw = if self._lookSink then self._lookSink:GetYaw() else 0
 	local gsYawForTelemetry = MovementSystem.goldSrcYaw(yaw)
-	return {
+	--[=[
+		THE PREVIOUS READ IS TAKEN BEFORE THIS ONE REPLACES IT.
+
+		`_speedAtPreviousRead` is the other end of the next frame's gain. It is
+		written at the END of this function, after the table is built, so the
+		number the caller sees and the number stored for next time are the same
+		read -- not the same value used as both ends, which would be a
+		permanent zero.
+	]=]
+	local previousSpeed = self._speedAtPreviousRead
+	local telemetry: MovementTelemetry = {
 		HorizontalSpeed = speed,
 		-- The HUD's "u/s" readout: studs back into ENGINE units. 1 unit is
 		-- 1/13.2 stud, so at 250 u/s the number says 250.
@@ -1432,8 +1499,24 @@ function MovementSystem.GetTelemetry(self: InternalMovementController): Movement
 		AirAddSpeed = self._airAddSpeed,
 		AirAccelSpeed = self._airAccelSpeed,
 		AirWishSpeedCapped = self._airWishSpeedCapped,
-		LastJumpSpeedGain = self._lastJumpSpeedGain,
+		--[=[
+			THE GAIN WAS A FIELD NOTHING EVER WROTE.
+
+			It stayed zero for the life of the process, and the HUD would have
+			printed a confident "GAIN 0" on every jump. It is now the change in
+			speed between two telemetry reads, through the speedometer's own
+			rule, which the offline suite pins.
+
+			THE JUMP USE CASE, STATED BECAUSE IT IS THE ONE THAT MATTERS: a jump
+			is applied BETWEEN two reads, so `speed` here is already the speed
+			after the impulse -- which is why there is a separate `_speedAtJumpStart`
+			in the state. Reading `speed` for both ends would make every gain
+			zero and look exactly like the bug this replaces.
+		]=]
+		LastJumpSpeedGain = Speedometer.jumpGain(previousSpeed, speed * ScaleConfig.MapUnitsPerStud),
 		JumpsThisAirborne = self._jumpsThisAirborne,
+		JumpsTotal = self._jumpsTotal,
+		LandedTicksAgo = self._ticksSinceLanding,
 		SpeedAtJumpStart = self._speedAtJumpStart,
 		SimulationHz = 1 / self._stepSeconds,
 		ProfileId = self._profile.Id,
@@ -1456,6 +1539,8 @@ function MovementSystem.GetTelemetry(self: InternalMovementController): Movement
 		-- Verified at yaw 0/45/90/180/-90 against the camera's right vector.
 		WorldRight = axisName(-math.sin(gsYawForTelemetry), math.cos(gsYawForTelemetry)),
 	}
+	self._speedAtPreviousRead = telemetry.HorizontalSpeedQuakeUnits
+	return telemetry
 end
 
 function MovementSystem.Destroy(self: InternalMovementController)

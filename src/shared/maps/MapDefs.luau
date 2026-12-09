@@ -59,6 +59,30 @@ export type Zone = {
 	Size: Vector3,
 }
 
+--[=[
+	A CHECKPOINT IS A PART THE MAP MAKES, NOT A NUMBER IN A TABLE.
+
+	`CheckpointNN` is a Part, and the player is "in stage NN" while the hull
+	overlaps it. `FloorY` is the stage's own idea of too low: the bottom of
+	the checkpoint part minus a margin unless the part carries a `FloorY`
+	attribute of its own, so a map can put a pit in one section and a basement
+	in another without a world-wide kill plane.
+
+	The stage exists as a part rather than as an id because that is the only
+	way it survives being copied, moved and duplicated in Studio -- which is
+	how maps are made here.
+]=]
+export type Checkpoint = {
+	Id: string,
+	Number: number,
+	Position: Vector3,
+	Size: Vector3,
+	FloorY: number,
+	-- The point a respawn puts the body AT, which is the marker itself raised
+	-- by half a hull so the soles land on it rather than inside it.
+	Respawn: Vector3,
+}
+
 export type MapEntry = {
 	Id: string,
 	Name: string,
@@ -70,6 +94,20 @@ export type MapEntry = {
 	EndSize: Vector3?,
 	-- Sorted by Number. Empty when the map has no zones, which is legal.
 	Zones: { Zone },
+	--[=[
+		WHERE A FALL SENDS THE PLAYER BACK TO.
+
+		Sorted by Number, like the zones. Empty means the map is a single
+		stage and a fall sends the player to the Spawnpoint -- the honest
+		behaviour for a map that was built without checkpoints, and the reason
+		this is a list rather than an error.
+	]=]
+	Checkpoints: { Checkpoint },
+	-- The Y below which a fall in this map counts as a fall. Derived from the
+	-- map's own geometry: the lowest solid part in the folder, minus a body.
+	-- A fixed number here would be wrong for every map built at a different
+	-- height, and maps are built at different heights on purpose.
+	FallY: number,
 	IsLobby: boolean,
 }
 
@@ -87,6 +125,8 @@ local LOBBY_ID = "MAP00"
 
 -- Zones, Spawnpoint and Endpoint are matched against these.
 local ZONE_PATTERN = "^Zone(%d%d)$"
+-- Checkpoint01 on the start plate, then one per stage boundary.
+local CHECKPOINT_PATTERN = "^Checkpoint(%d%d)$"
 local SPAWN_NAME = "Spawnpoint"
 
 --[=[
@@ -222,6 +262,79 @@ local function zonesOf(folder: Instance): { Zone }
 	return zones
 end
 
+--- Every CheckpointNN part in the folder, in numeric order.
+---
+--- The respawn point is derived the same way the Spawnpoint is: the plate's
+--- top plus half a standing hull, so the soles land on the marker. A marker
+--- with no height would put the body's centre on it and half a body inside
+--- the floor, which is the "spawn next to the checkpoint" report with a new
+--- name.
+---@param folder Instance
+---@return { Checkpoint }
+local function checkpointsOf(folder: Instance): { Checkpoint }
+	local points: { Checkpoint } = {}
+	for _, child in folder:GetChildren() do
+		local number = string.match(child.Name, CHECKPOINT_PATTERN)
+		if number and child:IsA("BasePart") then
+			local part = child :: any
+			local size = part.Size :: Vector3
+			local position = part.Position :: Vector3
+			-- A map may say where its own floor is; without it, the checkpoint
+			-- part is the floor, because that is what the player stands on.
+			local floorAttribute = part:GetAttribute("FloorY")
+			local floorY = if type(floorAttribute) == "number"
+				then floorAttribute :: number
+				else position.Y + size.Y * 0.5
+			table.insert(points, {
+				Id = child.Name,
+				Number = tonumber(number) :: number,
+				Position = position,
+				Size = size,
+				FloorY = floorY,
+				Respawn = Vector3.new(position.X, position.Y + size.Y * 0.5 + SPAWN_HULL_HEIGHT * 0.5, position.Z),
+			})
+		end
+	end
+	table.sort(points, function(a, b)
+		return a.Number < b.Number
+	end)
+	return points
+end
+
+--- The Y below which this map considers the player fallen.
+---
+--- Derived from the parts the map actually has, not from a constant: maps are
+--- built at different heights on purpose, and a world-wide kill plane would
+--- be wrong for every one of them. A body and a half of margin below the
+--- lowest solid surface means a player who is merely standing at the bottom
+--- of a descending map is not "fallen", while one who missed a jump is.
+---@param folder Instance
+---@param spawnY number the Y the player arrives at
+---@return number
+local function fallYOf(folder: Instance, spawnY: number): number
+	local lowest = spawnY
+	for _, descendant in folder:GetDescendants() do
+		if descendant:IsA("BasePart") then
+			local part = descendant :: any
+			-- Geometry only: a Folder, a Model or a StringValue has no Size,
+			-- and a loop whose job is to report a number must not fall over on
+			-- a node type it did not expect. This is also why the check is on
+			-- the VALUES rather than on IsA: an unfinished part is still a
+			-- part, and one bad node should not lose the whole map's floor.
+			local position = part.Position
+			local size = part.Size
+			local collides = part.CanCollide
+			if position and size and (collides == nil or collides == true) then
+				local bottom = position.Y - size.Y * 0.5
+				if bottom < lowest then
+					lowest = bottom
+				end
+			end
+		end
+	end
+	return lowest - SPAWN_HULL_HEIGHT
+end
+
 --- Build one row from one folder, or say why it cannot be a map.
 ---@param folder Instance
 ---@return MapEntry?, string?
@@ -279,6 +392,8 @@ local function readMap(folder: Instance): (MapEntry?, string?)
 		End = endPoint,
 		EndSize = endSize,
 		Zones = if isLobby then {} else zonesOf(folder),
+		Checkpoints = if isLobby then {} else checkpointsOf(folder),
+		FallY = fallYOf(folder, spawn.Y),
 		IsLobby = isLobby,
 	}, nil
 end
