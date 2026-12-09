@@ -1987,6 +1987,26 @@ check(
 }
 
 //[=[
+// `Shared` EXISTS ONCE, IN ReplicatedStorage.
+//
+// `default.project.json` mapped `src/shared` three times: into
+// ReplicatedStorage (where every module reads it), into ServerScriptService
+// and into StarterPlayerScripts. The last two were leftovers from a tree that
+// required modules locally; by the time this check exists, every `require` in
+// both bootstraps walks `ReplicatedStorage.Shared`, so the two extra copies
+// were 41 duplicate ModuleScripts each -- visible in the Explorer, loaded by
+// nobody, and indistinguishable from the real tree at a glance.
+//
+// The check is a substring search rather than a tree walk because the failure
+// is "the mapping exists at all", at any depth.
+//]=]
+{
+	const projectText = fs.readFileSync(PROJECT, "utf8");
+	const occurrences = projectText.split('"$path": "src/shared"').length - 1;
+	check(occurrences === 1, "src/shared is mapped exactly once (ReplicatedStorage.Shared)", `found ${occurrences} mappings`);
+}
+
+//[=[
 // A LOCAL NAMED `table` SHADOWS THE STANDARD LIBRARY, AND THE ERROR IS NOT
 // NEAR `table`. `local table = Instance.new("Frame")` in `ui/LeaderboardPanel`
 // was followed forty lines later by `table.insert(...)`, which threw

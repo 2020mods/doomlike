@@ -36,9 +36,6 @@
 			"$className": "ServerScriptService",
 			"Server": {
 				"$path": "src/server"
-			},
-			"Shared": {
-				"$path": "src/shared"
 			}
 		},
 		"StarterPlayer": {
@@ -46,9 +43,6 @@
 			"StarterPlayerScripts": {
 				"Client": {
 					"$path": "src/client"
-				},
-				"Shared": {
-					"$path": "src/shared"
 				}
 			}
 		}
