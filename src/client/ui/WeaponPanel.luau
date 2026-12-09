@@ -124,15 +124,29 @@ local SHAPES: { [string]: { Piece } } = {
 	single light grey at three tones, and the SILHOUETTE is what tells a knife
 	from a launcher. That is also how a pixel-art weapon reads at this size.
 ]=]
+--[=[
+	THE TONES ARE GUN METAL, NOT PORCELAIN.
+
+	The previous sprite was three greys between 84 and 235, which is a white
+	plastic object at the bottom of a grey screen. A GoldSrc viewmodel is dark:
+	the T model's shotgun in the reference reads as almost black with a thin
+	highlight along the top of the barrel.
+
+	Keeping one hue and three weights is still the rule -- the SILHOUETTE tells
+	the knife from the launcher, and that is what a crude sprite can honestly
+	do. What changed is the range: 30 to 120 instead of 84 to 235, so the gun
+	sits DARKER than the world behind it and reads as an object in front of it.
+]=]
 local TONES: { [string]: Color3 } = {
-	Light = Color3.fromRGB(235, 238, 242),
-	Body = Color3.fromRGB(160, 166, 174),
-	Dark = Color3.fromRGB(84, 88, 94),
+	Light = Color3.fromRGB(122, 126, 132),
+	Body = Color3.fromRGB(72, 76, 82),
+	Dark = Color3.fromRGB(30, 33, 37),
 }
 
---- The one colour a muzzle flash is allowed to be. It is the only warm pixel
---- on screen, which is why a 60 ms flash is enough to read.
-local FLASH_COLOR = Color3.fromRGB(255, 226, 150)
+--- The one colour a muzzle flash is allowed to be: the HUD ochre, so the flash
+--- and the numbers are the same interface. It is the only warm pixel on
+--- screen, which is why a 60 ms flash is enough to read.
+local FLASH_COLOR = UiTheme.color(UiTheme.Palette.HudOrange)
 
 -- The sprite's scale: one unit of the shapes above is this many pixels. The
 -- sprite is anchored bottom-centre and grows upward, so a small window shrinks
@@ -227,23 +241,32 @@ function WeaponPanel.new(): WeaponPanel
 	self._flash = flash
 
 	--[=[
-		THE SLOT STRIP AND THE NAME.
+		THE SLOT STRIP: THE FIVE WEAPONS, THE HELD ONE AT FULL WEIGHT.
 
-		Two lines, bottom-right, faint: the weapon the player holds and the
-		like. It is the only place the numbers 1..5 exist on screen, and
-		without it the digits are a guess.
+		This is the CS 1.6 weapon list in the bottom right, and it is the one
+		place the digits 1..5 exist on screen -- without it the numbers are a
+		guess. It replaces a single faint grey label that named the current
+		weapon and said nothing about the other four.
+
+		One label with the whole list, not five frames: the list only changes
+		when the player switches, so a line of text is the cheapest thing that
+		can be redrawn on a keypress. The held slot is bracketed rather than
+		coloured differently, because colour is used for "you are losing speed"
+		elsewhere on this screen.
+
+		`[1 KNIFE]  2 PISTOL  3 SHOTGUN  4 RIFLE  5 LAUNCHER`
 	]=]
 	local note = Instance.new("TextLabel")
-	note.Name = "WeaponName"
+	note.Name = "WeaponSlots"
 	note.AnchorPoint = Vector2.new(1, 1)
-	note.Position = UDim2.new(1, -24, 1, -20)
-	note.Size = UDim2.fromOffset(560, 22)
+	note.Position = UDim2.new(1, -22, 1, -22)
+	note.Size = UDim2.fromOffset(620, 20)
 	note.BackgroundTransparency = 1
-	note.Font = Enum.Font[UiTheme.Font]
-	note.TextSize = 20
+	note.Font = UiTheme.font(UiTheme.HudFont)
+	note.TextSize = 15
 	note.TextXAlignment = Enum.TextXAlignment.Right
 	note.TextYAlignment = Enum.TextYAlignment.Bottom
-	note.TextColor3 = UiTheme.color(UiTheme.Palette.InkDim)
+	note.TextColor3 = UiTheme.color(UiTheme.Palette.HudOrange)
 	note.TextTransparency = 0.35
 	note.Text = ""
 	note.Parent = gui

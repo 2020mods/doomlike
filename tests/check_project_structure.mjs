@@ -971,14 +971,39 @@ check(
 		// The look comes from the theme, like every screen.
 		check(/UiTheme/.test(hud) && /UiTheme\.color/.test(hud),
 			"the HUD takes its colours from UiTheme, not from literals");
+
+		//[=[
+		// THE HUD IS BOXES, NOT NUMBERS ON THE WORLD.
+		//
+		// The play-test screenshot that caused the redesign is the argument:
+		// white type at 46 px over a bright sky, with nothing behind it. The
+		// fix is a fill plus a one-pixel edge, and this checks that both are
+		// still there -- a fill with no edge disappears against a dark wall,
+		// an edge with no fill is a hollow box that reads as a bug.
+		//]=]
+		check(/BackgroundColor3 = PANEL/.test(hud) && /Palette\.HudPanelAlpha/.test(hud),
+			"the HUD labels sit on a fill, not on the world");
+		check(/BackgroundColor3 = EDGE/.test(hud) && /Palette\.EdgeAlpha/.test(hud),
+			"and the fill has a one-pixel edge");
+		check(/Vgui\.corners\(/.test(hud), "and is placed from the shared corner arithmetic");
+		check(/Vgui\.crosshair\(/.test(hud),
+			"the crosshair is drawn, because the cursor is hidden and nothing else draws one");
 	}
 
-	// The colour comes from UiTheme now, so the check follows it there: the
-	// point is that the page is black, not where the black is written down.
-	check(/background\s*=\s*UiTheme\.color\(UiTheme\.Palette\.Background\)/.test(menuCode)
-		&& /Background = \{ 0, 0, 0 \}/.test(fs.readFileSync(path.join(SRC, "shared", "config", "UiTheme.luau"), "utf8")),
-		"the menu background is black, not a painted skyline",
-		"a picture behind the list is something to read past on the way to the list");
+	//[=[
+	// THE MENU IS A SHEET, AND THE RULE IS STILL "NO PICTURE BEHIND IT".
+	//
+	// It used to assert a black page, because black was the identity. The
+	// design is a VGUI sheet now, so the assertion follows the palette entry
+	// that actually paints it -- and keeps the original point, which is the
+	// one that survives both designs: there is no artwork behind the list,
+	// because artwork behind a list is something to read past.
+	//]=]
+	const themeSource = fs.readFileSync(path.join(SRC, "shared", "config", "UiTheme.luau"), "utf8");
+	check(/background\s*=\s*UiTheme\.color\(UiTheme\.Palette\.MenuSheet\)/.test(menuCode)
+		&& /MenuSheet = \{ \d+, \d+, \d+ \}/.test(themeSource),
+		"the menu background is the theme's VGUI sheet",
+		"one palette entry, so the menu and the Escape page are the same grey");
 	check(!/paintBackground|Skyline|Silhouettes/.test(menuCode),
 		"the procedural artwork is gone with it");
 	// The name on the front door. It is a product decision, and a stray edit to
@@ -2275,15 +2300,22 @@ check(
 //[=[
 // THE GAME MENU IS THE SAME STYLE AS EVERY OTHER SCREEN.
 //
-// Black page, white ink, one slab for selection -- the theme's palette, not a
-// second one. The failure this prevents is the one 13 fixed for the map list:
-// a new screen with its own colours, which then drifts from the rest.
+// It was black page, white ink, one slab for selection. It is now a VGUI
+// sheet: a grey panel with a bevel, a title bar, and pressed buttons. The
+// RULE is unchanged and is what this block checks -- every colour and every
+// measurement comes from the theme, and the panel is drawn with the shared
+// VGUI arithmetic rather than with numbers invented in this file. The old
+// assertions named the old palette entries, so they are replaced rather than
+// deleted: a check that still looks for `Palette.Background` would pass on a
+// menu that no longer draws one.
 //]=]
 {
 	const menu = fs.readFileSync(path.join(clientRoot, "ui", "GameMenu.luau"), "utf8");
-	check(/UiTheme\.color\(UiTheme\.Palette\.Background\)/.test(menu), "the menu page is the theme's background");
+	check(/UiTheme\.color\(UiTheme\.Palette\.MenuSheet\)/.test(menu), "the menu sheet is the theme's VGUI grey");
 	check(/UiTheme\.color\(UiTheme\.Palette\.Ink\)/.test(menu), "and its text is the theme's ink");
-	check(/UiTheme\.color\(UiTheme\.Palette\.Slab\)/.test(menu), "and a selected tab is the theme's slab");
+	check(/UiTheme\.Palette\.MenuButton/.test(menu), "and its buttons come from the theme's button pair");
+	check(/require\(Shared:WaitForChild\("config"\):WaitForChild\("Vgui"\)\)/.test(menu),
+		"the panel is laid out with the shared VGUI arithmetic");
 	check(!/Color3\.fromRGB\(\s*(?:2[0-9]{2}|1[0-9]{2})\s*,/.test(menu), "with no colour literals of its own",
 		"a second palette is how two screens stop matching");
 	check(/UiTheme\.TabTextSize|UiTheme\.TabHeight/.test(menu), "and its measurements come from the theme");

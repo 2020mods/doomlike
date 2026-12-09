@@ -32,12 +32,10 @@
 
 local RunService = game:GetService("RunService")
 
-local UiRegistry = require(
-	game:GetService("ReplicatedStorage")
-		:WaitForChild("Shared")
-		:WaitForChild("core")
-		:WaitForChild("UiRegistry")
-)
+local Shared = game:GetService("ReplicatedStorage"):WaitForChild("Shared")
+local UiRegistry = require(Shared:WaitForChild("core"):WaitForChild("UiRegistry"))
+local UiTheme = require(Shared:WaitForChild("config"):WaitForChild("UiTheme"))
+local Vgui = require(Shared:WaitForChild("config"):WaitForChild("Vgui"))
 
 export type Timer = {
 	SetVisible: (self: Timer, visible: boolean) -> (),
@@ -61,10 +59,27 @@ type InternalTimer = Timer & {
 local TimerPanel = {}
 TimerPanel.__index = TimerPanel
 
+--[=[
+	THE COLOURS COME FROM THE THEME, NOT FROM HERE.
+
+	The previous version had its own three colours -- a blue-white, a grey and
+	an amber -- which were close to the theme's and not equal to it. On screen
+	that reads as "the timer is a different kind of thing from the HUD", which
+	is the opposite of what a HUD is for.
+
+	Timing type is ochre; the splits are ochre at lower weight; a flash is the
+	alert red, which is the only moment this widget raises its voice.
+]=]
+local ORANGE = UiTheme.color(UiTheme.Palette.HudOrange)
+local WHITE = UiTheme.color(UiTheme.Palette.Ink)
+local ALERT = UiTheme.color(UiTheme.Palette.Alert)
+local PANEL = UiTheme.color(UiTheme.Palette.HudPanel)
+local EDGE = UiTheme.color(UiTheme.Palette.Edge)
+
 local COLORS = {
-	text = Color3.fromRGB(240, 244, 248),
-	dim = Color3.fromRGB(150, 158, 168),
-	accent = Color3.fromRGB(226, 168, 74),
+	text = ORANGE,
+	dim = WHITE,
+	accent = ALERT,
 }
 
 function TimerPanel.new(): Timer
@@ -75,33 +90,70 @@ function TimerPanel.new(): Timer
 	gui.ResetOnSpawn = false
 	gui.Enabled = false
 
+	--[=[
+		THE PANEL IS A FILL WITH A ONE-PIXEL EDGE, AS EVERY HUD BOX IS.
+
+		The previous version drew the timer on bare background at 28 px. At the
+		top centre of a bright sky that is the least readable place on the
+		screen, which is exactly where it has to go: the reference puts the
+		round timer there and a parkour run clock is the same object.
+
+		The box is 232 px wide because the longest line the widget can draw is
+		`00:00.00 TOTAL` at `HudBigValueSize`, and the width is fixed rather
+		than automatic so the box does not twitch as the seconds roll.
+	]=]
+	local edge = Instance.new("Frame")
+	edge.Name = "PanelEdge"
+	edge.AnchorPoint = Vector2.new(0.5, 0)
+	edge.Position = UDim2.new(0.5, 0, 0, 16)
+	edge.Size = UDim2.fromOffset(232, 62)
+	edge.BackgroundColor3 = EDGE
+	edge.BackgroundTransparency = UiTheme.Palette.EdgeAlpha
+	edge.BorderSizePixel = 0
+	edge.Parent = gui
+
 	local frame = Instance.new("Frame")
 	frame.Name = "Panel"
 	frame.AnchorPoint = Vector2.new(0.5, 0)
-	frame.Position = UDim2.new(0.5, 0, 0, 18)
-	frame.Size = UDim2.fromOffset(220, 64)
-	frame.BackgroundTransparency = 1
+	frame.Position = UDim2.new(0.5, 0, 0, 17)
+	frame.Size = UDim2.fromOffset(230, 60)
+	frame.BackgroundColor3 = PANEL
+	frame.BackgroundTransparency = UiTheme.Palette.HudPanelAlpha
+	frame.BorderSizePixel = 0
 	frame.Parent = gui
 
 	local total = Instance.new("TextLabel")
 	total.Name = "Total"
-	total.Size = UDim2.new(1, 0, 0, 34)
+	total.AnchorPoint = Vector2.new(0.5, 0)
+	total.Position = UDim2.new(0.5, 0, 0, 0)
+	total.Size = UDim2.new(1, 0, 0, 36)
 	total.BackgroundTransparency = 1
-	total.Font = Enum.Font.Code
-	total.TextSize = 28
+	total.Font = UiTheme.font(UiTheme.HudFont)
+	total.TextSize = 30
 	total.TextColor3 = COLORS.text
 	total.Text = "00:00.00"
 	total.Parent = frame
 
+	--[=[
+		THE SPLITS ARE THE SECOND LINE AND THEY DO NOT MOVE THE FIRST.
+
+		One label, newline-joined, top-aligned inside a fixed 22 px strip. The
+		panel is tall enough for the total plus one line of splits and no more:
+		a list that grows the panel would resize the timer box mid-run, which
+		is the same reason the HUD boxes are fixed.
+	]=]
 	local splits = Instance.new("TextLabel")
 	splits.Name = "Splits"
-	splits.Size = UDim2.new(1, 0, 0, 30)
-	splits.Position = UDim2.new(0, 0, 0, 34)
+	splits.AnchorPoint = Vector2.new(0.5, 0)
+	splits.Position = UDim2.new(0.5, 0, 0, 36)
+	splits.Size = UDim2.new(1, -12, 0, 22)
 	splits.BackgroundTransparency = 1
-	splits.Font = Enum.Font.Code
+	splits.Font = UiTheme.font(UiTheme.HudFont)
 	splits.TextSize = 14
-	splits.TextColor3 = COLORS.accent
+	splits.TextColor3 = COLORS.dim
+	splits.TextTransparency = 0.25
 	splits.Text = ""
+	splits.TextXAlignment = Enum.TextXAlignment.Center
 	splits.TextYAlignment = Enum.TextYAlignment.Top
 	splits.Parent = frame
 
