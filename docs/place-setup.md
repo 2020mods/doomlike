@@ -42,7 +42,7 @@ Every part below is a **normal anchored `Part`**. There are no triggers, no `Cli
 | Object | Class | Required | Notes |
 |---|---|---|---|
 | `Spawnpoint` | `Part` | **yes** | The **top surface** of this part is where the player stands. It does not need to be visible; it is a marker. |
-| `Endpoint` | `Part` | **yes** (not for `MAP00`) | The finish. The player's feet must enter it; make it tall enough to walk into, not a flat plate. |
+| `Endpoint` | `Part` | **yes** (not for `MAP00`) | The finish. The **foot level must be between the part's bottom and top** (`ZoneTest.onPlate`, +/-0.5 studs). A plate flush with the floor works; a plate *hanging above* the floor or *sunk below* it does not. |
 | `Zone01`, `Zone02`, … | `Part` | no | Splits. Invisible, `CanCollide` off, `CanQuery` on. Numbered from `01`. |
 | `Checkpoint01`, … | `Part` | no | Respawn points. Invisible or not — it is a box, so make it cover the floor you want to come back to. |
 | `Title` | `StringValue` | no | Shown in the menu instead of the folder name. |
@@ -55,6 +55,7 @@ Rules that the code enforces, and what happens when you get them wrong:
 - **Checkpoints may be lower than the spawn.** The kill plane is the lowest collidable part in the folder, minus one body height. A map that descends is legal.
 - **A checkpoint's `FloorY`** comes from the top of the part. If the part is a thin plate *under* a platform, set a numeric attribute `FloorY` on it to the real surface height instead.
 - **Zones must not overlap.** The box test returns the *highest-numbered* zone the point is inside, so an overlap makes one split unreachable.
+- **The `Endpoint` must cross the foot level, not remember it.** The test is `bottom - 0.5 <= feet <= top + 0.5`. Flush with the floor: works. A 6-stud box standing on the floor: works. A plate 3 studs up in the air, or a plate 3 studs under the floor: the run never finishes.
 - **The `Endpoint` should not overlap the `Spawnpoint`.** Standing on the finish at spawn would finish the run before it starts; the code requires leaving the plate first, so it will not misfire, but the map will be unplayable.
 
 ### Folder template
@@ -109,7 +110,6 @@ The game is black screens and white text; the world is grey boxes. Settings that
 | `Gravity` | `60.6061` | Set by `PhysicsService` at boot too, but set it here so the place is correct in edit mode. 800 u/s² ÷ 13.2. |
 | `StreamingEnabled` | **true** | The collision world rebuilds as geometry streams in; this is what makes a large multi-map place load. |
 | `FallenPartsDestroyHeight` | `-500` | Below every map. Bodies are destroyed if they fall past the kill plane; this is the backstop. |
-| `AutoJumpEnabled` | `false` | The humanoid's own jump would fight the movement core. |
 | `PhysicsSteppingMethod` | Fixed | The core steps at 100 Hz; fixed stepping makes the trace results repeatable. |
 
 ### StarterPlayer
@@ -119,17 +119,29 @@ The game is black screens and white text; the world is grey boxes. Settings that
 | `CharacterUseJumpPower` | `true` | `PhysicsService` sets `JumpPower = 0`; without this the humanoid still jumps. |
 | `CharacterJumpPower` | `0` | The core owns the jump impulse. |
 | `CharacterWalkSpeed` | `0` **or** `16` | `MapService` holds the body at `WalkSpeed 0` in the menu and restores `16` on teleport. Either value works; 16 is what it restores to. |
+| `AutoJumpEnabled` | `false` | The humanoid's own jump would fight the movement core. |
 | `EnableMouseLockOption` | `false` | The camera locks the mouse itself; the stock toggle is a second owner of it. |
 | `CameraMaxZoomDistance` / `CameraMinZoomDistance` | `0.5` / `0.5` | `CameraController` sets `CameraType = Scriptable`; a zoom range of zero means the stock camera never has a reason to move it. |
 | `LoadCharacterAppearance` | `false` | The body is one anchored part that the core draws. A hat welded to it is a second body. |
-| `PlayerModule` | default | Keep it. It is what forwards input; the place does not replace it. |
+| `PlayerModule` | default | Keep it, but nothing depends on it: the movement reads `UserInputService` directly and the camera writes `CameraType = Scriptable` every frame. The stock camera yields to `Scriptable`, and the stock control yields to a `Humanoid` that does not simulate, so it is inert rather than disabled. Deleting it is optional and buys nothing. |
 
-### Workspace collisions
+### Collision groups — do nothing
 
-Open **Model → Advanced → Collision Groups** (or set the properties directly):
+There is **no collision group** in this project, and none is needed. Earlier
+versions of this file told you to create one called `Player` that collides
+with nothing; that was wrong twice over: no code assigns any part to a group,
+and the one part that *does* keep `CanCollide = true` is the `MovementHull`,
+which is anchored and driven by the controller, so the solver can never move
+it.
 
-- One group called `Player`, collidable with **nothing**.
-- The body is anchored and collisions are resolved by the core's own traces. Roblox physics touching it is the bug the early builds had (`body anchored so physics cannot launch the player`).
+What actually keeps the engine out of the player is two lines in
+`CharacterBody`/`CharacterCollider`: every visual part gets `CanCollide =
+false`, and the body itself is anchored. Add a collision group on top of that
+and you gain nothing you can measure.
+
+If two players ever shove each other, the hulls are colliding — fix it in code
+(`hull.CollisionGroup`), not by hand here, because a hand-made group is one
+more thing that exists in the place and not in the project.
 
 ### Players
 

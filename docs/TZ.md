@@ -1269,4 +1269,44 @@ Every `RemoteFunction` and `RemoteEvent` used to be built in a service's `Start`
 
 The folder and its six instances are now declared in `default.project.json`; `shared/services/Remotes` is the typed accessor and the single list of names and kinds; services attach handlers and clear them on `Stop`, and never destroy the instances. The client `WaitForChild`s the folder once, so a wait means "the server has not started yet" rather than a guess.
 
-Two things follow from it. A place that still has the old direct children of `ReplicatedStorage` is cleaned by `Remotes.Start` on the server, once, because otherwise two instances of one name would answer -- the old one holding the old handler. And the structural check now fails on `Instance.new("RemoteFunction")` anywhere, on a name present in the project but missing from the module (or the wrong kind), and on a handler service that does not declare `Remotes`. Verified by mutation: putting `Instance.new` back into `Roster` fails both checks by name.
+Two things follow from it. A place that still has the old direct children of `ReplicatedStorage` is cleaned **once, by hand**: the migration that did it at boot was removed, because a delete path that exists forever to run once is worse than one instruction in `docs/place-setup.md`. And the structural check now fails on `Instance.new("RemoteFunction")` anywhere, on a name present in the project but missing from the module (or the wrong kind), and on a handler service that does not declare `Remotes`. Verified by mutation: putting `Instance.new` back into `Roster` fails both checks by name.
+
+### 4.10 The place is configured by hand, and the document is checked
+
+Section 4.9 ended with "an instance exists because it was declared". The rest of
+what a place needs cannot be declared, because it is not an instance: geometry,
+Lighting values, a `Workspace.Gravity`, a camera's zoom range. Those live in the
+place and not in the repository, and that is a real gap -- a person following a
+stale document builds a place the code disagrees with, and the failure appears
+as "the menu lists no maps" or "I spawn next to the Spawnpoint, not on it".
+
+So the setup is a file, `docs/place-setup.md`, and two things about it are
+enforced by the structural check:
+
+  * it must list every remote declared in `default.project.json`, or a
+    hand-built place is missing one the client waits ten seconds for;
+  * it must name every part `MapDefs` reads (`Spawnpoint`, `Endpoint`, `ZoneNN`,
+    `CheckpointNN`), so the contract and the prose cannot drift apart.
+
+Renaming a remote in the document fails the check by name.
+
+**Corrections found while writing it.** Each one was the document disagreeing
+with code that had moved, and the first two would have cost a play-test:
+
+| The document said | What the code does | Resolution |
+|---|---|---|
+| create a collision group `Player` that collides with nothing | no code assigns any part to a group | instruction deleted. The body is anchored with `CanCollide = false`; the one part with `CanCollide = true` is an anchored hull the solver cannot move |
+| keep `PlayerModule`, "it forwards input" | input is read from `UserInputService` directly; the camera writes `CameraType = Scriptable` every frame | keep it, but describe it as inert rather than load-bearing |
+| the `Endpoint` must be "tall enough to walk into, not a flat plate" | `ZoneTest.onPlate` accepts the feet anywhere between the part's bottom and top | a plate flush with the floor works; one floating above the floor does not. The rule is "the box must cross the foot level", not "the box must be tall" |
+
+The third is the one that matters: the wrong rule was in the document, the right
+one in the test, so a builder following the document would have added a box they
+did not need and never learned why.
+
+**Two instances stopped existing at runtime** as part of this, both for the same
+reason. `GodlikeRuntime` (a folder holding two physics attributes) is declared in
+the project, so the Explorer shows it before any code runs. And
+`__GodlikeWorldRoot` was deleted outright: it was an empty `Folder` in
+Workspace whose only purpose was for the collision filter to skip its
+descendants, and it had none -- a folder that exists to be skipped is a line of
+code pretending to be an object.
