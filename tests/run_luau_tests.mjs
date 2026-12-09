@@ -30,6 +30,7 @@ const PURE_MODULES = [
 	["shared/config/MovementProfiles.luau", "MovementProfiles"],
 	["shared/config/CameraConfig.luau", "CameraConfig"],
 	["shared/config/UiTheme.luau", "UiTheme"],
+	["shared/config/Vgui.luau", "Vgui"],
 	["shared/movement/GoldSrcMovement.luau", "GoldSrcMovement"],
 	["shared/movement/CollisionWorld.luau", "CollisionWorld"],
 	["shared/movement/GoldSrcPlayerMove.luau", "GoldSrcPlayerMove"],
@@ -360,6 +361,32 @@ end
 ]=]
 workspace = Instance.new("Workspace")
 workspace.Name = "Workspace"
+
+--[=[
+	VECTOR2 AND UDIM2, AS VALUE TYPES WITH EQUALITY.
+
+	Vgui.corners returns anchor/position pairs so a widget can place a frame
+	without recomputing any of it, and a test that compares those pairs has to
+	compare them the way the engine does -- field by field, not by table
+	identity. Two separately built UDim2 values are equal in Studio and are two
+	tables here, so without this the corner test passes or fails on how many
+	times the function was called.
+]=]
+local function __valueType(name, fields)
+	local t = {}
+	function t.new(...)
+		local args = { ... }
+		local value = { __kind = name }
+		for index, field in fields do
+			value[field] = args[index] or 0
+		end
+		return value
+	end
+	return t
+end
+
+Vector2 = __valueType("Vector2", { "X", "Y" })
+UDim2 = __valueType("UDim2", { "XScale", "XOffset", "YScale", "YOffset" })
 `);
 	//[=[
 	// The module tree has to mirror the real one, or require(script.Parent.X)
@@ -402,6 +429,86 @@ workspace.Name = "Workspace"
 	}
 	return lines.join("\n");
 }
+
+
+//[=[
+// THE VGUI ARITHMETIC, TESTED WITHOUT AN ENGINE.
+//
+// `Vgui` exists so that "the panel is two pixels too tall" is one number in one
+// file rather than six widgets that each work it out. The tests are about the
+// RELATIONSHIPS, not the constants: the client area is strictly inside the
+// bevel, the four bevel edges tile the panel exactly, and the HUD corners are
+// anchored to the four corners of the screen.
+//
+// The failure this prevents is a seam: two rectangles that share an edge
+// overlap by one pixel, which is invisible in a screenshot and obvious in two
+// numbers. And the row grid: an off-by-one there shifts a whole column.
+//]=]
+const vguiTests = String.raw`
+	-- Vgui is a global in the harness: the prelude registers every pure module
+	-- by name, so a suite reads it directly.
+
+	-- 1. THE CLIENT AREA IS INSIDE THE BEVEL, BY EXACTLY THE BEVEL.
+	local panel = Vgui.outer(400, 300, 2)
+	local client = Vgui.client(panel, 2, 20)
+	assert(client.X == panel.X + 2, "the client starts one bevel in, horizontally")
+	assert(client.Y == panel.Y + 2 + 20, "and below the bevel and the title bar")
+	assert(client.W == panel.W - 4, "and its width is the panel less two bevels")
+	assert(client.H == panel.H - 4 - 20, "and its height is the panel less two bevels and the bar")
+
+	-- 2. THE FOUR EDGES TILE THE PANEL AND DO NOT OVERLAP.
+	local edges = Vgui.bevel(panel, 2)
+	assert(edges.top.W == panel.W and edges.top.H == 2, "the top edge is full width and one bevel tall")
+	assert(edges.bottom.W == panel.W - 4, "the bottom edge runs between the side edges")
+	assert(edges.left.H == panel.H - 4, "the side edges stop short of the top and bottom")
+	assert(edges.right.X == panel.W - 2, "and the right edge is on the right")
+
+	-- 3. ROWS DO NOT DRIFT.
+	local first = Vgui.row(1, 30, 4)
+	local second = Vgui.row(2, 30, 4)
+	local third = Vgui.row(3, 30, 4)
+	assert(first.Y == 0, "the first row starts at the top")
+	assert(second.Y == 34, "the second row starts one row and one gap down")
+	assert(third.Y == 68, "and the third is twice that")
+	assert(first.H == 30, "a row is its row height tall")
+
+	local clipped = Vgui.row(3, 30, 4, 60)
+	assert(clipped.H == 60 - 68 + 8, "a row past the floor is clipped to what fits")
+	local floored = Vgui.row(1, 30, 4, 100)
+	assert(floored.H == 30, "a row that fits is not clipped")
+
+	-- 4. A HUD BOX IS NEVER SMALLER THAN ITS CONTENT.
+	local hud = Vgui.hudBox(80, 20, 6, 1)
+	assert(hud.fill.W == 80 + 12, "the fill is the content plus padding")
+	assert(hud.edge.W == hud.fill.W + 2, "and the edge surrounds the fill by exactly one pixel")
+	assert(hud.edge.H == hud.fill.H + 2, "on both axes")
+	assert(hud.fill.X == 1 and hud.fill.Y == 1, "the fill sits inside its own edge")
+
+	-- 5. THE CORNERS ARE THE FOUR CORNERS.
+	local function sameVector(actual, x, y)
+		return actual.X == x and actual.Y == y
+	end
+	local function sameUdim(actual, xs, xo, ys, yo)
+		return actual.XScale == xs and actual.XOffset == xo and actual.YScale == ys and actual.YOffset == yo
+	end
+
+	local corners = Vgui.corners(20)
+	assert(sameVector(corners.bottomLeft.Anchor, 0, 1), "the left box anchors at its bottom-left")
+	assert(sameUdim(corners.bottomLeft.Position, 0, 20, 1, -20), "twenty in from the corner")
+	assert(sameVector(corners.bottomRight.Anchor, 1, 1), "the right box anchors at its bottom-right")
+	assert(sameUdim(corners.bottomRight.Position, 1, -20, 1, -20), "the same margin, mirrored")
+	assert(sameVector(corners.topCentre.Anchor, 0.5, 0), "the clock anchors at its top centre")
+	assert(sameUdim(corners.topCentre.Position, 0.5, 0, 0, 20), "and sits the same distance down")
+
+	-- 6. A CROSSHAIR HAS A GAP AND FOUR EQUAL ARMS.
+	local cross = Vgui.crosshair(6, 4, 2)
+	assert(cross.up.Y + cross.up.H == -6, "the top arm ends at the gap")
+	assert(cross.down.Y == 6, "and the bottom arm starts on the other side of it")
+	assert(cross.up.H == cross.down.H and cross.left.H == cross.right.H, "the arms are equal")
+	assert(cross.left.W == 4 and cross.right.W == 4, "and as long as they are told to be")
+
+	return "6 VGUI invariants: the bevel tiles, rows do not drift, corners are mirrored"
+`;
 
 async function main() {
 	const state = await LuauState.createAsync();
@@ -3044,6 +3151,19 @@ end
 return "10 detector invariants: edges count, seams are decided, the end plate is entered by the feet"
 `;
 
+	//[=[
+	// THE VGUI ARITHMETIC, TESTED WITHOUT AN ENGINE.
+	//
+	// `Vgui` exists so that "the panel is two pixels too tall" is one number
+	// in one file rather than six widgets that each work it out. The tests are
+	// therefore about the relationships, not the constants: the client area is
+	// strictly inside the bevel, the four bevel edges tile the panel exactly,
+	// and the HUD corners are anchored to the four corners of the screen.
+	//
+	// The failure this prevents is a seam: two rectangles that share an edge
+	// overlap by one pixel, which is invisible in a screenshot and obvious in
+	// two numbers.
+	//]=]
 	const uiThemeTests = String.raw`
 -- ===========================================================================
 -- THE THEME: one look, asserted once.
@@ -3055,33 +3175,43 @@ return "10 detector invariants: edges count, seams are decided, the end plate is
 -- relies on.
 -- ===========================================================================
 
--- 1. BLACK PAGE, WHITE INK.
+-- 1. THE PAGE IS A SHEET, AND THE HUD IS OCHRE ON A FILL.
 --
--- The reference is a black sheet with white type and no chrome: no borders,
--- no panels, no gradients. If the background ever stops being pure black the
--- whole design stops being the design.
-assert(UiTheme.Palette.Background[1] == 0
-	and UiTheme.Palette.Background[2] == 0
-	and UiTheme.Palette.Background[3] == 0, "the page is pure black")
-assert(UiTheme.Palette.Ink[1] == 255
-	and UiTheme.Palette.Ink[2] == 255
-	and UiTheme.Palette.Ink[3] == 255, "and the type is pure white")
-assert(UiTheme.Palette.Slab[1] == 255 and UiTheme.Palette.SlabInk[1] == 0,
-	"the selection is the same pair, inverted -- white slab, black text")
+-- The design changed from a black title screen to the GoldSrc interface, and
+-- this test changed with it. What it still checks is the thing that made the
+-- old one worth having: there is ONE palette, and the two families in it --
+-- the menu chrome and the HUD -- are not allowed to borrow each other's
+-- colours. A HUD number painted MenuSheet grey is a widget that has left the
+-- design.
+assert(UiTheme.Palette.MenuSheet[1] > 40 and UiTheme.Palette.MenuSheet[1] < 200,
+	"the menu sheet is a mid grey, as the VGUI chrome is")
+assert(UiTheme.Palette.MenuSheet[1] == UiTheme.Palette.MenuSheet[2]
+	and UiTheme.Palette.MenuSheet[2] == UiTheme.Palette.MenuSheet[3],
+	"and it is neutral -- a tinted sheet is a different product")
+assert(UiTheme.Palette.HudOrange[1] == 255 and UiTheme.Palette.HudOrange[2] == 176
+	and UiTheme.Palette.HudOrange[3] == 0, "the HUD ochre is the GoldSrc 255,176,0")
+assert(UiTheme.Palette.HudPanel[1] < 30 and UiTheme.Palette.HudPanel[2] < 30,
+	"the HUD fill is dark enough to read ochre on")
+assert(UiTheme.Palette.Alert[1] > 150 and UiTheme.Palette.Alert[2] < 100,
+	"the alarm colour is actually alarming")
 
--- 2. THE FONT IS NOT THE DEBUG FONT.
+-- 2. TWO FACES, AND THEY ARE NOT THE SAME FACE.
 --
--- The old screens used Enum.Font.Code at every size, which reads as a terminal.
--- The reference is a plain geometric sans, so chrome uses one and the debug
--- readout keeps the other.
-assert(UiTheme.Font ~= "Code", "the chrome is not set in the monospace")
-assert(type(Enum.Font[UiTheme.Font]) ~= "nil", "and the font it names actually exists")
+-- The HUD is monospace because a number that changes every frame must not
+-- change width. The chrome is not, because a menu is read once. The failure
+-- this prevents is the one that made the first HUD unreadable: a proportional
+-- font used for a live speed, which jitters the digits sideways.
+assert(UiTheme.HudFont ~= UiTheme.Font, "the HUD face is not the chrome face")
+assert(type(Enum.Font[UiTheme.HudFont]) ~= "nil", "the HUD face exists")
+assert(type(Enum.Font[UiTheme.Font]) ~= "nil", "the chrome face exists")
+assert(type(Enum.Font[UiTheme.FontBold]) ~= "nil", "the bold face exists")
 
 -- 3. THE SELECTED ROW IS INVERTED, ALWAYS.
 --
--- This is the entire visual grammar: one row is white with black text and
--- every other row is white text at lower opacity. Both screens paint through
--- paintRow, so this is the only place the rule can be wrong.
+-- This is the one rule both designs share: one row is filled with the slab
+-- colour and its text goes dark, and every other row is bare text. The map
+-- list, the settings table and the tab column all paint through paintRow, so
+-- this is the only place the rule can be wrong.
 local slab = { BackgroundColor3 = nil, BackgroundTransparency = nil }
 local label = { TextColor3 = nil, TextTransparency = nil }
 UiTheme.paintRow(label, slab, true)
@@ -3094,21 +3224,20 @@ assert(slab.BackgroundTransparency == 1, "an unselected row has no fill")
 assert(label.TextColor3 == Color3.fromRGB(255, 255, 255), "and white text")
 
 -- 4. THE METRICS ARE CONSISTENT WITH EACH OTHER.
---
--- A row is taller than its text and shorter than its column width, and the
--- title is the largest thing on the page. Numbers that do not agree with each
--- other are how a list drifts apart as rows are added.
 assert(UiTheme.RowHeight > UiTheme.RowSize, "a row is taller than its text")
 assert(UiTheme.PanelRowHeight >= UiTheme.RowSize, "a settings row fits the same text")
 assert(UiTheme.TitleSize > UiTheme.RowSize * 1.5, "the title is clearly the largest thing")
 assert(UiTheme.Columns >= 2, "the map list is in columns, as in the reference")
-assert(UiTheme.ImageSize > 0 and UiTheme.ImageMargin > 0, "the corner image slot has a size and a margin")
-assert(UiTheme.FooterSize > 0, "and the 2020mods mark has a size")
+assert(UiTheme.BevelWidth >= 1, "a panel has a bevel, or it is a rectangle")
+assert(UiTheme.TitleBarHeight >= 16, "and a title bar tall enough to read")
+assert(UiTheme.HudBigValueSize > UiTheme.HudValueSize, "the speed outranks the counters")
+assert(UiTheme.HudValueSize > UiTheme.HudLabelSize, "and the counters outrank the labels")
 
--- 5. color() IS THE ONLY WAY TO TURN A PALETTE ENTRY INTO A Color3.
+-- 5. color() AND font() ARE THE ONLY WAYS OUT OF THE MODULE.
 assert(UiTheme.color({ 12, 34, 56 }) == Color3.fromRGB(12, 34, 56), "the palette converts directly")
+assert(UiTheme.font("Code") == Enum.Font.Code, "and a font name resolves or is nil")
 
-return "5 theme invariants: black and white, one font, the selection inverts"
+return "5 theme invariants: a sheet, an ochre HUD, two faces, one selection rule"
 `;
 
 	const settingsTests = String.raw`
@@ -3908,6 +4037,7 @@ return "6 loadout invariants: contiguous slots, fastest default, digits, cost, s
 		["WeaponSlots", weaponSlotTests],
 		["SettingsCore", settingsTests],
 		["UiTheme", uiThemeTests],
+		["Vgui", vguiTests],
 		["ModuleManager", moduleManagerTests],
 		["GameMode", gameModeTests],
 	];

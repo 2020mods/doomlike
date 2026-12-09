@@ -81,15 +81,27 @@ local UiRegistry = require(Core:WaitForChild("UiRegistry"))
 	screen paints its rows with the same function.
 ]=]
 local UiTheme = require(shared:WaitForChild("config"):WaitForChild("UiTheme"))
+local Vgui = require(shared:WaitForChild("config"):WaitForChild("Vgui"))
 
+--[=[
+	THE MAIN MENU IS A VGUI SHEET NOW, NOT A BLACK PAGE.
+
+	The reference for the main menu in GoldSrc is the same sheet as the Escape
+	menu: a grey panel, a raised title bar, and a column of buttons. The black
+	page with white type was a title-screen look -- correct for a film, wrong
+	for a game whose other screens are grey.
+
+	The colours still come from one place. What changed is which place:
+	`MenuSheet` and the button pair instead of `Background`/`Slab`.
+]=]
 local COLORS = {
-	background = UiTheme.color(UiTheme.Palette.Background),
+	background = UiTheme.color(UiTheme.Palette.MenuSheet),
 	text = UiTheme.color(UiTheme.Palette.Ink),
 	textDim = UiTheme.color(UiTheme.Palette.InkDim),
-	accent = UiTheme.color(UiTheme.Palette.Accent),
+	accent = UiTheme.color(UiTheme.Palette.HudOrange),
 }
 
-local FONT = Enum.Font[UiTheme.Font]
+local FONT = UiTheme.font(UiTheme.Font)
 
 -- Everything is measured from the theme, so a change to the row height moves
 -- the list AND the slab that highlights it without a second edit.
@@ -348,13 +360,46 @@ function MainMenu.new(): MainMenu
 	gui.IgnoreGuiInset = true
 	gui.Enabled = false
 
+	--[=[
+		THE PAGE IS THE SHEET, AND IT DOES NOT COVER THE SCREEN.
+
+		GoldSrc leaves the world visible around the panel: the sheet is a
+		box with a margin, and the WAD background behind it. Filling the
+		screen edge to edge is a different design -- a title screen -- and it
+		is what made this menu read as "not part of the game".
+
+		The corner margins are the sheet's own margin; `Size` is what makes it
+		a sheet rather than a page.
+	]=]
 	local background = Instance.new("Frame")
 	background.Name = "Background"
-	background.Size = UDim2.fromScale(1, 1)
+	background.AnchorPoint = Vector2.new(0.5, 0.5)
+	background.Position = UDim2.fromScale(0.5, 0.5)
+	background.Size = UDim2.fromScale(0.86, 0.88)
 	background.BackgroundColor3 = COLORS.background
 	background.BorderSizePixel = 0
 	background.ZIndex = 1
 	background.Parent = gui
+
+	-- The bevel: two pixels, light top-left, dark bottom-right. Drawn inside
+	-- the sheet so the page keeps its exact size at any window.
+	local bevel = UiTheme.BevelWidth
+	local bevelEdges = {
+		{ rect = Vgui.bevel({ X = 0, Y = 0, W = 1, H = 1 }, bevel).top, colour = UiTheme.color(UiTheme.Palette.BevelLight) },
+		{ rect = Vgui.bevel({ X = 0, Y = 0, W = 1, H = 1 }, bevel).left, colour = UiTheme.color(UiTheme.Palette.BevelLight) },
+		{ rect = Vgui.bevel({ X = 0, Y = 0, W = 1, H = 1 }, bevel).bottom, colour = UiTheme.color(UiTheme.Palette.MenuBevel) },
+		{ rect = Vgui.bevel({ X = 0, Y = 0, W = 1, H = 1 }, bevel).right, colour = UiTheme.color(UiTheme.Palette.MenuBevel) },
+	}
+	for index, spec in bevelEdges do
+		local line = Instance.new("Frame")
+		line.Name = "Bevel" .. index
+		line.Position = UDim2.fromScale(spec.rect.X, spec.rect.Y)
+		line.Size = UDim2.fromScale(spec.rect.W, spec.rect.H)
+		line.BackgroundColor3 = spec.colour
+		line.BorderSizePixel = 0
+		line.ZIndex = 2
+		line.Parent = background
+	end
 
 	--[=[
 		EVERYTHING SITS IN ONE COLUMN, 72 PIXELS FROM THE LEFT.

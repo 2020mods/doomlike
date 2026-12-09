@@ -63,19 +63,29 @@ type InternalAutomap = Automap & {
 	Dependencies, so they cannot ask the manager. The absolute path is the next
 	best thing: it is true from anywhere in the tree and it breaks loudly.
 ]=]
-local UiRegistry = require(
-	game:GetService("ReplicatedStorage")
-		:WaitForChild("Shared")
-		:WaitForChild("core")
-		:WaitForChild("UiRegistry")
-)
+local Shared = game:GetService("ReplicatedStorage"):WaitForChild("Shared")
+local UiRegistry = require(Shared:WaitForChild("core"):WaitForChild("UiRegistry"))
+local UiTheme = require(Shared:WaitForChild("config"):WaitForChild("UiTheme"))
 
 local Automap = {}
 Automap.__index = Automap
 
-local WALL_COLOR = Color3.fromRGB(220, 38, 38) -- Classic DOOM II red solid wall
-local ELEVATION_COLOR = Color3.fromRGB(214, 178, 56) -- Classic DOOM II yellow floor-height change
-local PLAYER_ARROW_COLOR = Color3.fromRGB(255, 255, 255)
+--[=[
+	THE OVERLAY IS A VGUI PANEL, AND IT READS LIKE THE RADAR IN THE REFERENCE.
+
+	The DOOM II red-and-yellow palette was a different game's interface: red
+	lines on a black wash, which is a level editor, not a HUD. GoldSrc's map
+	overlay is a grey panel with the same bevel as every other screen, walls in
+	ochre and the player in white -- the same two colours the HUD uses, which is
+	what makes it read as part of the same machine.
+
+	The black wash is kept, at the same opacity, because the map still has to be
+	readable over whatever is behind it. It is the SHEET colour now rather than
+	pure black, so the overlay and the Escape menu are visibly the same object.
+]=]
+local WALL_COLOR = UiTheme.color(UiTheme.Palette.HudOrange)
+local ELEVATION_COLOR = UiTheme.color(UiTheme.Palette.Edge)
+local PLAYER_ARROW_COLOR = UiTheme.color(UiTheme.Palette.Ink)
 
 local MIN_ZOOM = 2.0
 local MAX_ZOOM = 14.0
@@ -114,8 +124,8 @@ function Automap.new(getRootPart: () -> BasePart?, getYaw: () -> number): Automa
 	local backdrop = Instance.new("Frame")
 	backdrop.Name = "Backdrop"
 	backdrop.Size = UDim2.fromScale(1, 1)
-	backdrop.BackgroundColor3 = Color3.fromRGB(0, 0, 0)
-	backdrop.BackgroundTransparency = 0.08
+	backdrop.BackgroundColor3 = UiTheme.color(UiTheme.Palette.HudPanel)
+	backdrop.BackgroundTransparency = 0.12
 	backdrop.BorderSizePixel = 0
 	backdrop.Parent = gui
 
@@ -148,9 +158,9 @@ function Automap.new(getRootPart: () -> BasePart?, getYaw: () -> number): Automa
 	title.Position = UDim2.new(0, 18, 1, -18)
 	title.Size = UDim2.fromOffset(420, 24)
 	title.BackgroundTransparency = 1
-	title.Font = Enum.Font.Code
-	title.TextSize = 18
-	title.TextColor3 = Color3.fromRGB(220, 38, 38)
+	title.Font = UiTheme.font(UiTheme.HudFont)
+	title.TextSize = 16
+	title.TextColor3 = UiTheme.color(UiTheme.Palette.HudOrange)
 	title.TextXAlignment = Enum.TextXAlignment.Left
 	title.Text = "MAP01: PARKOUR TEST ARENA  [N close | Scroll zoom]"
 	title.ZIndex = 10

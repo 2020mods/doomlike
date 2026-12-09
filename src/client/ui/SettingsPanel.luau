@@ -29,7 +29,6 @@ local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local SettingsCore = require(ReplicatedStorage.Shared.settings.SettingsCore)
-local UiConfig = require(ReplicatedStorage.Shared.config.UiConfig)
 local UiTheme = require(ReplicatedStorage.Shared.config.UiTheme)
 local GameMode = require(ReplicatedStorage.Shared.core.GameMode)
 
@@ -74,15 +73,31 @@ SettingsPanel.__index = SettingsPanel
 	not own a palette or a font: the label font, the ink, the slab and the
 	selected/unselected rule all come from `UiTheme`. The only thing kept from
 	`UiConfig` is the monospace, for nothing -- the settings screen is chrome,
-	not a readout, so it uses the theme's font like the map list does.
+	not a readout, so it uses the theme's font like the map list does. The
+	module is no longer required here at all: the last two things it was asked
+	for were a white and a black, and both are in the theme.
 ]=]
-local FONT = Enum.Font[UiTheme.Font]
+--[=[
+	THE SETTINGS TABLE IS A VGUI SHEET TOO.
+
+	It used to be a black box with white type, and its only colours came from
+	`UiConfig.Colors.White` and `UiConfig.Colors.Black` -- two entries whose
+	names say what they are, which is why this screen was the last one still
+	painting a black page after every other screen moved to the sheet.
+
+	The rows keep the map list's grammar (`UiTheme.paintRow`: a white slab with
+	black text when selected), because that is the one thing both designs
+	agree on and it works in both.
+]=]
+local FONT = UiTheme.font(UiTheme.Font)
 local TEXT = UiTheme.PanelTextSize
 local SMALL = 16
 
-local function color(c: UiConfig.DoomColor): Color3
-	return Color3.fromRGB(c.R, c.G, c.B)
-end
+local SHEET = UiTheme.color(UiTheme.Palette.MenuSheet)
+local INK = UiTheme.color(UiTheme.Palette.Ink)
+local WASH = UiTheme.color(UiTheme.Palette.HudPanel)
+local BEVEL_DARK = UiTheme.color(UiTheme.Palette.MenuBevel)
+local BEVEL_LIGHT = UiTheme.color(UiTheme.Palette.BevelLight)
 
 --[=[
 	ONE ROW: a label on the left, a value on the right, and a selection bar.
@@ -106,7 +121,7 @@ local function makeRow(order: number, row: SettingsCore.Row, value: any, selecte
 	slab.Name = "Slab"
 	slab.Size = UDim2.new(1, 20, 1, 0)
 	slab.Position = UDim2.fromOffset(-10, 0)
-	slab.BackgroundColor3 = color(UiConfig.Colors.White)
+	slab.BackgroundColor3 = UiTheme.color(UiTheme.Palette.Slab)
 	slab.BackgroundTransparency = 1
 	slab.BorderSizePixel = 0
 	slab.Parent = frame
@@ -194,10 +209,36 @@ function SettingsPanel.new(parent: Frame?): SettingsPanel
 		box.Position = UDim2.fromScale(0.5, 0.5)
 		box.Size = UDim2.fromOffset(UiTheme.PanelWidth, 0)
 		box.AutomaticSize = Enum.AutomaticSize.Y
-		box.BackgroundColor3 = color(UiConfig.Colors.Black)
+		box.BackgroundColor3 = SHEET
 		box.BackgroundTransparency = 0
 		box.BorderSizePixel = 0
 		box.Parent = gui :: any
+
+		--[=[
+			THE MODAL GETS THE SAME BEVEL AS THE ESCAPE PAGE.
+
+			Two pixels: light on the top and left, dark on the bottom and
+			right. Without it the settings box is the only panel in the place
+			with no edge, and on the sheet grey it disappears into the wash
+			behind it.
+		]=]
+		local bevelWidth = UiTheme.BevelWidth
+		for _, spec in
+			{
+				{ name = "BevelTop", pos = UDim2.fromScale(0, 0), size = UDim2.new(1, 0, 0, bevelWidth), colour = BEVEL_LIGHT },
+				{ name = "BevelLeft", pos = UDim2.fromScale(0, 0), size = UDim2.new(0, bevelWidth, 1, 0), colour = BEVEL_LIGHT },
+				{ name = "BevelBottom", pos = UDim2.fromScale(0, 1), size = UDim2.new(1, 0, 0, bevelWidth), colour = BEVEL_DARK },
+				{ name = "BevelRight", pos = UDim2.fromScale(1, 0), size = UDim2.new(0, bevelWidth, 1, 0), colour = BEVEL_DARK },
+			}
+		do
+			local line = Instance.new("Frame")
+			line.Name = spec.name
+			line.Position = spec.pos
+			line.Size = spec.size
+			line.BackgroundColor3 = spec.colour
+			line.BorderSizePixel = 0
+			line.Parent = box
+		end
 	end
 
 	-- The modal's dimmed page. Embedded, the menu's own sheet is already there.
@@ -205,7 +246,7 @@ function SettingsPanel.new(parent: Frame?): SettingsPanel
 		backdrop = Instance.new("Frame")
 		backdrop.Name = "Backdrop"
 		backdrop.Size = UDim2.fromScale(1, 1)
-		backdrop.BackgroundColor3 = color(UiConfig.Colors.Black)
+		backdrop.BackgroundColor3 = WASH
 		backdrop.BackgroundTransparency = 0.08
 		backdrop.BorderSizePixel = 0
 		backdrop.Parent = gui
@@ -229,7 +270,7 @@ function SettingsPanel.new(parent: Frame?): SettingsPanel
 	title.Size = UDim2.new(1, 0, 0, 44)
 	title.Font = FONT
 	title.TextSize = 40
-	title.TextColor3 = color(UiConfig.Colors.White)
+	title.TextColor3 = INK
 	title.TextXAlignment = Enum.TextXAlignment.Center
 	-- Embedded, the tab already says SETTINGS; the page must not say it twice.
 	title.Text = if parent then "" else "SETTINGS"
@@ -256,7 +297,7 @@ function SettingsPanel.new(parent: Frame?): SettingsPanel
 	status.Font = FONT
 	status.TextSize = SMALL
 	status.TextXAlignment = Enum.TextXAlignment.Left
-	status.TextColor3 = color(UiConfig.Colors.White)
+	status.TextColor3 = INK
 	status.Text = ""
 	status.LayoutOrder = 2
 	status.Parent = box
@@ -267,7 +308,7 @@ function SettingsPanel.new(parent: Frame?): SettingsPanel
 	hint.Size = UDim2.new(1, 0, 0, 40)
 	hint.Font = FONT
 	hint.TextSize = SMALL
-	hint.TextColor3 = color(UiConfig.Colors.White)
+	hint.TextColor3 = INK
 	hint.TextTransparency = 0.55
 	hint.TextXAlignment = Enum.TextXAlignment.Center
 	hint.Text = "UP DOWN  SELECT     LEFT RIGHT  CHANGE     ENTER  ACTIVATE     ESC  CLOSE"

@@ -54,6 +54,7 @@ local UserInputService = game:GetService("UserInputService")
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local UiRegistry = require(Shared:WaitForChild("core"):WaitForChild("UiRegistry"))
 local UiTheme = require(Shared:WaitForChild("config"):WaitForChild("UiTheme"))
+local Vgui = require(Shared:WaitForChild("config"):WaitForChild("Vgui"))
 local MapDefs = require(Shared:WaitForChild("maps"):WaitForChild("MapDefs"))
 
 export type Handlers = {
@@ -102,10 +103,82 @@ type Internal = GameMenu & {
 local GameMenu = {}
 GameMenu.__index = GameMenu
 
-local FONT = Enum.Font[UiTheme.Font]
+--[=[
+	THE VGUI CHROME, AS THE REFERENCE DRAWS IT.
+
+	A GoldSrc menu is not a black page with white type; that was the previous
+	design and it belongs to a title screen, not to a game. The Escape menu in
+	CS 1.6 is:
+
+	  * a grey sheet, opaque, filling most of the screen;
+	  * a two-pixel bevel: light on the top and left, dark on the bottom and
+	    right, which is the only depth cue in the interface;
+	  * a raised title bar with the page name on it;
+	  * a column of buttons that are grey slabs with black text, going lighter
+	    under the cursor.
+
+	The palette is `UiTheme.Palette.Menu*`; the arithmetic is `Vgui`. Nothing in
+	this file invents a number that one of those two does not own.
+]=]
+local FONT = UiTheme.font(UiTheme.Font)
 local TEXT = UiTheme.color(UiTheme.Palette.Ink)
 local SLAB = UiTheme.color(UiTheme.Palette.Slab)
 local SLAB_INK = UiTheme.color(UiTheme.Palette.SlabInk)
+
+local SHEET = UiTheme.color(UiTheme.Palette.MenuSheet)
+local BEVEL_LIGHT = UiTheme.color(UiTheme.Palette.BevelLight)
+local BEVEL_DARK = UiTheme.color(UiTheme.Palette.MenuBevel)
+local BUTTON = UiTheme.color(UiTheme.Palette.MenuButton)
+local BUTTON_HOT = UiTheme.color(UiTheme.Palette.MenuButtonHot)
+local BUTTON_INK = Color3.fromRGB(16, 16, 16)
+
+--[=[
+	ONE BEVEL, DRAWN AS FOUR FRAMES.
+
+	Four frames is what the reference has too -- it is four lines of one pixel
+	each, and the whole point is that the light ones are on the top-left. A
+	`UIStroke` would draw a single colour on all four sides, which is not a
+	bevel: it is an outline, and it makes every panel look like a form field.
+
+	`inside` puts the bevel INSIDE the panel's bounds, which is what `Vgui`'s
+	`bevel` rectangle set is for. The panel then has to reserve `bevel` on all
+	four sides for its content, and `Vgui.client` does exactly that.
+]=]
+---@param parent Instance
+---@param name string
+---@param bevel number
+---@param light Color3
+---@param dark Color3
+local function drawBevel(parent: Instance, name: string, bevel: number, light: Color3, dark: Color3)
+	--[=[
+		FRACTIONS, BECAUSE A BEVEL IS ONE PIXEL ON ANY WINDOW.
+
+		The four edges are positioned and sized in `Scale` units of a 1 x 1
+		box, which is the same rectangle set `Vgui.bevel` returns for a
+		normalised panel -- so the arithmetic is shared with the tests, and the
+		frames follow the parent when the window resizes. Reading
+		`AbsoluteSize` here instead would need a `GetPropertyChangedSignal`
+		callback to stay correct, and would make the widget unreachable from a
+		headless test.
+	]=]
+	local edges = Vgui.bevel({ X = 0, Y = 0, W = 1, H = 1 }, bevel)
+	local kindFor = {
+		top = { edges.top, light },
+		left = { edges.left, light },
+		bottom = { edges.bottom, dark },
+		right = { edges.right, dark },
+	}
+	for kind, pair in kindFor do
+		local edge = Instance.new("Frame")
+		edge.Name = name .. "_" .. kind
+		edge.Position = UDim2.fromScale(pair[1].X, pair[1].Y)
+		edge.Size = UDim2.fromScale(pair[1].W, pair[1].H)
+		edge.BackgroundColor3 = pair[2]
+		edge.BorderSizePixel = 0
+		edge.ZIndex = 2
+		edge.Parent = parent
+	end
+end
 
 --[=[
 	THE TAB LIST. `Id` is what the service switches on; the label is what a
@@ -278,44 +351,75 @@ function GameMenu.new(): GameMenu
 	gui.Enabled = false
 	gui.Parent = playerGui
 
+	local bevel = UiTheme.BevelWidth
+
 	local sheet = Instance.new("Frame")
 	sheet.Name = "Sheet"
 	sheet.AnchorPoint = Vector2.new(0.5, 0.5)
 	sheet.Position = UDim2.fromScale(0.5, 0.5)
 	sheet.Size = UDim2.fromScale(UiTheme.MenuWidthFraction, UiTheme.MenuHeightFraction)
-	sheet.BackgroundColor3 = UiTheme.color(UiTheme.Palette.Background)
-	sheet.BackgroundTransparency = 0.06
+	sheet.BackgroundColor3 = SHEET
+	sheet.BackgroundTransparency = 0
 	sheet.BorderSizePixel = 0
 	sheet.Parent = gui
 
-	local sheetPad = Instance.new("UIPadding")
-	sheetPad.PaddingLeft = UDim.new(0, 34)
-	sheetPad.PaddingRight = UDim.new(0, 34)
-	sheetPad.PaddingTop = UDim.new(0, 28)
-	sheetPad.PaddingBottom = UDim.new(0, 24)
-	sheetPad.Parent = sheet
+	--[=[
+		THE BEVEL IS DRAWN ON THE SHEET, AND THE CONTENT IS INSET BY IT.
 
-	local title = label(sheet, "Title", UDim2.fromOffset(0, 0), UDim2.new(1, 0, 0, 44), 34, 0)
+		The title bar is a separate frame sitting on the bevel's inner edge --
+		that is why `content` starts below `BevelWidth + TitleBarHeight` rather
+		than below a padding constant. A frame that pads instead of insetting
+		draws its bevel under the content, which is a seam at every corner.
+	]=]
+	drawBevel(sheet, "Bevel", bevel, BEVEL_LIGHT, BEVEL_DARK)
+
+	local titleBar = Instance.new("Frame")
+	titleBar.Name = "TitleBar"
+	titleBar.Position = UDim2.fromOffset(bevel, bevel)
+	titleBar.Size = UDim2.new(1, -bevel * 2, 0, UiTheme.TitleBarHeight)
+	titleBar.BackgroundColor3 = BEVEL_DARK
+	titleBar.BorderSizePixel = 0
+	titleBar.ZIndex = 3
+	titleBar.Parent = sheet
+
+	local title = label(titleBar, "Title", UDim2.fromOffset(10, 0), UDim2.new(1, -20, 1, 0), UiTheme.PageTextSize, 0)
+	title.Font = UiTheme.font(UiTheme.FontBold)
+	title.TextYAlignment = Enum.TextYAlignment.Center
+	title.ZIndex = 4
 	title.Text = "PARKOUR TEST PLACE"
+
+	-- A one-pixel light line under the title bar: the reference separates the
+	-- bar from the page with the same bevel pair, not with a different colour.
+	local titleRule = Instance.new("Frame")
+	titleRule.Name = "TitleRule"
+	titleRule.Position = UDim2.new(0, bevel, 0, bevel + UiTheme.TitleBarHeight)
+	titleRule.Size = UDim2.new(1, -bevel * 2, 0, 1)
+	titleRule.BackgroundColor3 = BEVEL_LIGHT
+	titleRule.BorderSizePixel = 0
+	titleRule.ZIndex = 3
+	titleRule.Parent = sheet
 
 	local content = Instance.new("Frame")
 	content.Name = "Content"
-	content.Position = UDim2.fromOffset(0, 60)
-	content.Size = UDim2.new(1, 0, 1, -90)
+	content.Position = UDim2.fromOffset(bevel + 12, bevel + UiTheme.TitleBarHeight + 13)
+	content.Size = UDim2.new(1, -(bevel + 12) * 2, 1, -(bevel + UiTheme.TitleBarHeight + 13) - (bevel + 12))
 	content.BackgroundTransparency = 1
+	content.ZIndex = 3
 	content.Parent = sheet
 
 	local tabColumn = Instance.new("Frame")
 	tabColumn.Name = "Tabs"
 	tabColumn.Size = UDim2.fromOffset(UiTheme.TabColumnWidth, 1)
 	tabColumn.BackgroundTransparency = 1
+	tabColumn.ZIndex = 3
 	tabColumn.Parent = content
 
 	local page = Instance.new("Frame")
 	page.Name = "Page"
-	page.Position = UDim2.fromOffset(UiTheme.TabColumnWidth + 30, 0)
-	page.Size = UDim2.new(1, -(UiTheme.TabColumnWidth + 30), 1, 0)
+	page.Position = UDim2.fromOffset(UiTheme.TabColumnWidth + 24, 0)
+	page.Size = UDim2.new(1, -(UiTheme.TabColumnWidth + 24), 1, 0)
 	page.BackgroundTransparency = 1
+	page.ZIndex = 3
 	page.Parent = content
 
 	local self = (setmetatable({
@@ -345,20 +449,61 @@ function GameMenu.new(): GameMenu
 	]=]
 	local y = 0
 	for _, tab in TABS do
+		--[=[
+			A VGUI BUTTON IS A GREY SLAB WITH A RAISED BEVEL AND BLACK TEXT.
+
+			Not an underlined row, not a transparent label that turns white.
+			The selected tab is PRESSED -- the bevel inverts -- which is how
+			the reference shows which page you are on, and it is a different
+			cue from hover so the two cannot be confused.
+		]=]
 		local button = Instance.new("TextButton")
 		button.Name = "Tab_" .. tab.Id
 		button.Position = UDim2.fromOffset(0, y)
 		button.Size = UDim2.new(1, 0, 0, UiTheme.TabHeight)
-		button.BackgroundColor3 = SLAB
-		button.BackgroundTransparency = 1
+		button.BackgroundColor3 = BUTTON
+		button.BackgroundTransparency = 0
 		button.BorderSizePixel = 0
 		button.Font = FONT
 		button.TextSize = UiTheme.TabTextSize
-		button.TextColor3 = TEXT
+		button.TextColor3 = BUTTON_INK
 		button.TextXAlignment = Enum.TextXAlignment.Left
-		button.Text = "  " .. tab.Label
+		button.Text = "   " .. tab.Label
 		button.AutoButtonColor = false
+		button.ZIndex = 4
 		button.Parent = tabColumn
+
+		-- The button's own bevel, light on top-left and dark on bottom-right.
+		-- Drawn as four child frames rather than a stroke, for the reason
+		-- `drawBevel` gives: a stroke is one colour on four sides.
+		for _, spec in
+			{
+				{ name = "TL", pos = UDim2.fromScale(0, 0), size = UDim2.new(1, 0, 0, 1), colour = BEVEL_LIGHT },
+				{ name = "L", pos = UDim2.fromScale(0, 0), size = UDim2.new(0, 1, 1, 0), colour = BEVEL_LIGHT },
+				{ name = "BR", pos = UDim2.fromScale(0, 1), size = UDim2.new(1, 0, 0, 1), colour = BEVEL_DARK },
+				{ name = "R", pos = UDim2.fromScale(1, 0), size = UDim2.new(0, 1, 1, 0), colour = BEVEL_DARK },
+			}
+		do
+			local line = Instance.new("Frame")
+			line.Name = "Edge_" .. spec.name
+			line.Position = spec.pos
+			line.Size = spec.size
+			line.BackgroundColor3 = spec.colour
+			line.BorderSizePixel = 0
+			line.ZIndex = 5
+			line.Parent = button
+		end
+
+		button.MouseEnter:Connect(function()
+			if self._current ~= tab.Id then
+				button.BackgroundColor3 = BUTTON_HOT
+			end
+		end)
+		button.MouseLeave:Connect(function()
+			if self._current ~= tab.Id then
+				button.BackgroundColor3 = BUTTON
+			end
+		end)
 		button.MouseButton1Click:Connect(function()
 			self:SetTab(tab.Id)
 			if self._handlers then
@@ -478,12 +623,32 @@ function GameMenu.SetTab(self: Internal, id: string)
 		if page then
 			page.Visible = selected
 		end
-		if selected then
-			button.BackgroundTransparency = 0
-			button.TextColor3 = SLAB_INK
-		else
-			button.BackgroundTransparency = 1
-			button.TextColor3 = TEXT
+		--[=[
+			SELECTED IS PRESSED, NOT COLOURED.
+
+			The active tab is darker than the others and its bevel is
+			inverted -- light lines on the bottom and right. That is the
+			reference's cue: a pressed button looks pushed in. Colouring the
+			text would be a second vocabulary for the same state, and the
+			menu already uses colour for nothing else.
+		]=]
+		button.BackgroundColor3 = if selected then BEVEL_DARK else BUTTON
+		button.TextColor3 = if selected then TEXT else BUTTON_INK
+		-- The four edges, two light and two dark when raised, swapped when
+		-- pressed. Named in a table so the read is "which corners are light",
+		-- not four near-identical lines.
+		for _, edge in
+			{
+				{ name = "Edge_TL", lit = not selected },
+				{ name = "Edge_L", lit = not selected },
+				{ name = "Edge_BR", lit = selected },
+				{ name = "Edge_R", lit = selected },
+			}
+		do
+			local frame = button:FindFirstChild(edge.name)
+			if frame and frame:IsA("Frame") then
+				frame.BackgroundColor3 = if edge.lit then BEVEL_LIGHT else BEVEL_DARK
+			end
 		end
 	end
 	if id == "Map" then

@@ -73,9 +73,25 @@ type InternalLeaderboard = Leaderboard & {
 local LeaderboardPanel = {}
 LeaderboardPanel.__index = LeaderboardPanel
 
-local FONT = Enum.Font[UiTheme.Font]
+--[=[
+	THE ROSTER IS THE SAME SHEET AS EVERY OTHER PAGE.
+
+	The previous version was a black wash over the whole screen with big white
+	type -- a scoreboard from a walkthrough video, not the reference. CS 1.6's
+	scoreboard is a grey panel with a title bar, a header row and ochre numbers,
+	and it covers the middle of the screen rather than all of it: the game keeps
+	running behind it and the player can still see where they are.
+
+	Two colours, the same two as the HUD: ochre for what is being measured, the
+	sheet's grey underneath.
+]=]
+local FONT = UiTheme.font(UiTheme.Font)
 local INK = UiTheme.color(UiTheme.Palette.Ink)
 local INK_DIM = UiTheme.color(UiTheme.Palette.InkDim)
+local ORANGE = UiTheme.color(UiTheme.Palette.HudOrange)
+local SHEET = UiTheme.color(UiTheme.Palette.MenuSheet)
+local BEVEL_DARK = UiTheme.color(UiTheme.Palette.MenuBevel)
+local BEVEL_LIGHT = UiTheme.color(UiTheme.Palette.BevelLight)
 
 -- Column x positions and widths, as fractions of the table. Five columns, and
 -- the numbers are the ones that make the longest realistic cell fit: a 20
@@ -166,37 +182,69 @@ function LeaderboardPanel.new(isBlocked: (() -> boolean)?, ownRun: (() -> { [str
 	gui.Parent = playerGui
 
 	--[=[
-		A DARK SHEET, NOT A TRANSPARENT OVERLAY.
+		A PANEL IN THE MIDDLE OF THE SCREEN, NOT A FULL-PAGE WASH.
 
-		The menu is black because the reference is black. A full-page roster over
-		a bright map with no sheet behind it is unreadable, and a half-transparent
-		one is readable and looks like a mistake. So the page is black at 88%,
-		which reads as "the game is paused behind this" without hiding it.
+		The roster is read while the game is paused behind it, and the
+		reference keeps the world visible around the panel -- the sheet has a
+		margin and a bevel, so it reads as an object laid over the game rather
+		than as a second screen. Opaque, because white text on a 12% wash over
+		a bright sky is the readability problem this whole redesign exists to
+		fix.
 	]=]
 	local sheet = Instance.new("Frame")
 	sheet.Name = "Sheet"
-	sheet.Size = UDim2.fromScale(1, 1)
-	sheet.BackgroundColor3 = UiTheme.color(UiTheme.Palette.Background)
-	sheet.BackgroundTransparency = 0.12
+	sheet.AnchorPoint = Vector2.new(0.5, 0.5)
+	sheet.Position = UDim2.fromScale(0.5, 0.5)
+	sheet.Size = UDim2.fromScale(0.84, 0.82)
+	sheet.BackgroundColor3 = SHEET
+	sheet.BackgroundTransparency = 0
 	sheet.BorderSizePixel = 0
 	sheet.Parent = gui
 
+	-- The bevel, drawn inside the sheet's bounds.
+	local bevelWidth = UiTheme.BevelWidth
+	for _, spec in
+		{
+			{ name = "BevelTop", pos = UDim2.fromScale(0, 0), size = UDim2.new(1, 0, 0, bevelWidth), colour = BEVEL_LIGHT },
+			{ name = "BevelLeft", pos = UDim2.fromScale(0, 0), size = UDim2.new(0, bevelWidth, 1, 0), colour = BEVEL_LIGHT },
+			{ name = "BevelBottom", pos = UDim2.fromScale(0, 1), size = UDim2.new(1, 0, 0, bevelWidth), colour = BEVEL_DARK },
+			{ name = "BevelRight", pos = UDim2.fromScale(1, 0), size = UDim2.new(0, bevelWidth, 1, 0), colour = BEVEL_DARK },
+		}
+	do
+		local line = Instance.new("Frame")
+		line.Name = spec.name
+		line.Position = spec.pos
+		line.Size = spec.size
+		line.BackgroundColor3 = spec.colour
+		line.BorderSizePixel = 0
+		line.Parent = sheet
+	end
+
+	local titleBar = Instance.new("Frame")
+	titleBar.Name = "TitleBar"
+	titleBar.Position = UDim2.fromOffset(bevelWidth, bevelWidth)
+	titleBar.Size = UDim2.new(1, -bevelWidth * 2, 0, UiTheme.TitleBarHeight)
+	titleBar.BackgroundColor3 = BEVEL_DARK
+	titleBar.BorderSizePixel = 0
+	titleBar.Parent = sheet
+
 	local title = Instance.new("TextLabel")
 	title.Name = "Title"
-	title.Position = UDim2.new(0.08, 0, 0, 56)
-	title.Size = UDim2.new(0.84, 0, 0, 64)
+	title.Position = UDim2.fromOffset(10, 0)
+	title.Size = UDim2.new(1, -20, 1, 0)
 	title.BackgroundTransparency = 1
-	title.Font = FONT
-	title.TextSize = 46
+	title.Font = UiTheme.font(UiTheme.FontBold)
+	title.TextSize = UiTheme.PageTextSize
 	title.TextColor3 = INK
 	title.TextXAlignment = Enum.TextXAlignment.Left
+	title.TextYAlignment = Enum.TextYAlignment.Center
 	title.Text = "PLAYERS"
-	title.Parent = sheet
+	title.Parent = titleBar
 
 	local grid = Instance.new("Frame")
 	grid.Name = "Table"
-	grid.Position = UDim2.new(0.08, 0, 0, 168)
-	grid.Size = UDim2.new(0.84, 0, 1, -320)
+	grid.Position = UDim2.new(0.05, 0, 0, bevelWidth + UiTheme.TitleBarHeight + 26)
+	grid.Size = UDim2.new(0.90, 0, 1, -(bevelWidth + UiTheme.TitleBarHeight + 26) - 70)
 	grid.BackgroundTransparency = 1
 	grid.Parent = sheet
 
@@ -206,16 +254,20 @@ function LeaderboardPanel.new(isBlocked: (() -> boolean)?, ownRun: (() -> { [str
 	header.BackgroundTransparency = 1
 	header.Parent = grid
 	for _, column in COLUMNS do
-		local label = cell(header, column.x, column.w, column.align, 0, 30, 15, 0.35)
+		local label = cell(header, column.x, column.w, column.align, 0, 26, 14, 0.0)
 		label.Name = column.key
 		label.Text = column.key
+		-- Ochre, because the header names what is being measured and every
+		-- measured column in the reference is ochre.
+		label.TextColor3 = ORANGE
+		label.Font = UiTheme.font(UiTheme.HudFont)
 	end
 
 	local rule = Instance.new("Frame")
 	rule.Name = "Rule"
 	rule.Position = UDim2.fromOffset(0, 32)
 	rule.Size = UDim2.new(1, 0, 0, 1)
-	rule.BackgroundColor3 = INK
+	rule.BackgroundColor3 = ORANGE
 	rule.BackgroundTransparency = 0.75
 	rule.BorderSizePixel = 0
 	rule.Parent = grid

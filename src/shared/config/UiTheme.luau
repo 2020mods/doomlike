@@ -1,26 +1,44 @@
 --!strict
 
 --[=[
-	THE THEME -- one place where the look is decided.
+	THE THEME -- the GoldSrc look, in one place.
 
-	Black. White. One font that is not the code font. A selection is a WHITE
-	SLAB with BLACK TEXT on it, not a coloured bar behind grey text.
+	This replaces a black-and-white design that was correct for a title screen
+	and wrong for a game. A HUD is read in a fraction of a second while the
+	player is moving; white-on-nothing type over a bright sky has no edge to
+	hold on to, which is what the play-test screenshot showed.
 
-	WHY A MODULE AND NOT COLORS IN EACH WIDGET.
+	WHAT THE REFERENCE ACTUALLY IS.
 
-	The brief was "and keep to exactly this style everywhere", and that is a
-	statement about consistency rather than about any one screen. Colours and
-	sizes copied into five widgets are five definitions of the same look: the
-	first one that gets tweaked is the one nobody notices, and the menu stops
-	matching the settings screen for a reason no one can trace.
+	Counter-Strike 1.6 draws two different things with two different rules:
 
-	The reference: the title is large and centred, maps are plain lowercase-ish
-	labels in columns, the selected one is inverted, and the footer carries the
-	author mark in the bottom-right corner. Nothing is outlined, nothing is
-	boxed, nothing glows. The page is white on black and the selection is the
-	only thing that changes colour.
+	  * the IN-GAME HUD -- ammo, health, armour -- is a corner box with a
+	    dark translucent background, a thin light border, and OrangeGrey type.
+	    There is no outline, no blur, no gradient. Everything is a rectangle.
+	  * the VGUI MENUS -- the ones the Escape key opens -- are a grey panel
+	    with a bevel, a title bar, and buttons that are grey slabs with black
+	    text until you hover them.
 
-	NOTHING HERE TOUCHES AN INSTANCE, so the numbers can be asserted offline.
+	Both rules live here, and both are the same palette. What changed from the
+	old theme is not taste, it is contrast: a HUD element is a box with a fill,
+	because a box with a fill can be read against any background.
+
+	WHY ORANGE.
+
+	`255, 176, 0` is the GoldSrc HUD ochre. It is the one colour present in
+	every CS 1.6 screenshot, at every graphics setting, and it reads against
+	both a dark interior and a bright sky. The palette keeps white as well,
+	because the menu's secondary type is white in the reference.
+
+	WHY A MODULE AND NOT COLOURS IN EACH WIDGET.
+
+	The brief is "like the GoldSrc VGUI everybody remembers". Five widgets with
+	their own copy of the ochre is five slightly different ochres, and the one
+	that gets nudged is the one nobody notices. Sizes and colours are declared
+	once; the widgets ask.
+
+	NOTHING HERE TOUCHES AN INSTANCE, so every number below can be asserted
+	offline -- and `tests/run_luau_tests.mjs` does exactly that.
 ]=]
 
 export type Palette = {
@@ -31,96 +49,150 @@ export type Palette = {
 	Slab: { number },
 	SlabInk: { number },
 	Accent: { number },
+	-- The GoldSrc HUD ochre. The HUD's numbers, the timer, the splits.
+	HudOrange: { number },
+	-- Panels: a fill dark enough to read white on, translucent enough to see
+	-- the world behind -- the CS 1.6 HUD box.
+	HudPanel: { number },
+	HudPanelAlpha: number,
+	-- The one-pixel edge around a panel.
+	Edge: { number },
+	EdgeAlpha: number,
+	-- VGUI menu chrome: the grey sheet, its darker bevel, and the button fill.
+	MenuSheet: { number },
+	MenuBevel: { number },
+	MenuButton: { number },
+	MenuButtonHot: { number },
+	-- The light half of a bevel. The dark half is `MenuBevel`.
+	BevelLight: { number },
+	-- Damage and the "unranked" warning. Used sparingly: an alarm colour that
+	-- appears often stops being an alarm.
+	Alert: { number },
 }
 
 export type Theme = {
 	Palette: Palette,
+	-- The chrome font for VGUI panels and menu pages.
 	Font: string,
-	-- The title is huge and centred; everything else is measured from it.
+	-- The HUD font: a monospace, because a number that changes every frame
+	-- must not change width while it is being read.
+	HudFont: string,
+	-- A face with a thick, blocky stroke for the one or two numbers that are
+	-- the point of the screen (the run timer).
+	FontBold: string,
+
+	-- Menu typography.
 	TitleSize: number,
 	TitleTop: number,
-	-- Map list rows.
 	RowHeight: number,
 	RowSize: number,
 	RowGap: number,
 	Columns: number,
 	ListTop: number,
-	-- The footer mark.
 	FooterSize: number,
 	FooterMargin: number,
-	-- The image placeholder in the corner.
 	ImageSize: number,
 	ImageMargin: number,
-	-- Settings and dialogs use the same slab for the selected row.
 	PanelRowHeight: number,
 	PanelTextSize: number,
 	PanelWidth: number,
-	-- The tabbed game menu on the tilde.
 	MenuWidthFraction: number,
 	MenuHeightFraction: number,
 	TabColumnWidth: number,
 	TabHeight: number,
 	TabTextSize: number,
 	PageTextSize: number,
+
+	-- The VGUI panel's own metrics: a 1 px edge, a title bar, a 2 px bevel.
+	BevelWidth: number,
+	TitleBarHeight: number,
+	HeaderTextSize: number,
+	-- The HUD box: padding inside the fill, and the edge.
+	HudPadding: number,
+	HudEdge: number,
+	HudLabelSize: number,
+	HudValueSize: number,
+	HudBigValueSize: number,
+	HudPanelAlphaDefault: number,
 }
 
 local Theme: Theme = {
 	Palette = {
 		Background = { 0, 0, 0 },
 		Ink = { 255, 255, 255 },
-		-- The unselected labels are not grey-on-black, they are white at a
-		-- lower weight: the reference uses one colour and one opacity.
+		--[=[
+			SECONDARY TYPE IS NOT GREY-ON-BLACK.
+
+			The reference dims secondary lines by OPACITY, not by hue: the
+			words are white, they are just further away. Two entries, two
+			weights, and the widgets apply them through `paintRow` or a
+			TextTransparency, so the exact greys never get invented ad hoc.
+		]=]
 		InkDim = { 255, 255, 255 },
 		InkFaint = { 255, 255, 255 },
 		Slab = { 255, 255, 255 },
 		SlabInk = { 0, 0, 0 },
 		Accent = { 255, 255, 255 },
+
+		HudOrange = { 255, 176, 0 },
+		HudPanel = { 8, 10, 8 },
+		HudPanelAlpha = 0.22,
+		Edge = { 210, 210, 200 },
+		EdgeAlpha = 0.55,
+		MenuSheet = { 96, 96, 96 },
+		MenuBevel = { 48, 48, 48 },
+		MenuButton = { 128, 128, 128 },
+		MenuButtonHot = { 172, 172, 172 },
+		BevelLight = { 168, 168, 168 },
+		Alert = { 200, 64, 48 },
 	},
 
 	--[=[
-		THE FONT.
+		THE TWO FACES.
 
-		`Code` is the monospace pixel face every other screen was built
-		with. The reference is a plain geometric sans, so the menu is set in
-		`Gotham`, which ships with the engine and needs no asset. Everything
-		in this project that is CHROME follows this; the debug HUD keeps the
-		monospace, because a readout of numbers wants a fixed width and is not
-		part of the design.
+		`Code` is the monospace face the engine ships: fixed width, square
+		counters, no ligatures. GoldSrc's HUD font is a bitmap monospace and the
+		closest honest substitute is this one -- not a geometric sans, which is
+		what the previous theme chose for chrome and which reads as a modern app.
+
+		`GothamBold` is kept for the two places the reference uses something
+		heavier than a bitmap face: the title of a menu page, and nothing else.
 	]=]
 	Font = "Gotham",
+	HudFont = "Code",
+	FontBold = "GothamBold",
 
-	TitleSize = 72,
-	TitleTop = 44,
-
-	RowHeight = 40,
-	RowSize = 34,
-	RowGap = 6,
+	TitleSize = 64,
+	TitleTop = 40,
+	RowHeight = 30,
+	RowSize = 24,
+	RowGap = 4,
 	Columns = 2,
-	ListTop = 210,
-
-	FooterSize = 22,
-	FooterMargin = 24,
-
-	ImageSize = 190,
-	ImageMargin = 26,
-
-	PanelRowHeight = 36,
-	PanelTextSize = 22,
+	ListTop = 200,
+	FooterSize = 18,
+	FooterMargin = 20,
+	ImageSize = 150,
+	ImageMargin = 20,
+	PanelRowHeight = 28,
+	PanelTextSize = 18,
 	PanelWidth = 620,
-
-	-- The game menu on the tilde: a left column of tabs and a wide content
-	-- page. The numbers are the ones a 1280 x 720 window needs for the tab
-	-- names to fit on one line, which is the only measurement that matters.
 	MenuWidthFraction = 0.82,
 	MenuHeightFraction = 0.88,
-	TabColumnWidth = 230,
-	TabHeight = 44,
-	TabTextSize = 24,
-	PageTextSize = 19,
-}
+	TabColumnWidth = 220,
+	TabHeight = 34,
+	TabTextSize = 18,
+	PageTextSize = 17,
 
-Theme.Palette.InkDim = { 255, 255, 255 }
-Theme.Palette.InkFaint = { 255, 255, 255 }
+	BevelWidth = 2,
+	TitleBarHeight = 26,
+	HeaderTextSize = 16,
+	HudPadding = 6,
+	HudEdge = 1,
+	HudLabelSize = 12,
+	HudValueSize = 18,
+	HudBigValueSize = 24,
+	HudPanelAlphaDefault = 0.22,
+}
 
 ---@param rgb { number }
 ---@return Color3
@@ -128,16 +200,21 @@ function Theme.color(rgb: { number }): Color3
 	return Color3.fromRGB(rgb[1], rgb[2], rgb[3])
 end
 
+---@param fontName string
+---@return Enum.Font
+function Theme.font(fontName: string): Enum.Font
+	return Enum.Font[fontName]
+end
+
 --[=[
 	HOW A ROW IS DRAWN, IN ONE PLACE.
 
 	A selected row is a filled slab with inverted text; an unselected one is
-	bare text. That pair is the entire visual grammar of the reference, and it
-	is repeated on the map list, in the settings panel and in any future
-	dialog, so it is defined once:
+	bare text. That pair is the whole grammar of the map list, the settings
+	rows and the VGUI tab column, so it is defined once:
 
 	  * `selected` -- fill with Slab, tint the text SlabInk;
-	  * otherwise -- transparent, text Ink.
+	  * otherwise -- transparent, text Ink at 0.45 alpha.
 ]=]
 ---@param label TextLabel
 ---@param slab Frame
@@ -147,7 +224,7 @@ function Theme.paintRow(label: TextLabel, slab: Frame, selected: boolean)
 	slab.BackgroundColor3 = Theme.color(palette.Slab)
 	slab.BackgroundTransparency = if selected then 0 else 1
 	label.TextColor3 = Theme.color(if selected then palette.SlabInk else palette.Ink)
-	label.TextTransparency = if selected then 0 else 0.55
+	label.TextTransparency = if selected then 0 else 0.45
 end
 
 return table.freeze(Theme)
