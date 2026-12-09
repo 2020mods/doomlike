@@ -50,7 +50,6 @@
 ]=]
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
-local RunService = game:GetService("RunService")
 
 local Remotes = {
 	Name = "Remotes",
@@ -154,41 +153,11 @@ function Remotes.event(name: string): RemoteEvent?
 	return found
 end
 
---[=[
-	THE OLD NAMES ARE DELETED, ON THE SERVER ONLY, ONCE.
-
-	Every remote used to be a direct child of `ReplicatedStorage`. A place that
-	has been opened since then still has those, outside the folder, and the
-	studio copy of this code creates nothing -- so without this, a deploy would
-	find the new instance and the old one both answering, and the old one would
-	have the handler the OLD module attached. Deleting them is safe because the
-	server can recreate nothing from them: the authoritative copy is the one
-	the project declares.
-
-	`Remotes.NAMES` is the list, so a name added later is cleaned up by the same
-	loop. Client-side this is skipped -- a client cannot destroy a replicated
-	instance anyway, and `Remove()` on one is a no-op that costs a round trip.
-]=]
-
-local function removeLegacySiblings()
-	if not RunService:IsServer() then
-		return
-	end
-	for _, entry in Remotes.NAMES do
-		local stray = ReplicatedStorage:FindFirstChild(entry.Name)
-		if stray then
-			print(string.format("[godlike remotes] removing the old %s outside GodlikeRemotes", entry.Name))
-			stray.Parent = nil
-		end
-	end
-end
-
 function Remotes.Start(_self: any, _manager: any)
 	-- The folder is declared by the project. If it is not there, every caller
 	-- gets one warning from `get` with the fix in it -- a second one here would
 	-- be the same sentence twice.
 	ensureFolder()
-	removeLegacySiblings()
 end
 
 function Remotes.Stop(_self: any, _manager: any)

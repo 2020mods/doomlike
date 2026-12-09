@@ -27,6 +27,9 @@
 				"GodlikeRoster": {
 					"$className": "RemoteFunction"
 				}
+			},
+			"GodlikeRuntime": {
+				"$className": "Folder"
 			}
 		},
 		"ServerScriptService": {

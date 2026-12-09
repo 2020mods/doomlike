@@ -289,7 +289,7 @@ function LeaderboardPanel.Refresh(self: InternalLeaderboard)
 	local remote = ReplicatedStorage:FindFirstChild("GodlikeRemotes")
 		and ReplicatedStorage.GodlikeRemotes:FindFirstChild("GodlikeRoster")
 	if not (remote and remote:IsA("RemoteFunction")) then
-		self._summary.Text = "ROSTER UNAVAILABLE -- THE SERVER HAS NO GODLIKEROSTER"
+		self._summary.Text = "ROSTER UNAVAILABLE -- THE PROJECT IS NOT SYNCED (NO GODLIKEROSTER)"
 		return
 	end
 
@@ -297,8 +297,21 @@ function LeaderboardPanel.Refresh(self: InternalLeaderboard)
 	local ok, rows = pcall(function()
 		return remote:InvokeServer(own)
 	end)
-	if not ok or type(rows) ~= "table" then
-		self._summary.Text = "ROSTER FAILED: " .. (if ok then "not a table" else tostring(rows))
+	if not ok then
+		--[=[
+			THE ONE WINDOW THAT IS LEFT, NAMED.
+
+			The instance exists before the server starts, by design; its
+			handler does not. A Tab pressed in that window raises
+			"OnServerInvoke is not a valid member", which is true and useless.
+			So the message says which of the two this is -- and the next Tab
+			press retries, because the whole refresh is one call.
+		]=]
+		self._summary.Text = "THE SERVER IS STILL STARTING -- PRESS TAB AGAIN IN A MOMENT"
+		return
+	end
+	if type(rows) ~= "table" then
+		self._summary.Text = "ROSTER FAILED: the server answered with " .. typeof(rows)
 		return
 	end
 

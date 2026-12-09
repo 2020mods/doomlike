@@ -562,21 +562,20 @@ function MovementSystem.AttachCharacter(self: InternalMovementController, charac
 		start of the session, so a spawn dropped 4 studs above a floor does not
 		begin with a fall.
 	]=]
-	if not workspace:FindFirstChild("__GodlikeWorldRoot") then
-		local worldRoot_ = Instance.new("Folder")
-		worldRoot_.Name = "__GodlikeWorldRoot"
-		worldRoot_.Parent = workspace
-	end
+	--[=[
+		THE MARKER FOLDER IS GONE.
+
+		`__GodlikeWorldRoot` was an empty Folder in Workspace whose only use was
+		the filter below, which skipped its descendants. It had no descendants
+		and never did: nothing was ever parented to it. A folder that exists to
+		be skipped is a line of code pretending to be an object, and it was the
+		only thing this module created in Workspace.
+
+		The filter still returns false for the player's own body, which is the
+		one exclusion that is real.
+	]=]
 	self._worldAdapter = CollisionAdapter.new(workspace, function(part: BasePart): boolean
-		-- Skip the player's own body, the world marker folder, and any part with
-		-- CanQuery or collision disabled (already checked via CanCollide).
-		if part:IsDescendantOf(character) then
-			return false
-		end
-		if part:FindFirstAncestor("__GodlikeWorldRoot") then
-			return false
-		end
-		return true
+		return not part:IsDescendantOf(character)
 	end)
 	self._collisionWorld = self._worldAdapter:world()
 

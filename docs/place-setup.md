@@ -1,0 +1,183 @@
+# Place setup
+
+Everything in this file is done **by hand in Studio**, once, before the first play-test. Nothing here is created by a script: the rule for this project is that an instance exists because it was declared, so the Explorer shows the place before the game runs and a dump taken on frame one is the truth.
+
+Two of these are already in `default.project.json` and appear in Studio when it syncs. The rest of the file is what Rojo cannot create for you: geometry, lighting, and a handful of service switches.
+
+---
+
+## 1. What Rojo creates for you (do not make these by hand)
+
+Sync the project, and these appear. If you also create them, you end up with two copies.
+
+```
+ReplicatedStorage
+├── Shared                 (ModuleScripts, from src/shared)
+├── GodlikeRemotes         Folder   <- remotes
+│   ├── GodlikeLoadMap     RemoteFunction
+│   ├── GodlikeRestartMap  RemoteFunction
+│   ├── GodlikeRestartAt   RemoteFunction
+│   ├── GodlikeFinishRun   RemoteEvent
+│   ├── GodlikeSaveSettings RemoteFunction
+│   └── GodlikeRoster      RemoteFunction
+└── GodlikeRuntime         Folder   <- two attributes are written here at boot
+```
+
+**Why a folder for the remotes.** A client does one `WaitForChild("GodlikeRemotes")` and then finds every remote inside it. Six lookups in the root of a shared service are six chances to read `nil` at a different moment.
+
+**Why they are declared and not created in a script.** A remote created in code is invisible until after the server starts, and between `.Parent` and `OnServerInvoke` it exists and does not answer — a client that calls it gets an error, and a client that *fires an event* in that window has its call silently dropped. Declared, they exist before the first player, and the client's wait means "the server has not started yet" rather than a guess.
+
+> If your place still has the old `GodlikeLoadMap`, `GodlikeFinishRun`, ... as direct children of `ReplicatedStorage` from an earlier version: **delete them**, once, by hand. The code no longer creates or cleans them up. Two instances with one name would both answer, and the old one holds the old handler.
+
+---
+
+## 2. Workspace — the maps
+
+Maps are folders named `MAP01` … `MAP99`. Each becomes a row in the main menu. `MAP00` is reserved for the lobby and is the only folder allowed to have no `Endpoint`.
+
+Every part below is a **normal anchored `Part`**. There are no triggers, no `ClickDetector`s, no `Touched` hooks: zones and checkpoints are read as *boxes* twenty times a second, which is why the dump shows `colliding parts: 0` and still works.
+
+### Per map folder
+
+| Object | Class | Required | Notes |
+|---|---|---|---|
+| `Spawnpoint` | `Part` | **yes** | The **top surface** of this part is where the player stands. It does not need to be visible; it is a marker. |
+| `Endpoint` | `Part` | **yes** (not for `MAP00`) | The finish. The player's feet must enter it; make it tall enough to walk into, not a flat plate. |
+| `Zone01`, `Zone02`, … | `Part` | no | Splits. Invisible, `CanCollide` off, `CanQuery` on. Numbered from `01`. |
+| `Checkpoint01`, … | `Part` | no | Respawn points. Invisible or not — it is a box, so make it cover the floor you want to come back to. |
+| `Title` | `StringValue` | no | Shown in the menu instead of the folder name. |
+| `Blurb` | `StringValue` | no | One line under the title. |
+
+Rules that the code enforces, and what happens when you get them wrong:
+
+- **`Spawnpoint` and `Endpoint` must be `Part`.** A `Model` with that name is reported and the map is skipped, because a model cannot be stood on and the report says exactly that.
+- **Zone and checkpoint names are `Zone%02d`, `Checkpoint%02d`.** `Zone1` is not a zone. `Zone10` sorts after `Zone09`; the code sorts by number, not by name.
+- **Checkpoints may be lower than the spawn.** The kill plane is the lowest collidable part in the folder, minus one body height. A map that descends is legal.
+- **A checkpoint's `FloorY`** comes from the top of the part. If the part is a thin plate *under* a platform, set a numeric attribute `FloorY` on it to the real surface height instead.
+- **Zones must not overlap.** The box test returns the *highest-numbered* zone the point is inside, so an overlap makes one split unreachable.
+- **The `Endpoint` should not overlap the `Spawnpoint`.** Standing on the finish at spawn would finish the run before it starts; the code requires leaving the plate first, so it will not misfire, but the map will be unplayable.
+
+### Folder template
+
+```
+Workspace
+├── MAP00            lobby: Spawnpoint only
+│   └── Spawnpoint   Part
+├── MAP01
+│   ├── Spawnpoint   Part          top surface = feet position
+│   ├── Endpoint     Part
+│   ├── Zone01       Part          CanCollide = false
+│   ├── Zone02       Part          CanCollide = false
+│   ├── Checkpoint01 Part          CanCollide = false
+│   └── Title        StringValue   ("entryway")
+└── MAP02
+    └── ...
+```
+
+Keep the maps far apart — the menu teleports between them, it does not hide the others, and two maps inside each other's bounding box make the server's bounds check on a checkpoint respawn reject a valid point.
+
+---
+
+## 3. Lighting
+
+The game is black screens and white text; the world is grey boxes. Settings that match that look:
+
+| Property | Value | Why |
+|---|---|---|
+| `Ambient` | `35, 35, 38` | Low enough that unlit faces read as dark. |
+| `OutdoorAmbient` | `35, 35, 38` | The same, so there is no bright rim on top faces. |
+| `Brightness` | `1.4` | One light source, a sun, not a studio fill. |
+| `ClockTime` | `14` | Long shadows read as height, which is what a parkour map is judged by. |
+| `EnvironmentDiffuseScale` | `0.2` | |
+| `EnvironmentSpecularScale` | `0.2` | |
+| `GlobalShadows` | `true` | |
+| `FogEnd` | `900` | Far enough to see the next gap, near enough to hide the map's edge. |
+| `Technology` | **Voxel** | `ShadowMap` costs more and buys nothing on untextured boxes. |
+
+**Atmosphere** (optional): `Density 0.25`, `Offset 0.1`, `Color 190,195,205`. It gives distance without hiding anything. Skip it if the map is small.
+
+`ColorCorrectionEffect`, `BloomEffect`, `BlurEffect`: **off.** The interface is already monochrome; a colour grade is the one thing that would make the menu and the world stop agreeing.
+
+---
+
+## 4. Services — the switches that are not code
+
+### Workspace
+
+| Property | Value | Why |
+|---|---|---|
+| `Gravity` | `60.6061` | Set by `PhysicsService` at boot too, but set it here so the place is correct in edit mode. 800 u/s² ÷ 13.2. |
+| `StreamingEnabled` | **true** | The collision world rebuilds as geometry streams in; this is what makes a large multi-map place load. |
+| `FallenPartsDestroyHeight` | `-500` | Below every map. Bodies are destroyed if they fall past the kill plane; this is the backstop. |
+| `AutoJumpEnabled` | `false` | The humanoid's own jump would fight the movement core. |
+| `PhysicsSteppingMethod` | Fixed | The core steps at 100 Hz; fixed stepping makes the trace results repeatable. |
+
+### StarterPlayer
+
+| Property | Value | Why |
+|---|---|---|
+| `CharacterUseJumpPower` | `true` | `PhysicsService` sets `JumpPower = 0`; without this the humanoid still jumps. |
+| `CharacterJumpPower` | `0` | The core owns the jump impulse. |
+| `CharacterWalkSpeed` | `0` **or** `16` | `MapService` holds the body at `WalkSpeed 0` in the menu and restores `16` on teleport. Either value works; 16 is what it restores to. |
+| `EnableMouseLockOption` | `false` | The camera locks the mouse itself; the stock toggle is a second owner of it. |
+| `CameraMaxZoomDistance` / `CameraMinZoomDistance` | `0.5` / `0.5` | `CameraController` sets `CameraType = Scriptable`; a zoom range of zero means the stock camera never has a reason to move it. |
+| `LoadCharacterAppearance` | `false` | The body is one anchored part that the core draws. A hat welded to it is a second body. |
+| `PlayerModule` | default | Keep it. It is what forwards input; the place does not replace it. |
+
+### Workspace collisions
+
+Open **Model → Advanced → Collision Groups** (or set the properties directly):
+
+- One group called `Player`, collidable with **nothing**.
+- The body is anchored and collisions are resolved by the core's own traces. Roblox physics touching it is the bug the early builds had (`body anchored so physics cannot launch the player`).
+
+### Players
+
+| Property | Value | Why |
+|---|---|---|
+| `CharacterAutoLoads` | **true** | The client waits for a character; the server teleports it. Turn this off and `CharacterAdded` never fires. |
+| `RespawnTime` | `3` | Only matters if something kills the body, which nothing does. |
+
+### SoundService
+
+| Property | Value | Why |
+|---|---|---|
+| `RespectFilteringEnabled` | `true` | Already true (the dump confirms it). Leave it. |
+| `AmbientReverb` | `NoReverb` | An arena is outdoors. |
+
+### TextChatService
+
+The chat was turned off by `CoreGui` along with the backpack, so the service may as well agree:
+
+| Property | Value |
+|---|---|
+| `ChatVersion` | `TextChatService` (default) |
+| `CreateDefaultTextChannels` | **false** |
+
+If you want chat later, re-enable `Enum.CoreGuiType.Chat` in `services/CoreGui` and turn this back on; do not do one without the other, or the client hides a chat the server is still running.
+
+---
+
+## 5. What must NOT be created by hand
+
+| Thing | Why not |
+|---|---|
+| Anything under `GodlikeRemotes` | Rojo creates it. A second copy with the same name is a coin flip over which one the client finds. |
+| `GodlikeRuntime` | Rojo creates it. `PhysicsService` writes two attributes into it. |
+| `ScreenGui`s in `StarterGui` | Every screen claims its name through `UiRegistry`, which destroys and rebuilds. One declared in `StarterGui` would be replaced on the first frame — or draw twice. |
+| A `SpawnLocation` | The map's `Spawnpoint` part is the spawn. A `SpawnLocation` is the stock one and would fight `MapService`. |
+| A weapon `Tool` in `StarterPack` | The weapon is a viewmodel drawn by `WeaponPanel`; a `Tool` would be a second one with its own hotbar. |
+| `Humanoid` configuration on the character | The core owns the body. |
+
+---
+
+## 6. Order to do this in
+
+1. Sync `default.project.json`. Confirm `ReplicatedStorage.GodlikeRemotes` and `ReplicatedStorage.GodlikeRuntime` exist.
+2. Delete any old remotes directly under `ReplicatedStorage` (from a version before this one).
+3. Set the `Workspace`, `StarterPlayer` and `PhysicsService` properties above.
+4. Build `MAP00` (a floor and a `Spawnpoint`) and `MAP01` (`Spawnpoint`, `Endpoint`, one `Part` floor, two zones).
+5. Play. Output should show `[godlike map] MapService ready; 2 map(s)` with **no** `was skipped` line.
+6. Press the tilde: the `MAP` tab must show `MAP01`, its zone count and its kill plane. If it shows `NO MAP LOADED`, the deploy did not reach the server — check for the `GodlikeLoadMap` remote.
+
+The dump, once per session, is the second opinion: `REPLICATEDSTORAGE` must list `GodlikeRemotes` with six children, and `RUN` must show the map you think you are on.

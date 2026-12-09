@@ -1987,6 +1987,94 @@ check(
 }
 
 //[=[
+// THE SETUP DOCUMENT MUST MATCH THE PROJECT.
+//
+// `docs/place-setup.md` is the only thing a person reads before a first
+// play-test, and it is prose: the one kind of file that goes stale silently.
+// Two things it can get wrong and both are checked here:
+//
+//   * a remote declared in the project but not listed in the document, so a
+//     person building by hand never creates it -- and the client waits ten
+//     seconds for something that will never exist;
+//   * the map contract drifting -- the part names the document tells you to
+//     use must be the ones `MapDefs` reads.
+//]=]
+{
+	const doc = fs.readFileSync(path.join(ROOT, "docs", "place-setup.md"), "utf8");
+	const project = JSON.parse(fs.readFileSync(PROJECT, "utf8"));
+	const remotes = Object.keys(project.tree.ReplicatedStorage.GodlikeRemotes ?? {}).filter((k) => !k.startsWith("$"));
+	for (const name of remotes) {
+		check(doc.includes(name), "place-setup.md lists " + name);
+	}
+	const mapDefs = fs.readFileSync(path.join(SRC, "shared", "maps", "MapDefs.luau"), "utf8");
+	for (const pair of [
+		["Spawnpoint", /SPAWN_NAME = "Spawnpoint"/],
+		["Endpoint", /END_NAME = "Endpoint"/],
+		["Zone01", /ZONE_PATTERN = "\^Zone/],
+		["Checkpoint01", /CHECKPOINT_PATTERN = "\^Checkpoint/],
+	]) {
+		check(pair[1].test(mapDefs), "MapDefs reads " + pair[0]);
+		check(doc.includes(pair[0]), "place-setup.md tells you to create " + pair[0]);
+	}
+	// The two folders a person must NOT create, because Rojo does.
+	for (const name of ["GodlikeRemotes", "GodlikeRuntime"]) {
+		check(doc.includes(name), "place-setup.md mentions " + name);
+	}
+}
+
+//[=[
+// NOTHING IN THE PLACE IS BUILT AT RUNTIME, EXCEPT WHAT MUST BE.
+//
+// The rule the user asked for: if an instance can be declared, it is declared
+// in `default.project.json` and the Explorer shows it before the game starts.
+// That applies to folders, remotes and values. It cannot apply to the player's
+// own body (Roblox creates it) or to a screen (a GUI built into
+// StarterGui would draw twice), and those are the only exemptions.
+//
+// The check is a scan, because the failure is a line somebody added: a
+// `Folder` created inside a service is invisible until a dump, and then it is
+// indistinguishable from a folder somebody meant to be there.
+//]=]
+{
+	const allowed = new Set([
+		// The movement body: a Part and the welds that hold its limbs on. Roblox
+		// creates the character; this replaces the humanoid's own physics body.
+		"client/movement/CharacterBody.luau",
+		// The hull the collision adapter traces. Same reason.
+		"client/movement/CharacterCollider.luau",
+		// GUIs. A ScreenGui declared in StarterGui would draw in every screen,
+		// and UiRegistry exists to make sure there is exactly one.
+		"shared/core/UiRegistry.luau",
+	]);
+	const offenders = [];
+	for (const file of walk(SRC)) {
+		if (!file.endsWith(".luau")) continue;
+		const rel = path.relative(SRC, file).split(path.sep).join("/");
+		if (allowed.has(rel)) continue;
+		const code = fs
+			.readFileSync(file, "utf8")
+			.split("\n")
+			.filter((line) => !/^\s*--/.test(line))
+			.join("\n");
+		// UI classes are built by every widget by design; the rule is about the
+		// PLACE, not the screen. A frame is not an instance anybody inspects.
+		const built = [...code.matchAll(/Instance\.new\("(\w+)"\)/g)].map((m) => m[1]);
+		for (const className of built) {
+			if (/^(Frame|TextLabel|TextButton|ImageLabel|ImageButton|ScrollingFrame|UIPadding|UIListLayout|UIGridLayout|UICorner|UIAspectRatioConstraint|UITextSizeConstraint|UIStroke|WeldConstraint)$/.test(className)) continue;
+			offenders.push(rel + " -> " + className);
+		}
+	}
+	check(offenders.length === 0, "nothing in the place is built at runtime", offenders.join(", "));
+
+	// The two folders the project must declare, because services write to them.
+	const project = JSON.parse(fs.readFileSync(PROJECT, "utf8"));
+	const rs = project.tree.ReplicatedStorage;
+	for (const name of ["GodlikeRemotes", "GodlikeRuntime"]) {
+		check(rs[name]?.$className === "Folder", "the project declares ReplicatedStorage." + name + " as a Folder");
+	}
+}
+
+//[=[
 // THE REMOTES ARE DECLARED IN THE PROJECT AND NOWHERE IS CREATED.
 //
 // Creating a remote in `Start` has a window between `.Parent` (which replicates
