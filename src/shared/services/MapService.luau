@@ -56,6 +56,7 @@ local playerMap: { [Player]: string } = {}
 local currentMapId: string? = nil
 local loadMap: RemoteFunction? = nil
 local restartMap: RemoteFunction? = nil
+local restartAt: RemoteFunction? = nil
 local connection: RBXScriptConnection? = nil
 local removingConnection: RBXScriptConnection? = nil
 
@@ -304,6 +305,82 @@ local function handleRestart(player: Player): (boolean, string, CFrame?)
 	return true, mapId, map.Spawn
 end
 
+--[=[
+
+	PUT THE PLAYER BACK ON ONE POINT: THE CHECKPOINT THEY REACHED.
+
+	This is the same authority question as the restart, with a different
+	destination. The client decides WHERE -- it is the one holding the
+	checkpoint state, and a round trip per stage would make a respawn lag
+	behind the fall by the player's ping. The server decides WHETHER, and it
+	answers for one reason: a client can ask to be put anywhere, and without
+	a check a player could name a point past a wall, or another map's spawn.
+
+	WHAT THE SERVER CHECKS, AND WHY THOSE ARE ENOUGH
+
+	  * the player is in a map at all -- no map, no respawn;
+	  * the requested point LIES WITHIN THE BOUNDS OF THAT MAP, grown by a
+	    generous margin. The whole of a map is in one folder, so its
+	    descendants' bounding box is the map's extent; a checkpoint, a stage
+	    marker and the Spawnpoint are all inside it. A point outside is
+	    either a bug or a client that is not ours.
+
+	It does not check that the point is a checkpoint the player reached.
+	That would need the server to know which stage they are on, which would
+	be a second copy of the run -- and the honest position, stated in
+	RunRecord already, is that this is a scoreboard for friends, not an
+	anticheat. The bounds check is what keeps a bad client from being
+	obviously abusive.
+
+]=]
+
+---@param player Player
+---@param point any
+---@return boolean, string
+local function handleRestartAt(player: Player, point: any): (boolean, string)
+	local mapId = playerMap[player]
+	if not mapId then
+		return false, "no map to respawn in; pick one from the menu"
+	end
+	if typeof(point) ~= "Vector3" then
+		return false, "a respawn point must be a Vector3"
+	end
+
+	-- Re-read: a map can gain or lose geometry while the server runs.
+	defs.refresh()
+	local map = defs.get(mapId)
+	if not map then
+		return false, string.format("%s is no longer a map in this place", mapId)
+	end
+
+	local folder = workspace:FindFirstChild(mapId)
+	if not folder then
+		return false, string.format("%s has no folder in Workspace", mapId)
+	end
+	local model = folder :: any
+	local ok, box = pcall(function()
+		return model:GetBoundingBox()
+	end)
+	if ok and box then
+		local size = box.Size
+		local centre = box.Position
+		local half = size * 0.5
+		-- One hull of slack: a checkpoint marker sits on the edge of the map
+		-- by definition, and a player whose soles are exactly on the boundary
+		-- must not be refused for being half a body outside it.
+		local slack = 6
+		local inside = math.abs(point.X - centre.X) <= half.X + slack
+			and math.abs(point.Y - centre.Y) <= half.Y + slack
+			and math.abs(point.Z - centre.Z) <= half.Z + slack
+		if not inside then
+			return false, string.format("%s is outside %s", tostring(point), mapId)
+		end
+	end
+
+	task.spawn(place, player, CFrame.new(point))
+	return true, mapId
+end
+
 --- Which map a player is in, or nil before the first deploy.
 ---@param player Player
 ---@return string?
@@ -337,6 +414,17 @@ function MapService.Start(_self: any, _manager: any)
 	restartMap = restartRemote
 
 	restartRemote.OnServerInvoke = handleRestart
+
+	local existingRestartAt = ReplicatedStorage:FindFirstChild("GodlikeRestartAt")
+	if existingRestartAt then
+		existingRestartAt:Destroy()
+	end
+	local restartAtRemote = Instance.new("RemoteFunction")
+	restartAtRemote.Name = "GodlikeRestartAt"
+	restartAtRemote.Parent = ReplicatedStorage
+	restartAt = restartAtRemote
+
+	restartAtRemote.OnServerInvoke = handleRestartAt
 
 	for _, player in Players:GetPlayers() do
 		task.spawn(holdPlayer, player)
@@ -432,6 +520,11 @@ function MapService.Stop(_self: any, _manager: any)
 		restartMap.OnServerInvoke = nil
 		restartMap:Destroy()
 		restartMap = nil
+	end
+	if restartAt then
+		restartAt.OnServerInvoke = nil
+		restartAt:Destroy()
+		restartAt = nil
 	end
 	table.clear(playerMap)
 end

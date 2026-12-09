@@ -50,6 +50,8 @@ const PURE_MODULES = [
 	["shared/maps/MapDefs.luau", "MapDefs"],
 	["shared/maps/RunCore.luau", "RunCore"],
 	["shared/maps/ZoneTest.luau", "ZoneTest"],
+	["shared/maps/Checkpoints.luau", "Checkpoints"],
+	["shared/maps/Speedometer.luau", "Speedometer"],
 	["shared/settings/SettingsCore.luau", "SettingsCore"],
 	["shared/core/GameMode.luau", "GameMode"],
 ];
@@ -3520,6 +3522,280 @@ return "mode defaults to Menu, Loading is not Playing, set/get round trips"
 `;
 
 
+	const checkpointTests = String.raw`
+--[=[
+	A CHECKPOINT IS AN ACCOUNTING RULE BEFORE IT IS A TELEPORT.
+
+	These assertions drive the reducer with a clock the test owns, the same
+	way the RunCore suite does, because every interesting bug here is a wrong
+	NUMBER and a wrong number looks like a right one: the clock that keeps
+	running after a respawn is a plausible time, and only a comparison
+	against a hand-computed total can say it is wrong.
+]=]
+
+local function point(number, x, floorY)
+	return {
+		Id = string.format("Checkpoint%02d", number),
+		Number = number,
+		Position = Vector3.new(x, floorY + 1, 0),
+		Size = Vector3.new(4, 1, 4),
+		FloorY = floorY,
+		Respawn = Vector3.new(x, floorY + 1 + 72 / 13.2 / 2, 0),
+	}
+end
+
+local POINTS = { point(1, 0, 0), point(2, 500, 0), point(3, 900, -40) }
+
+-- 1. A NEW RUN IS IDLE, AT ZERO, WITH NOTHING PASSED.
+do
+	local run = Checkpoints.newRun()
+	assert(run.Phase == "idle", "a run that has not started is idle")
+	assert(Checkpoints.total(run, 999) == 0, "and its clock reads zero, not the world's time")
+	assert(run.Passed == 0 and run.Respawns == 0, "and nothing has happened yet")
+end
+
+-- 2. STANDING ON A MARKER STARTS THE RUN AND IS NOT A STAGE 'CHANGE' FROM NOWHERE.
+do
+	local run = Checkpoints.newRun()
+	run = Checkpoints.apply(run, POINTS, Vector3.new(0, 0.5, 0), 10)
+	assert(run.Phase == "running", "the first marker starts the run")
+	assert(run.Stage == "Checkpoint01", "and the stage is the one the player stands on")
+	assert(run.Passed == 1, "it counts as reached once")
+	assert(Checkpoints.total(run, 12) == 2, "two seconds on the clock, got " .. tostring(Checkpoints.total(run, 12)))
+end
+
+-- 3. THE TIME BEFORE THE FIRST MARKER IS NOT THE MAP'S.
+--
+-- A run whose clock started at the world's zero would credit the player with
+-- every second since the server booted. The stage records the moment it was
+-- entered and the total counts from there, so the arrival is zero.
+do
+	local run = Checkpoints.newRun()
+	run = Checkpoints.apply(run, POINTS, Vector3.new(0, 0.5, 0), 500)
+	assert(Checkpoints.total(run, 500) == 0, "arriving is time zero")
+	assert(Checkpoints.total(run, 505) == 5, "and five seconds later it is five")
+end
+
+-- 4. A LATER STAGE DOES NOT RESET THE CLOCK -- IT BANKS IT.
+do
+	local run = Checkpoints.newRun()
+	run = Checkpoints.apply(run, POINTS, Vector3.new(0, 0.5, 0), 0)
+	run = Checkpoints.apply(run, POINTS, Vector3.new(500, 0.5, 0), 30)
+	assert(run.Stage == "Checkpoint02", "the second marker is the new stage")
+	assert(math.abs(Checkpoints.total(run, 30) - 30) < 1e-9,
+		"crossing a line costs nothing, got " .. tostring(Checkpoints.total(run, 30)))
+	assert(run.Passed == 2, "and both markers are counted")
+end
+
+-- 5. A FALL SENDS THE CLOCK BACK TO THE CHECKPOINT, AND THE LOST TIME STAYS LOST.
+--
+-- This is the whole feature. Reached stage 2 at t=30, died at t=37, the
+-- respawn must read 30 -- not 37, and not 0 with the run restarted.
+do
+	local run = Checkpoints.newRun()
+	run = Checkpoints.apply(run, POINTS, Vector3.new(0, 0.5, 0), 0)
+	run = Checkpoints.apply(run, POINTS, Vector3.new(500, 0.5, 0), 30)
+	local after, at = Checkpoints.respawn(run, POINTS, 37)
+	assert(at ~= nil, "there is a checkpoint to return to")
+	assert(math.abs(Checkpoints.total(after, 37) - 30) < 1e-9,
+		"the clock goes back to the checkpoint: expected 30, got " .. tostring(Checkpoints.total(after, 37)))
+	assert(after.Respawns == 1, "and the run is marked as having used one")
+	assert(math.abs(Checkpoints.total(after, 40) - 33) < 1e-9,
+		"and keeps counting from there, got " .. tostring(Checkpoints.total(after, 40)))
+end
+
+-- 6. A RESPAWN INTO NOTHING IS A DECISION, NOT A CRASH.
+do
+	local run = Checkpoints.newRun() -- idle, no stage
+	local after, at = Checkpoints.respawn(run, POINTS, 0)
+	assert(at == nil, "there is no checkpoint to return to")
+	assert(after == run, "and the run is returned unchanged, not silently reset")
+end
+
+-- 7. GOING BACKWARDS OVER A MARKER DOES NOT UNDO PROGRESS.
+--
+-- A body straddling two markers, or a map with a shortcut, would otherwise
+-- let a player walk back over their checkpoint and then die into an earlier
+-- one -- teleported further back than the progress they earned.
+do
+	local run = Checkpoints.newRun()
+	run = Checkpoints.apply(run, POINTS, Vector3.new(0, 0.5, 0), 0)
+	-- The third marker sits 40 below the first two, so the Y matters. Asserting
+	-- the stage was REACHED before testing what happens when the player walks
+	-- back is the difference between a test and a test that passes because it
+	-- never got there -- which is exactly what this one did first.
+	run = Checkpoints.apply(run, POINTS, Vector3.new(900, -39.5, 0), 20)
+	assert(run.Stage == "Checkpoint03", "the third marker must be reached first, got " .. run.Stage)
+	local back, result = Checkpoints.apply(run, POINTS, Vector3.new(0, 0.5, 0), 25)
+	assert(back.Stage == "Checkpoint03", "the stage does not go backwards, got " .. back.Stage)
+	assert(not result.Changed, "and it is not a transition")
+	assert(#POINTS == 3, "the table is not mutated by any of this")
+end
+
+-- 8. FALLING IS MEASURED FROM THE STAGE'S OWN FLOOR.
+--
+-- The third stage sits 40 below the first two on purpose: a world-wide kill
+-- plane would call a player standing on it 'fallen' the moment they arrived.
+do
+	local run = Checkpoints.newRun()
+	assert(not Checkpoints.fell(POINTS, "Checkpoint03", -40), "standing on a low stage is not falling")
+	assert(not Checkpoints.fell(POINTS, "Checkpoint01", 0), "and standing on a high one is not either")
+	assert(Checkpoints.fell(POINTS, "Checkpoint03", -60), "60 below it is")
+	assert(not Checkpoints.fell(POINTS, "", -1000), "no stage, nothing to fall out of")
+	assert(not Checkpoints.fell(POINTS, "Checkpoint01", -0.5), "half a stud under the floor is a settle, not a fall")
+end
+
+-- 9. THE STAGE IS THE HIGHEST MARKER UNDER THE HULL, NOT THE FIRST ONE FOUND.
+do
+	local shuffled = { point(3, 900, -40), point(1, 0, 0), point(2, 500, 0) }
+	local run = Checkpoints.newRun()
+	run = Checkpoints.apply(run, shuffled, Vector3.new(500, 0.5, 0), 0)
+	assert(run.Stage == "Checkpoint02", "a table in the wrong order still gives the right stage, got " .. run.Stage)
+end
+
+-- 10. A RUN WITH A CHECKPOINT IS NOT RANKED. THAT IS THE POINT OF THE RULE.
+do
+	local run = Checkpoints.newRun()
+	run = Checkpoints.apply(run, POINTS, Vector3.new(0, 0.5, 0), 0)
+	assert(Checkpoints.ranked(run), "a clean run is rankable")
+	local after = Checkpoints.respawn(run, POINTS, 10)
+	assert(not Checkpoints.ranked(after), "one respawn and the run is not comparable")
+end
+
+-- 11. A FINISHED RUN STOPS. THE CLOCK DOES NOT KEEP GROWING.
+do
+	local run = Checkpoints.newRun()
+	run = Checkpoints.apply(run, POINTS, Vector3.new(0, 0.5, 0), 0)
+	run = Checkpoints.finish(run, 42)
+	assert(run.Phase == "finished", "the phase says finished")
+	assert(Checkpoints.total(run, 42) == 42, "the finish time is kept")
+	assert(Checkpoints.total(run, 120) == 42, "and standing on the finish does not add to it")
+end
+
+return "11 checkpoint invariants: stage, banked time, respawn cost, ranked"
+`;
+
+	const speedometerTests = String.raw`
+--[=[
+	THE HUD NUMBERS, DRIVEN WITHOUT A HUD.
+
+	Every rule here is one that produces a plausible wrong number when it is
+	broken, which is why they are assertions rather than formatting.
+]=]
+
+-- 1. A NEW READING IS AT REST, AND AT ZERO, NOT AT NIL.
+do
+	local r = Speedometer.new()
+	assert(r.Speed == 0 and r.Peak == 0, "a fresh reading is zero, not unset")
+	assert(r.Jumps == 0 and r.Chain == 0, "with no jumps and no chain")
+end
+
+-- 2. THE SPEED IS THE ENGINE'S, AND THE PEAK NEVER FALLS.
+do
+	local r = Speedometer.new()
+	r = Speedometer.sample(r, 250)
+	r = Speedometer.sample(r, 180)
+	assert(r.Speed == 180, "the reading shows where the player is now")
+	assert(r.Peak == 250, "the peak is the run's best, not the current speed")
+	r = Speedometer.sample(r, 310)
+	assert(r.Peak == 310, "and it moves up")
+end
+
+-- 3. A JUMP COUNTS ONCE, AND ITS GAIN IS THE CHANGE, NOT THE SPEED.
+--
+-- A gain measured against the speed AFTER the jump would always be zero; a
+-- gain equal to the speed would tell a player standing still that they
+-- gained 250.
+do
+	local r = Speedometer.new()
+	r = Speedometer.sample(r, 250)
+	r = Speedometer.jump(r, 264, 4)
+	assert(r.Jumps == 1, "one jump, one count")
+	assert(r.LastJumpGain == 14, "the gain is 264 - 250, got " .. tostring(r.LastJumpGain))
+	r = Speedometer.jump(r, 250, 9)
+	assert(r.LastJumpGain == 0, "a jump at the same speed gains nothing, got " .. tostring(r.LastJumpGain))
+end
+
+-- 4. A NEGATIVE GAIN SURVIVES AS A NEGATIVE.
+--
+-- This is the number that tells a player their strafe cost them speed, and
+-- clamping it at zero would hide the only useful feedback the HUD has.
+do
+	local r = Speedometer.new()
+	r = Speedometer.sample(r, 300)
+	r = Speedometer.jump(r, 250, 6)
+	assert(r.LastJumpGain == -50, "a losing jump reports a negative gain, got " .. tostring(r.LastJumpGain))
+	assert(Speedometer.formatGain(-50) == "-50", "and prints with the sign")
+	assert(Speedometer.formatGain(14) == "+14", "a gain prints with a plus")
+	assert(Speedometer.formatGain(0) == "0", "and zero prints as zero, not +0")
+end
+
+-- 5. A CHAIN IS CONSECUTIVE, AND A LATE JUMP STARTS IT OVER.
+do
+	local r = Speedometer.new()
+	r = Speedometer.sample(r, 250)
+	r = Speedometer.jump(r, 260, 1)
+	assert(r.Chain == 1, "the first jump is a chain of one")
+	r = Speedometer.sample(r, 260)
+	r = Speedometer.jump(r, 275, 1)
+	assert(r.Chain == 2, "a jump on the next landing continues the chain")
+	r = Speedometer.sample(r, 275)
+	r = Speedometer.jump(r, 280, 30)
+	assert(r.Chain == 1, "a jump three tenths of a second later starts over")
+end
+
+-- 6. THE BAND NAMES THE SPEEDS A CS PLAYER ALREADY KNOWS.
+do
+	assert(Speedometer.band(100) == "slow", "walking is slow")
+	assert(Speedometer.band(250) == "run", "the knife speed is 'run', not 'slow'")
+	assert(Speedometer.band(399) == "run", "and it holds up to the fast band")
+	assert(Speedometer.band(400) == "fast", "400 u/s is the fast band")
+end
+
+-- 7. THE READOUT IS WHOLE UNITS, AND THE PEAK IS NOT.
+do
+	assert(Speedometer.format(249.6) == "250", "the readout rounds, got " .. Speedometer.format(249.6))
+	assert(Speedometer.format(250.4) == "250", "and does not tell 250 and 251 apart at a glance")
+	assert(Speedometer.formatPrecise(249.64) == "249.6", "a best time is quoted precisely")
+end
+
+-- 8. THE WINDOW IS BOUNDED AND OLDEST-FIRST.
+--
+-- An unbounded window is a memory leak in a widget that runs for hours; a
+-- window that keeps the newest sample at the front draws the graph backwards.
+do
+	local w = {}
+	for i = 1, 200 do
+		w = Speedometer.pushWindow(w, i)
+	end
+	assert(#w == 60, "the window is capped, got " .. #w)
+	assert(w[#w] == 200, "and the newest sample is last")
+	assert(w[1] == 141, "with the oldest still inside the cap, got " .. w[1])
+end
+
+-- 9. THE SHARED RULES: ONE SUBTRACTION, ONE WINDOW.
+--
+-- Both are called from the movement core as well as from here, which is the
+-- reason they are functions at all: two copies of "is this a bhop" in two
+-- files is how the engine and the HUD start disagreeing.
+do
+	assert(Speedometer.jumpGain(250, 264) == 14, "gain is atJump - before")
+	assert(Speedometer.jumpGain(300, 250) == -50, "and it can be negative")
+	assert(Speedometer.inChain(0), "a take-off on the landing tick chains")
+	assert(Speedometer.inChain(1), "and on the tick after it")
+	assert(not Speedometer.inChain(2), "but not two ticks later")
+end
+
+-- 10. THE RESPAWN MESSAGE SAYS WHERE AND THAT IT COSTS RANKING.
+do
+	local message = Speedometer.respawnMessage("Checkpoint03", 2)
+	assert(string.find(message, "Checkpoint03", 1, true), "it names the stage")
+	assert(string.find(message, "unranked", 1, true), "and says the run is no longer ranked")
+end
+
+return "10 speedometer invariants: peak, signed gain, chain, band, window, shared rules"
+`;
+
 	const suites = [
 
 
@@ -3542,6 +3818,8 @@ return "mode defaults to Menu, Loading is not Playing, set/get round trips"
 		["MapDefs", mapDefsTests],
 		["RunCore", runCoreTests],
 		["ZoneTest", zoneTestTests],
+		["Checkpoints", checkpointTests],
+		["Speedometer", speedometerTests],
 		["SettingsCore", settingsTests],
 		["UiTheme", uiThemeTests],
 		["ModuleManager", moduleManagerTests],
@@ -3558,6 +3836,11 @@ return "mode defaults to Menu, Loading is not Playing, set/get round trips"
 		} catch (err) {
 			failures += 1;
 			console.error(`  [FAIL] ${name}: ${err}`);
+			const m = /:(\d+):/.exec(String(err));
+			if (m) {
+				const line = source.split("\n")[Number(m[1]) - 1];
+				console.error(`        > ${line}`);
+			}
 		}
 	}
 

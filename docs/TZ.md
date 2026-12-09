@@ -1200,6 +1200,10 @@ What replaced the autobuilder, one sentence per module:
 | `services/RunRecord` | accepts a finish, checks it is plausible, stores the best time |
 | `client/services/Run` | the zone detector, the on-screen clock, the `R` key |
 | `client/ui/TimerPanel` | draws what `RunCore` counted |
+| `maps/Checkpoints` | a pure checkpoint machine: the stage, the banked clock, the respawn cost |
+| `maps/Speedometer` | a pure reading: speed, peak, jumps, signed gain, chain, band |
+| `client/services/Speed` | the fall test at 20 Hz, the respawn request, the HUD |
+| `client/ui/RunHudPanel` | draws the speedometer and the rank line |
 
 The timer and the splits are the new part, and they are checked offline: 10 invariants in `tests/run_luau_tests.mjs`, including "re-entering the same zone does not move the clock" and "a finished run does not continue". Those are the two bugs that would otherwise have been found only by reading numbers in Studio.
 
@@ -1218,3 +1222,21 @@ Keyboard control remains (up/down, `Enter`), but it is a convenience rather than
 **The order that matters -- and that is now expressed as a dependency.** The deploy callback used to close the menu and raise the HUD, but the HUD was declared **after** the menu, so the closure captured `nil` -- a local slot, not a future value. The HUD could not be raised by deploy: it was visible in the menu and vanished in game, exactly backwards. Now it is not a question of file position: `Hud` is a module, and `Menu` does not know it; both read `GameMode`, and the HUD's visibility is decided by the one module that owns it.
 
 **And the same class of fault, for the settings panel.** `SettingsPanel` was registered before `UiConfig` in `init.client.luau`, so its factory call failed and the panel was never built -- RightShift opened nothing. A missing factory now warns instead of returning silently, and a structural check reads the registration order out of `init.client.luau` and fails when any widget is loaded before a module it requires. Verified by mutation: moving `UiConfig` to the end fails it with the widget and both line numbers.
+
+### 4.7 Speed, jumps and checkpoints
+
+The gameplay brief was "like Bhop Pro, but not cluttered", and the reference it names is a CS 1.6 KZ/bhop server: a speedometer, a jump count, splits, and a checkpoint that sends a fallen player back to the last stage instead of to the start. Nothing else -- no skins, no cases, no ranks to grind, no extra modes. That is the line the feature is drawn on, and it is why there are exactly four numbers on screen.
+
+**The clock and the checkpoint are different things.** `RunCore` owns the zone splits and the finish; `Checkpoints` owns the stage a fall returns to and the clock that a respawn rewinds. They are both boxes in a map, and merging them would force every map author to put a zone at every checkpoint. They are counted separately, and the HUD shows both.
+
+**Two pure modules, because both fail with a plausible number.** A checkpoint that keeps the clock running after a respawn shows a number that looks like a time; a speedometer whose peak follows the current speed shows a number that looks like a peak. 20 invariants in `tests/run_luau_tests.mjs` pin the rules that matter: progress moves forward only, so walking back over a marker keeps the stage earned; a respawn rewinds the clock to the stage and makes the run unranked; a jump's gain is signed, because a losing jump is the useful reading; a chain is consecutive take-offs, not jumps. Each module was mutated three ways and each mutation failed the suite.
+
+**The fall is a position test, not `Touched`.** The body is one anchored part whose collisions the movement core resolves, and an earlier dump showed `colliding parts: 0` -- anything built on `Touched` would never fire. So `Speed` reads the root position at 20 Hz, takes the feet as the root minus half the hull, and compares against the stage's own `FloorY` and the map's `FallY`. The stage's floor, not the map's: a map that descends is legal, and a world-wide kill plane would call a player standing on a low stage "fallen".
+
+**The respawn is authoritative, and it is committed after the server says yes.** The client asks through `GodlikeRestartAt`; `MapService` refuses a point outside the map's own folder; only an accepted answer rewinds the run and moves the controller. The first version rewound first, so a refused respawn left the player where they fell with their time already lost.
+
+**A run that used a checkpoint is reported, not stored.** `RunRecord` prints the finish and does not write it into the same table as the clean runs. The flag rides as the fifth argument of the finish event, and a missing flag still records, so the two client versions need not ship together.
+
+**A jump counter that resets is not a jump counter.** `JumpsThisAirborne` clears on the ground, which is correct for the oldbuttons gate and useless for a HUD: a perfect bhop chain reads 0, 1, 0, 1. The movement core now publishes `JumpsTotal`, monotonic for the life of a character, and `LandedTicksAgo`, which is what tells a bhop from a jump after a walk. The `LastJumpSpeedGain` field was found never written -- always zero -- and is now a real difference between two telemetry reads, computed by the speedometer's own rule.
+
+**Every file parses, not only the pure ones.** The suites load the pure modules; `Speed`, the HUD and `MapService` were never loaded by anything, so a syntax error in them was invisible until Studio. One such error was written during this task: a multi-line `if ... else ... end` expression is not valid Luau. `tests/compile_all.mjs` now compiles all 61 files, and a structural check requires it to exist.

@@ -1003,6 +1003,25 @@ function PlaceDump.collect(context: any): { { title: string, lines: { string } }
 	section("ACTIONS", function()
 		return actionsSection(context)
 	end)
+	--[=[
+		THE RUN AS THE PLAYER SEES IT: SPEED, JUMPS, THE STAGE THEY WOULD
+		COME BACK TO, AND WHETHER THE RUN IS STILL RANKED.
+
+		A checkpoint feature fails in one of two ways that look identical from
+		the outside -- the fall was not detected, or the respawn was refused --
+		and the difference is whether `respawns` moved. Both are here.
+	]=]
+	section("RUN", function()
+		local speed = context.Speed
+		if not (speed and speed.Debug) then
+			return { "  speed service: not running (menu or no map)" }
+		end
+		local lines = {}
+		for _, key in { "map", "stage", "respawns", "ranked", "speed", "peak", "jumps", "teleports" } do
+			lines[#lines + 1] = string.format("  %-10s %s", key, tostring(speed.Debug()[key]))
+		end
+		return lines
+	end)
 	section("INPUT", function()
 		return inputSection(context)
 	end)

@@ -192,15 +192,16 @@ for (const file of walk(path.join(SRC, "client"))) {
 	// If a geometry module comes back, this fails and asks why. A map is a row:
 	// an id, a title, a mode, and a Spawn CFrame.
 	//[=[
-	// The folder holds the list and the run core, and nothing else. RunCore is
-	// allowed here because it is the opposite of a builder: it makes no
-	// instances, it does not know what a Part is, and it is the thing that can
-	// be tested without a place.
+	// The folder holds the list, the run core, the detector, the checkpoints
+	// and the speedometer. All five are allowed for the same reason: none of
+	// them makes an instance and none of them knows what a Part is. They are
+	// the parts of a run that can be tested without a place -- which is the
+	// opposite of a builder, and the test that matters.
 	//]=]
 	const MAP_MODULES = fs.readdirSync(mapsDir).filter((f) => f.endsWith(".luau")).sort();
 	check(
-		MAP_MODULES.join(",") === "MapDefs.luau,RunCore.luau,ZoneTest.luau",
-		"the map folder holds the list, the run core and the detector, nothing else",
+		MAP_MODULES.join(",") === "Checkpoints.luau,MapDefs.luau,RunCore.luau,Speedometer.luau,ZoneTest.luau",
+		"the map folder holds the list, the run core, the detector and the two run models",
 		"found " + MAP_MODULES.join(", ") + " -- the auto-builder is meant to be gone",
 	);
 	// No module in maps/ may create an Instance: that is what "no builder" means
@@ -894,6 +895,83 @@ check(
 	const menu = fs.readFileSync(path.join(uiDir, "Menu.luau"), "utf8");
 	const menuCode = menu.replace(/--\[=\[[\s\S]*?\]=]/g, "").split("\n")
 		.filter((line) => !line.trimStart().startsWith("--")).join("\n");
+
+	//[=[
+	// EVERY FILE PARSES, INCLUDING THE ONES THE SUITES DO NOT LOAD.
+	//
+	// The suites load the pure modules. `Speed`, the HUD, `MapService` and the
+	// rest are never loaded by a test, so a syntax error in them was invisible
+	// until Studio -- which reports it as a red bar in a script nobody is
+	// looking at. That happened once while building the checkpoint feature: a
+	// multi-line `if ... else ... end` expression is not valid Luau, and only
+	// the compile of the actual file said so.
+	//]=]
+	check(fs.existsSync(path.join(ROOT, "tests", "compile_all.mjs")),
+		"tests/compile_all.mjs exists -- every .luau parses, not only the pure ones");
+
+	//[=[
+	// THE JUMP COUNTER THE HUD READS MUST NOT RESET.
+	//
+	// `JumpsThisAirborne` clears on the ground by design -- the oldbuttons
+	// gate needs it -- so a HUD built on it would flicker 0,1,0,1 for a
+	// perfect bhop chain and lose the chain. The service reads `JumpsTotal`
+	// and `LandedTicksAgo`, and this pins the two facts that make them
+	// usable: the counter never clears in the step, and the landing count
+	// does.
+	//]=]
+	{
+		const movement = fs.readFileSync(path.join(clientRoot, "movement", "MovementSystem.luau"), "utf8");
+		const speed = fs.readFileSync(path.join(clientRoot, "services", "Speed.luau"), "utf8");
+		check(/JumpsTotal:\s*number/.test(movement), "telemetry publishes a monotonic JumpsTotal");
+		check(/_jumpsTotal \+= 1/.test(movement), "and the step increments it on an applied jump");
+		// The only reset allowed is the character-attach one, which runs once
+		// per body. A reset inside the step -- the bug this guards against --
+		// would be a second occurrence, so counting them is the check.
+		const jumpResets = [...movement.matchAll(/_jumpsTotal = 0/g)].length;
+		check(jumpResets === 2, "JumpsTotal is cleared only when a character attaches (found " + jumpResets + " resets)");
+		check(/LandedTicksAgo:\s*number/.test(movement), "telemetry publishes how long ago the last landing was");
+		check(/telemetry\.JumpsTotal/.test(speed) && !/telemetry\.JumpsThisAirborne/.test(speed),
+			"the HUD service counts jumps from JumpsTotal, never from JumpsThisAirborne");
+	}
+
+	//[=[
+	// THE SPEEDOMETER AND THE CHECKPOINT STATE ARE ONE SERVICE, AND IT IS
+	// WIRED LIKE EVERY OTHER.
+	//
+	// The widget (`ui/RunHudPanel`) is a factory with `new` and no state; the
+	// service (`services/Speed`) holds the reading and the checkpoint run.
+	// The failure this guards against is the one the project keeps making:
+	// a module written, tested, and never added to a manifest -- it compiles,
+	// it passes, and nothing calls it.
+	//]=]
+	{
+		const speedPath = path.join(clientRoot, "services", "Speed.luau");
+		const hudPath = path.join(clientRoot, "ui", "RunHudPanel.luau");
+		check(fs.existsSync(speedPath), "services/Speed.luau exists");
+		check(fs.existsSync(hudPath), "ui/RunHudPanel.luau exists");
+
+		const speed = fs.readFileSync(speedPath, "utf8");
+		const hud = fs.readFileSync(hudPath, "utf8");
+		const init = fs.readFileSync(path.join(clientRoot, "init.client.luau"), "utf8");
+		const mapService = fs.readFileSync(path.join(SRC, "shared", "services", "MapService.luau"), "utf8");
+
+		check(/Name\s*=\s*"Speed"/.test(speed), "the speed service registers as Speed");
+		check(/add\(clientRoot:WaitForChild\("ui"\), "RunHudPanel"\)/.test(init),
+			"the manifest loads ui/RunHudPanel, or the widget is never created");
+		check(/Dependencies\s*=\s*\{[^}]*"Speed"/.test(fs.readFileSync(path.join(clientRoot, "services", "MenuService.luau"), "utf8")),
+			"MenuService depends on Speed, so the first deploy cannot race it");
+
+		// The respawn is authoritative: it must go through a remote, not move
+		// the body on its own. A client-side teleport is undone by the server.
+		check(/GodlikeRestartAt/.test(speed) && /GodlikeRestartAt/.test(mapService),
+			"the checkpoint respawn has a server remote on both ends");
+		check(/function\s+handleRestartAt/.test(mapService),
+			"MapService owns how to put a body back on one point");
+
+		// The look comes from the theme, like every screen.
+		check(/UiTheme/.test(hud) && /UiTheme\.color/.test(hud),
+			"the HUD takes its colours from UiTheme, not from literals");
+	}
 
 	// The colour comes from UiTheme now, so the check follows it there: the
 	// point is that the page is black, not where the black is written down.

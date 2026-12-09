@@ -20,12 +20,13 @@ local Players = game:GetService("Players")
 
 local Menu = {
 	Name = "MenuService",
-	Dependencies = { "GameMode", "Menu", "Movement", "Run" },
+	Dependencies = { "GameMode", "Menu", "Movement", "Run", "Speed" },
 }
 
 local menu: any = nil
 local gameMode: any = nil
 local run: any = nil
+local speed: any = nil
 local movement: any = nil
 local remote: RemoteFunction? = nil
 
@@ -60,6 +61,7 @@ end
 function Menu.Init(_self: any, manager: any)
 	gameMode = manager:get("GameMode")
 	run = manager:get("Run")
+	speed = manager:get("Speed")
 	movement = manager:get("Movement")
 	local factory = manager:get("Menu")
 
@@ -92,6 +94,12 @@ function Menu.Init(_self: any, manager: any)
 					trip -- and the player's ping -- to every personal best.
 				]=]
 				run.enterMap(mapId)
+				-- The speedometer and the checkpoint state start with the run,
+				-- from the same confirmation, so a number on screen can never
+				-- belong to the map before the one being played.
+				if speed then
+					speed.enterMap(mapId)
+				end
 				gameMode.set(Players.LocalPlayer, "Playing")
 				menu:Hide()
 				menu:SetStatus("")

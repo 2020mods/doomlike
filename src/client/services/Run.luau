@@ -46,10 +46,11 @@ local Shared = ReplicatedStorage:WaitForChild("Shared")
 local RunCore = require(Shared:WaitForChild("maps"):WaitForChild("RunCore"))
 local MapDefs = require(Shared:WaitForChild("maps"):WaitForChild("MapDefs"))
 local ZoneTest = require(Shared:WaitForChild("maps"):WaitForChild("ZoneTest"))
+local Checkpoints = require(Shared:WaitForChild("maps"):WaitForChild("Checkpoints"))
 
 local Run = {
 	Name = "Run",
-	Dependencies = { "GameMode", "Movement", "TimerPanel" },
+	Dependencies = { "GameMode", "Movement", "TimerPanel", "Speed" },
 }
 
 --[=[
@@ -63,6 +64,7 @@ local DETECT_PERIOD = 0.05
 local state: any = RunCore.new()
 local mapId = ""
 local timer: any = nil
+local speed: any = nil
 local gameMode: any = nil
 local movement: any = nil
 local accumulator = 0
@@ -120,6 +122,11 @@ end
 function Run.Init(_self: any, manager: any)
 	gameMode = manager:get("GameMode")
 	movement = manager:get("Movement")
+	-- The checkpoint state, for the ranked flag on finish. Resolved once here
+	-- rather than per finish: `manager:get` in the frame loop was how an
+	-- earlier version of this file ended up looking up a service a thousand
+	-- times a second.
+	speed = manager:get("Speed")
 	timer = manager:get("TimerPanel").new()
 end
 
@@ -221,7 +228,18 @@ function Run.Start(_self: any, _manager: any)
 
 					local remote = ReplicatedStorage:FindFirstChild("GodlikeFinishRun")
 					if remote and remote:IsA("RemoteEvent") then
-						remote:FireServer(mapId, seconds, state.Splits)
+						--[=[
+							THE FIFTH ARGUMENT IS THE RANK, AND IT IS THE RUN'S OWN
+							CHECKPOINT STATE THAT ANSWERS IT.
+
+							`Run` owns the zones and the clock; `Speed` owns the
+							checkpoint state, and a respawn makes the run unranked.
+							Asking the checkpoint reducer rather than counting here
+							keeps one owner of "did this run use a checkpoint" --
+							two counters is how they would end up disagreeing.
+						]=]
+						local ranked = Run.isRanked()
+						remote:FireServer(mapId, seconds, state.Splits, ranked)
 					end
 
 					--[=[
@@ -257,6 +275,27 @@ function Run.Start(_self: any, _manager: any)
 		timer:SetTotal(if state.Phase == "finished" then "FINISHED" else RunCore.format(RunCore.totalSeconds(state, now)))
 		timer:SetSplits(RunCore.lines(state, now))
 	end)
+end
+
+--[=[
+	IS THIS RUN COMPARABLE TO A CLEAN ONE?
+
+	Kept as a function rather than an inline conditional because the Luau
+	parser does not accept a multi-line `if ... then ... else ... end`
+	EXPRESSION in an assignment -- it reads the closing `end` as the end of
+	the enclosing block and then wants a `)`. The compile step caught it;
+	the offline suite never would have, because it never loads this file.
+
+	True means "no checkpoint was used, the time is a record". A missing
+	speed service counts as clean: the finish must still be reported, and
+	an unranked run that is never sent is a lost time, which is worse than
+	a time that should have been unranked.
+]=]
+function Run.isRanked(): boolean
+	if not (speed and speed.runState) then
+		return true
+	end
+	return Checkpoints.ranked(speed.runState())
 end
 
 --- A deploy was confirmed by the server: the body is in `id`, start the clock.
