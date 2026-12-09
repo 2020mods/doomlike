@@ -110,7 +110,8 @@ local function save(playerId: string)
 	if not loadedFromSave then
 		return
 	end
-	local store = ReplicatedStorage:FindFirstChild("GodlikeSaveSettings")
+	local store = ReplicatedStorage:FindFirstChild("GodlikeRemotes")
+		and ReplicatedStorage.GodlikeRemotes:FindFirstChild("GodlikeSaveSettings")
 	if not (store and store:IsA("RemoteFunction")) then
 		return
 	end
@@ -288,16 +289,20 @@ function SettingsService.Start(_self: any, manager: any)
 		re-applied, so a saved FOV appears without a restart.
 	]=]
 	task.spawn(function()
-		local store
-		for _ = 1, 60 do
-			local found = ReplicatedStorage:FindFirstChild("GodlikeSaveSettings")
-			if found and found:IsA("RemoteFunction") then
-				store = found
-				break
-			end
-			task.wait(0.5)
-		end
-		if not store then
+		--[=[
+			ONE WAIT, NOT THIRTY SECONDS OF THEM.
+
+			This was a loop of sixty half-second attempts -- a number somebody
+			chose -- because `FindFirstChild` cannot tell "not yet" from "never"
+			and the remote used to be created at runtime. It is declared in the
+			project now, so the only thing that can be late is the server's
+			handler: `WaitForChild` covers that, and a timeout is a project that
+			was not synced, which the warning says.
+		]=]
+		local remotes = ReplicatedStorage:WaitForChild("GodlikeRemotes", 10)
+		local store = remotes and remotes:WaitForChild("GodlikeSaveSettings", 10)
+		if not (store and store:IsA("RemoteFunction")) then
+			warn("[godlike settings] no GodlikeSaveSettings remote; settings will not load. Sync the project.")
 			return
 		end
 		local ok, saved = pcall(function()

@@ -31,7 +31,7 @@ local RunService = game:GetService("RunService")
 
 local SettingsServer = {
 	Name = "SettingsServer",
-	Dependencies = {},
+	Dependencies = { "Remotes" },
 }
 
 local STORE_NAME = "GodlikeSettings"
@@ -39,6 +39,7 @@ local REMOTE_NAME = "GodlikeSaveSettings"
 
 local store: DataStore? = nil
 local warnedUnavailable = false
+local remotes: any = nil
 local remote: RemoteFunction? = nil
 
 local function keyFor(player: Player): string
@@ -123,7 +124,8 @@ local function write(player: Player, payload: any): boolean
 	return true
 end
 
-function SettingsServer.Init(_self: any, _manager: any)
+function SettingsServer.Init(_self: any, manager: any)
+	remotes = manager:get("Remotes")
 	--[=[
 		YES, EVEN IN STUDIO.
 
@@ -143,13 +145,14 @@ function SettingsServer.Init(_self: any, _manager: any)
 end
 
 function SettingsServer.Start(_self: any, _manager: any)
-	local existing = ReplicatedStorage:FindFirstChild(REMOTE_NAME)
-	if existing then
-		existing:Destroy()
+	-- The instance is the project's (see `default.project.json` and
+	-- `services/Remotes`); this function used to destroy any existing one and
+	-- create its own, which is a delete-then-create on a live replication path.
+	local created = remotes.fn("GodlikeSaveSettings")
+	if not created then
+		warn("[godlike settings] no " .. REMOTE_NAME .. " remote; settings will not load or save. Sync the project.")
+		return
 	end
-	local created = Instance.new("RemoteFunction")
-	created.Name = REMOTE_NAME
-	created.Parent = ReplicatedStorage
 	remote = created
 
 	created.OnServerInvoke = function(player: Player, payload: any): any
@@ -162,7 +165,8 @@ end
 
 function SettingsServer.Stop(_self: any, _manager: any)
 	if remote then
-		remote:Destroy()
+		-- Cleared, not destroyed: the client may still be holding it.
+		remote.OnServerInvoke = nil
 		remote = nil
 	end
 end

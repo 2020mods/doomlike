@@ -183,6 +183,15 @@ table.insert(modules, Bootstrap.requireModule(Shared:WaitForChild("settings"), "
 -- UI. These are factories, not services: they expose `new` and the modules
 -- that own a screen call it.
 add(Shared:WaitForChild("core"), "UiRegistry")
+--[=[
+	THE REMOTE BOUNDARY.
+
+	The instance folder comes from `default.project.json`; this module is the
+	typed accessor and the single list of what is in it. Registered on both
+	sides: the server attaches handlers through it, the client finds remotes
+	through it, and neither creates anything.
+]=]
+add(Shared:WaitForChild("services"), "Remotes")
 add(clientRoot:WaitForChild("ui"), "Menu")
 add(clientRoot:WaitForChild("ui"), "DebugHudPanel")
 add(clientRoot:WaitForChild("ui"), "TimerPanel")

@@ -37,10 +37,11 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local RunRecord = {
 	Name = "RunRecord",
-	Dependencies = { "MapService" },
+	Dependencies = { "MapService", "Remotes" },
 }
 
 local mapService: any = nil
+local remotes: any = nil
 local remote: RemoteEvent? = nil
 local connection: RBXScriptConnection? = nil
 
@@ -151,24 +152,28 @@ end
 
 function RunRecord.Init(_self: any, manager: any)
 	mapService = manager:get("MapService")
+	remotes = manager:get("Remotes")
 end
 
 function RunRecord.Start(_self: any, _manager: any)
-	local existing = ReplicatedStorage:FindFirstChild("GodlikeFinishRun")
-	if existing then
-		existing:Destroy()
-	end
-	local event = Instance.new("RemoteEvent")
-	event.Name = "GodlikeFinishRun"
-	event.Parent = ReplicatedStorage
-	remote = event
-
 	--[=[
-		ON THE EVENT, NOT A FUNCTION.
+		A MISSED EVENT IS THE WORST KIND OF FAILURE.
 
-		A run is a one-way report: the client is not waiting for an answer and
-		must not be blocked on one. RemoteEvent is what that is for.
+		This used to create the `RemoteEvent` and connect the listener on the
+		next line. Between those two lines the event exists and has nobody
+		listening, and a client that fires in that window has its finish
+		DROPPED -- `FireServer` on an event with no listener returns normally.
+		The finish is lost with no error on either side.
+
+		The instance is the project's now, so it is listening from the first
+		frame of the server. Only the handler is attached here.
 	]=]
+	local event = remotes.event("GodlikeFinishRun")
+	if not event then
+		warn("[godlike run] no GodlikeFinishRun remote; finishes will not be recorded. Sync the project.")
+		return
+	end
+	remote = event
 	connection = event.OnServerEvent:Connect(record)
 
 	Players.PlayerRemoving:Connect(function(player)
@@ -182,7 +187,7 @@ function RunRecord.Stop(_self: any, _manager: any)
 		connection = nil
 	end
 	if remote then
-		remote:Destroy()
+		-- The instance belongs to the project; the connection above is ours.
 		remote = nil
 	end
 	table.clear(best)

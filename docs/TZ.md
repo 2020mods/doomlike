@@ -1256,3 +1256,17 @@ The keys were spread over five modules and had drifted: the settings were on Rig
 **Weapons exist as a held slot, not as damage.** `config/WeaponSlots` is five slots with the knife first and fastest, `ui/WeaponPanel` draws each one from flat rectangles so there is no asset to 404, and `services/Loadout` binds the digits, bobs the sprite with real speed, and kicks it on a click. The speed cost is the point: the movement core has always read `weaponMaxSpeed` and nothing had ever written it, so holding the shotgun now actually slows you down -- `MovementSystem.SetWeaponMaxSpeed`.
 
 **A key the menu lists must be a key something reads.** The controls tab is prose, and prose goes stale. The structural check reads the `{ "KEY", "ACTION" }` table out of `ui/GameMenu` and requires a matching listener somewhere in `src/client` for every entry -- which is why F3, F4, N, M, Tab and the digits are all still listed, and why a key that moves has to move in two places.
+
+### 4.9 Remotes are declared, not created
+
+Every `RemoteFunction` and `RemoteEvent` used to be built in a service's `Start`. That works and it was the wrong shape, for five reasons that all showed up in this project:
+
+1. **A window between `.Parent` and `OnServerInvoke`.** The instance replicates when it is parented; a client can find and call it before the handler is attached, which raises `OnServerInvoke is not a valid member` *on the client*.
+2. **For an event, that window is silent.** `FireServer` on a `RemoteEvent` with no listener succeeds and returns. A finish would be dropped with no error on either side.
+3. **`FindFirstChild` cannot tell "not yet" from "never".** Both sides polled, and a poll is a number somebody chose: the settings load was sixty attempts at half a second, thirty seconds of retrying a thing that either works or the project was not synced.
+4. **Delete-then-create.** Every `Start` began by destroying an existing remote of the same name, which is exactly the operation I broke a deploy with two commits ago and could not see.
+5. **The interface existed only at runtime**, so `default.project.json` did not describe it and no check could compare the client's names with the server's.
+
+The folder and its six instances are now declared in `default.project.json`; `shared/services/Remotes` is the typed accessor and the single list of names and kinds; services attach handlers and clear them on `Stop`, and never destroy the instances. The client `WaitForChild`s the folder once, so a wait means "the server has not started yet" rather than a guess.
+
+Two things follow from it. A place that still has the old direct children of `ReplicatedStorage` is cleaned by `Remotes.Start` on the server, once, because otherwise two instances of one name would answer -- the old one holding the old handler. And the structural check now fails on `Instance.new("RemoteFunction")` anywhere, on a name present in the project but missing from the module (or the wrong kind), and on a handler service that does not declare `Remotes`. Verified by mutation: putting `Instance.new` back into `Roster` fails both checks by name.

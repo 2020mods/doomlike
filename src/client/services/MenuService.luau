@@ -31,9 +31,19 @@ local movement: any = nil
 local remote: RemoteFunction? = nil
 
 local function requestMap(mapId: string): (boolean, string?, CFrame?)
-	local existing = ReplicatedStorage:FindFirstChild("GodlikeLoadMap")
+	--[=[
+		A REAL WAIT, NOT A GUESS.
+
+		The remote is declared in `default.project.json`, so it exists before
+		the server has a handler on it. `WaitForChild` therefore means "the
+		server has not started yet", which is a state the player can be in --
+		and it cannot be confused with "this remote does not exist", which is
+		a project that was not synced.
+	]=]
+	local existing = ReplicatedStorage:WaitForChild("GodlikeRemotes", 10)
+		and ReplicatedStorage.GodlikeRemotes:WaitForChild("GodlikeLoadMap", 10)
 	if not (existing and existing:IsA("RemoteFunction")) then
-		return false, "the server is not accepting maps"
+		return false, "the server is not accepting maps yet"
 	end
 	remote = existing
 

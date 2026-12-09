@@ -46,7 +46,7 @@ local MapService = {
 	-- The map LIST is a dependency: the manager resolves it before Init, so a
 	-- missing registry is a startup failure with a name rather than a nil index
 	-- on the first deploy.
-	Dependencies = { "MapDefs" },
+	Dependencies = { "MapDefs", "Remotes" },
 }
 
 local defs: any = nil
@@ -55,6 +55,9 @@ local defs: any = nil
 local playerMap: { [Player]: string } = {}
 
 local currentMapId: string? = nil
+-- The remote boundary, resolved in Init. Nothing here creates an instance.
+local remotes: any = nil
+
 local loadMap: RemoteFunction? = nil
 local restartMap: RemoteFunction? = nil
 local restartAt: RemoteFunction? = nil
@@ -391,6 +394,7 @@ end
 
 function MapService.Init(_self: any, manager: any)
 	defs = manager:get("MapDefs")
+	remotes = manager:get("Remotes")
 end
 
 --[=[
@@ -413,37 +417,30 @@ function MapService.Start(_self: any, _manager: any)
 		return
 	end
 
-	local existing = ReplicatedStorage:FindFirstChild("GodlikeLoadMap")
-	if existing then
-		existing:Destroy()
-	end
-	local remote = Instance.new("RemoteFunction")
-	remote.Name = "GodlikeLoadMap"
-	remote.Parent = ReplicatedStorage
-	loadMap = remote
+	--[=[
+		THE INSTANCES ARE THE PROJECT'S; ONLY THE HANDLERS ARE OURS.
 
-	remote.OnServerInvoke = handleRequest
-
-	local existingRestart = ReplicatedStorage:FindFirstChild("GodlikeRestartMap")
-	if existingRestart then
-		existingRestart:Destroy()
+		This used to create three remotes and destroy any existing one of the
+		same name first. The instances are declared in `default.project.json`
+		now, which means they exist before the first player can call them and
+		the client's `WaitForChild` is a real "server not ready yet" rather than
+		a guess. See `services/Remotes`.
+	]=]
+	local loadRemote = remotes.fn("GodlikeLoadMap")
+	local restartRemote = remotes.fn("GodlikeRestartMap")
+	local restartAtRemote = remotes.fn("GodlikeRestartAt")
+	if not (loadRemote and restartRemote and restartAtRemote) then
+		warn("[godlike map] a remote is missing, so deploy and restart will not work. Sync the project.")
+		return
 	end
-	local restartRemote = Instance.new("RemoteFunction")
-	restartRemote.Name = "GodlikeRestartMap"
-	restartRemote.Parent = ReplicatedStorage
+
+	loadMap = loadRemote
+	loadRemote.OnServerInvoke = handleRequest
+
 	restartMap = restartRemote
-
 	restartRemote.OnServerInvoke = handleRestart
 
-	local existingRestartAt = ReplicatedStorage:FindFirstChild("GodlikeRestartAt")
-	if existingRestartAt then
-		existingRestartAt:Destroy()
-	end
-	local restartAtRemote = Instance.new("RemoteFunction")
-	restartAtRemote.Name = "GodlikeRestartAt"
-	restartAtRemote.Parent = ReplicatedStorage
 	restartAt = restartAtRemote
-
 	restartAtRemote.OnServerInvoke = handleRestartAt
 
 	for _, player in Players:GetPlayers() do
@@ -531,19 +528,25 @@ function MapService.Stop(_self: any, _manager: any)
 		removingConnection:Disconnect()
 		removingConnection = nil
 	end
+	--[=[
+		CLEAR THE HANDLER; DO NOT DESTROY THE INSTANCE.
+
+		The remotes are the project's. Destroying one here would take it away
+		from a client that is holding the reference and is about to call it --
+		and it would be re-created by nothing, because nothing creates them any
+		more. Clearing `OnServerInvoke` is what makes a stopped server say
+		"this is not being handled" instead of "this does not exist".
+	]=]
 	if loadMap then
 		loadMap.OnServerInvoke = nil
-		loadMap:Destroy()
 		loadMap = nil
 	end
 	if restartMap then
 		restartMap.OnServerInvoke = nil
-		restartMap:Destroy()
 		restartMap = nil
 	end
 	if restartAt then
 		restartAt.OnServerInvoke = nil
-		restartAt:Destroy()
 		restartAt = nil
 	end
 	table.clear(playerMap)

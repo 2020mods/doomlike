@@ -286,7 +286,8 @@ end
 
 --- Ask the server for a snapshot and draw it. Rebuilds the rows from scratch.
 function LeaderboardPanel.Refresh(self: InternalLeaderboard)
-	local remote = ReplicatedStorage:FindFirstChild("GodlikeRoster")
+	local remote = ReplicatedStorage:FindFirstChild("GodlikeRemotes")
+		and ReplicatedStorage.GodlikeRemotes:FindFirstChild("GodlikeRoster")
 	if not (remote and remote:IsA("RemoteFunction")) then
 		self._summary.Text = "ROSTER UNAVAILABLE -- THE SERVER HAS NO GODLIKEROSTER"
 		return

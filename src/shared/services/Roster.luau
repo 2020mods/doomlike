@@ -40,11 +40,12 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local Roster = {
 	Name = "Roster",
-	Dependencies = { "MapService", "RunRecord" },
+	Dependencies = { "MapService", "RunRecord", "Remotes" },
 }
 
 local mapService: any = nil
 local runRecord: any = nil
+local remotes: any = nil
 local remote: RemoteFunction? = nil
 
 --- What one row holds. Numbers are nil when they do not exist yet, which the
@@ -105,16 +106,18 @@ end
 function Roster.Init(_self: any, manager: any)
 	mapService = manager:get("MapService")
 	runRecord = manager:get("RunRecord")
+	remotes = manager:get("Remotes")
 end
 
 function Roster.Start(_self: any, _manager: any)
-	local existing = ReplicatedStorage:FindFirstChild("GodlikeRoster")
-	if existing then
-		existing:Destroy()
+	-- The instance is the project's; only the handler is ours. Creating it here
+	-- left a window between `.Parent` and `OnServerInvoke` in which a client
+	-- opening Tab would call a function with no handler.
+	local event = remotes.fn("GodlikeRoster")
+	if not event then
+		warn("[godlike roster] no GodlikeRoster remote; the Tab page will be empty. Sync the project.")
+		return
 	end
-	local event = Instance.new("RemoteFunction")
-	event.Name = "GodlikeRoster"
-	event.Parent = ReplicatedStorage
 	remote = event
 
 	event.OnServerInvoke = function(player: Player, own: any)
@@ -124,8 +127,8 @@ end
 
 function Roster.Stop(_self: any, _manager: any)
 	if remote then
+		-- Cleared, not destroyed: the instance is the project's.
 		remote.OnServerInvoke = nil
-		remote:Destroy()
 		remote = nil
 	end
 end

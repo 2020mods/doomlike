@@ -242,7 +242,8 @@ function Run.Start(_self: any, _manager: any)
 					timer:Flash()
 					print(string.format("[godlike run] %s finished in %s", mapId, RunCore.format(seconds)))
 
-					local remote = ReplicatedStorage:FindFirstChild("GodlikeFinishRun")
+					local remote = ReplicatedStorage:FindFirstChild("GodlikeRemotes")
+						and ReplicatedStorage.GodlikeRemotes:FindFirstChild("GodlikeFinishRun")
 					if remote and remote:IsA("RemoteEvent") then
 						--[=[
 							THE FIFTH ARGUMENT IS THE RANK, AND IT IS THE RUN'S OWN
@@ -342,7 +343,8 @@ end
 
 --- Press R. The body is moved by the server, so the clock waits for the answer.
 function Run.restart()
-	local remote = ReplicatedStorage:FindFirstChild("GodlikeRestartMap")
+	local remote = ReplicatedStorage:FindFirstChild("GodlikeRemotes")
+		and ReplicatedStorage.GodlikeRemotes:FindFirstChild("GodlikeRestartMap")
 	if not (remote and remote:IsA("RemoteFunction")) then
 		return
 	end

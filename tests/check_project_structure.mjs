@@ -1987,6 +1987,68 @@ check(
 }
 
 //[=[
+// THE REMOTES ARE DECLARED IN THE PROJECT AND NOWHERE IS CREATED.
+//
+// Creating a remote in `Start` has a window between `.Parent` (which replicates
+// it) and `OnServerInvoke` (which makes it answer), and for an EVENT that window
+// silently DROPS calls: `FireServer` on an event with no listener returns
+// normally. It also makes the interface exist only at runtime, so the project
+// file cannot describe it and the client has to poll a number somebody chose.
+//
+// So: every name and kind is declared in `default.project.json`, every service
+// that needs one goes through `services/Remotes`, and nothing calls
+// `Instance.new` for a remote any more.
+//]=]
+{
+	const project = JSON.parse(fs.readFileSync(PROJECT, "utf8"));
+	const remotesNode = project.tree.ReplicatedStorage.GodlikeRemotes;
+	check(!!remotesNode, "the project declares the GodlikeRemotes folder");
+	check(remotesNode?.$className === "Folder", "and it is a Folder, so a client can wait for it once");
+	const declared = Object.entries(remotesNode ?? {})
+		.filter(([key]) => !key.startsWith("$"))
+		.map(([name, node]) => ({ name, kind: node.$className }));
+	check(declared.length >= 6, "the project declares the remotes (found " + declared.length + ")");
+
+	// The module's list and the project must agree, in both directions: a name
+	// in the project that nothing uses is as wrong as one that is missing.
+	const remotesModule = fs.readFileSync(path.join(SRC, "shared", "services", "Remotes.luau"), "utf8");
+	for (const { name, kind } of declared) {
+		const line = new RegExp('Name = "' + name + '", Kind = "(\\w+)"');
+		const match = remotesModule.match(line);
+		check(!!match, "services/Remotes lists " + name);
+		if (match) check(match[1] === kind, name + " is a " + kind + " in both the project and the module");
+	}
+
+	// No module creates a remote. The doc comment in Remotes names the old
+	// pattern, so comment lines are stripped first.
+	const offenders = [];
+	const walkAll = (dir) => {
+		for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+			const full = path.join(dir, entry.name);
+			if (entry.isDirectory()) walkAll(full);
+			else if (entry.name.endsWith(".luau")) {
+				const code = fs
+					.readFileSync(full, "utf8")
+					.split("\n")
+					.filter((l) => !/^\s*--/.test(l))
+					.join("\n");
+				if (/Instance\.new\("Remote(Function|Event)"\)/.test(code)) offenders.push(path.relative(ROOT, full));
+			}
+		}
+	};
+	walkAll(SRC);
+	check(offenders.length === 0, "no module creates a remote at runtime", offenders.join(", "));
+
+	// Every handler service must DECLARE the boundary, or it is free to drift
+	// back to creating its own.
+	for (const file of ["MapService", "RunRecord", "SettingsServer", "Roster"]) {
+		const source = fs.readFileSync(path.join(SRC, "shared", "services", file + ".luau"), "utf8");
+		check(/Dependencies = \{[^}]*"Remotes"/.test(source), file + " declares Remotes as a dependency");
+		check(/remotes\.(fn|event)\("Godlike/.test(source), file + " resolves its remote through Remotes");
+	}
+}
+
+//[=[
 // THE SERVER'S SERVICES ARE NOT ON THE CLIENT MANIFEST.
 //
 // `MapService` is a shared module -- `ReplicatedStorage.Shared.services` -- and
@@ -2002,6 +2064,9 @@ check(
 {
 	const manifest = fs.readFileSync(path.join(clientRoot, "init.client.luau"), "utf8");
 	const code = manifest.split("\n").filter((line) => !/^\s*--/.test(line)).join("\n");
+	// `Remotes` is deliberately NOT in this list: it is the one shared service
+	// that must exist on both sides, because both sides use it to find the
+	// project's instances. Everything here attaches server handlers.
 	for (const name of ["MapService", "RunRecord", "Roster", "SettingsServer", "PlaytimeService", "PhysicsService"]) {
 		const registered = new RegExp('add\\(Shared:WaitForChild\\("services"\\), "' + name + '"\\)').test(code);
 		check(!registered, name + " is a server service and is not on the client manifest");
