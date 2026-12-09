@@ -2,14 +2,36 @@
 	"name": "godlike",
 	"tree": {
 		"$className": "DataModel",
-
 		"ReplicatedStorage": {
 			"$className": "ReplicatedStorage",
 			"Shared": {
 				"$path": "src/shared"
+			},
+			"GodlikeRemotes": {
+				"$className": "Folder",
+				"GodlikeLoadMap": {
+					"$className": "RemoteFunction"
+				},
+				"GodlikeRestartMap": {
+					"$className": "RemoteFunction"
+				},
+				"GodlikeRestartAt": {
+					"$className": "RemoteFunction"
+				},
+				"GodlikeFinishRun": {
+					"$className": "RemoteEvent"
+				},
+				"GodlikeSaveSettings": {
+					"$className": "RemoteFunction"
+				},
+				"GodlikeRoster": {
+					"$className": "RemoteFunction"
+				}
+			},
+			"GodlikeRuntime": {
+				"$className": "Folder"
 			}
 		},
-
 		"ServerScriptService": {
 			"$className": "ServerScriptService",
 			"Server": {
@@ -19,7 +41,6 @@
 				"$path": "src/shared"
 			}
 		},
-
 		"StarterPlayer": {
 			"$className": "StarterPlayer",
 			"StarterPlayerScripts": {

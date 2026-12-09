@@ -89,11 +89,18 @@ function PhysicsService.Start(_self: any, _manager: any)
 		the stud gravity gives the scale -- not the other way round: the old
 		attribute reported 13.2 only because it was hardcoded.
 	]=]
+	--[=[
+		THE FOLDER IS DECLARED IN THE PROJECT, NOT BUILT HERE.
+
+		It is a place to hang two attributes, and a person with the Explorer
+		open looks for it. Creating it at runtime meant it existed only after
+		this service had run, so the dump before then showed nothing -- and it
+		was one more instance whose existence depended on a code path.
+	]=]
 	local folder = game:GetService("ReplicatedStorage"):FindFirstChild("GodlikeRuntime")
 	if not folder then
-		folder = Instance.new("Folder")
-		folder.Name = "GodlikeRuntime"
-		folder.Parent = game:GetService("ReplicatedStorage")
+		warn("[godlike physics] no GodlikeRuntime folder in ReplicatedStorage; the contract is not published. Sync the project.")
+		return
 	end
 	local runtimeFolder = folder :: Folder
 	runtimeFolder:SetAttribute("GravityStudsPerSecondSquared", gravity)

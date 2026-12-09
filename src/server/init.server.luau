@@ -75,6 +75,10 @@ end
 -- not merely that something in the services folder happened to load.
 table.insert(modules, Bootstrap.requireModule(Shared:WaitForChild("services"), "SettingsServer"))
 
+-- The remote boundary, registered before the services that declare it as a
+-- dependency -- the manager sorts, but the manifest should read in order.
+table.insert(modules, Bootstrap.requireModule(Shared:WaitForChild("services"), "Remotes"))
+
 for _, module in Bootstrap.loadManifest(Shared:WaitForChild("services")) do
 	table.insert(modules, module)
 end

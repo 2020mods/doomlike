@@ -315,8 +315,25 @@ local function environmentSection(): { string }
 	safe("ReplicatedStorage descendants", function()
 		return #game:GetService("ReplicatedStorage"):GetDescendants()
 	end)
-	safe("Lighting.Technology", function()
-		return game:GetService("Lighting").Technology
+	--[=[
+		THE TECHNOLOGY PROPERTY IS GONE, AND ASKING FOR IT BY NAME IS NOT FREE.
+
+		Roblox replaced `Lighting.Technology` with `LightingStyle` and
+		`PrioritizeLightingQuality` in the Unified Lighting release; on a place
+		saved since, `Technology` is removed from the class and `Lighting.Technology`
+		raises "is not a valid member". That used to print a scary
+		"(restricted)" line for a property that is merely absent, so each
+		spelling is read through `pcall` and the three together say what the
+		place is actually set to.
+	]=]
+	safe("Lighting.style", function()
+		local lighting = game:GetService("Lighting") :: any
+		local style = lighting.LightingStyle
+		local priority = lighting.PrioritizeLightingQuality
+		return string.format("%s, quality %s", tostring(style), tostring(priority))
+	end)
+	safe("Lighting.Technology (pre-2025 places)", function()
+		return (game:GetService("Lighting") :: any).Technology
 	end)
 	safe("SoundService.RespectFilteringEnabled", function()
 		return game:GetService("SoundService").RespectFilteringEnabled

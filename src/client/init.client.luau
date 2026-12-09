@@ -160,6 +160,21 @@ end
 add(Shared:WaitForChild("config"), "ScaleConfig")
 add(Shared:WaitForChild("util"), "MathUtil")
 
+--[=[
+	`MapService` IS NOT ON THIS MANIFEST, AND MUST NOT COME BACK.
+
+	It was added here for one line -- the game menu's map tab reading `mapOf`
+	to answer "which map am I on". It is the SERVER's service, and running
+	`Start` on a client does real damage: it destroys the replicated
+	`GodlikeLoadMap`, `GodlikeRestartMap` and `GodlikeRestartAt` and recreates
+	them without an `OnServerInvoke`, so every deploy and every respawn stops
+	working -- on the client's own copy, silently. It also calls `holdPlayer`,
+	which is server-only, for every player.
+
+	The map tab does not need it: the client already knows its own map, because
+	the menu asked for it and `Run` recorded it. The tab reads that instead.
+]=]
+
 -- The settings model. Shared, because the values are validated the same way
 -- whoever reads them, and loadable without a place so the rules can be tested
 -- offline -- which is where the clamping and the row order are checked.
@@ -168,6 +183,15 @@ table.insert(modules, Bootstrap.requireModule(Shared:WaitForChild("settings"), "
 -- UI. These are factories, not services: they expose `new` and the modules
 -- that own a screen call it.
 add(Shared:WaitForChild("core"), "UiRegistry")
+--[=[
+	THE REMOTE BOUNDARY.
+
+	The instance folder comes from `default.project.json`; this module is the
+	typed accessor and the single list of what is in it. Registered on both
+	sides: the server attaches handlers through it, the client finds remotes
+	through it, and neither creates anything.
+]=]
+add(Shared:WaitForChild("services"), "Remotes")
 add(clientRoot:WaitForChild("ui"), "Menu")
 add(clientRoot:WaitForChild("ui"), "DebugHudPanel")
 add(clientRoot:WaitForChild("ui"), "TimerPanel")
@@ -179,6 +203,16 @@ add(clientRoot:WaitForChild("ui"), "LeaderboardPanel")
 -- The settings screen. A widget like the ones above, and a factory for the
 -- same reason: SettingsService decides when it exists and what a press means.
 add(clientRoot:WaitForChild("ui"), "SettingsPanel")
+--[=[
+	THE GAME MENU ON THE TILDE, AND THE WEAPON IN THE HAND.
+
+	`GameMenu` is the tabbed page that now owns the settings; `SettingsPanel`
+	above is the widget it embeds, so the tab is the same code as the old modal.
+	`WeaponPanel` is the viewmodel. Both are factories and both are loaded here
+	because a service constructs them by name.
+]=]
+add(clientRoot:WaitForChild("ui"), "GameMenu")
+add(clientRoot:WaitForChild("ui"), "WeaponPanel")
 
 -- Diagnostics.
 add(Shared:WaitForChild("diagnostics"), "PlaceDump")

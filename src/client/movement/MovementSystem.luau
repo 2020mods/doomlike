@@ -562,21 +562,20 @@ function MovementSystem.AttachCharacter(self: InternalMovementController, charac
 		start of the session, so a spawn dropped 4 studs above a floor does not
 		begin with a fall.
 	]=]
-	if not workspace:FindFirstChild("__GodlikeWorldRoot") then
-		local worldRoot_ = Instance.new("Folder")
-		worldRoot_.Name = "__GodlikeWorldRoot"
-		worldRoot_.Parent = workspace
-	end
+	--[=[
+		THE MARKER FOLDER IS GONE.
+
+		`__GodlikeWorldRoot` was an empty Folder in Workspace whose only use was
+		the filter below, which skipped its descendants. It had no descendants
+		and never did: nothing was ever parented to it. A folder that exists to
+		be skipped is a line of code pretending to be an object, and it was the
+		only thing this module created in Workspace.
+
+		The filter still returns false for the player's own body, which is the
+		one exclusion that is real.
+	]=]
 	self._worldAdapter = CollisionAdapter.new(workspace, function(part: BasePart): boolean
-		-- Skip the player's own body, the world marker folder, and any part with
-		-- CanQuery or collision disabled (already checked via CanCollide).
-		if part:IsDescendantOf(character) then
-			return false
-		end
-		if part:FindFirstAncestor("__GodlikeWorldRoot") then
-			return false
-		end
-		return true
+		return not part:IsDescendantOf(character)
 	end)
 	self._collisionWorld = self._worldAdapter:world()
 
@@ -1057,7 +1056,7 @@ function MovementSystem._readInputs(self: InternalMovementController): InputSnap
 		forward = forward,
 		strafe = strafe,
 		--[=[
-			LEFTSHIFT ONLY. RightShift is the settings key.
+			LEFTSHIFT ONLY. The right one is unbound, here and everywhere else.
 
 			It used to be "either shift", which meant the settings modal opened
 			while the player was also walking -- and in a game where walking is
@@ -1334,6 +1333,28 @@ function MovementSystem.SetProfile(
 	end
 	self:_setProfileInternal(profile)
 	return true
+end
+
+--[=[
+	THE TOP SPEED THE HELD WEAPON ALLOWS, AS A CVAR.
+
+	PM_PlayerMove already does this, and has since the movement core was
+	written: with `weaponMaxSpeed` at 250 and `svMaxSpeed` at 320 it clamps the
+	wish speed down to the knife's number, which is why every "CS runs at 250"
+	statement is true. Nothing was writing the cvar, so the player has been
+	moving with the knife's value by accident.
+
+	Now `Loadout` writes it when the slot changes. The clamp itself is untouched
+	-- this is a setter for a number the engine was already reading.
+]=]
+
+---@param maxSpeed number engine units per second; 0 means "no weapon limit"
+function MovementSystem.SetWeaponMaxSpeed(self: InternalMovementController, maxSpeed: number)
+	self._moveVars.weaponMaxSpeed = math.max(0, maxSpeed)
+end
+
+function MovementSystem.GetWeaponMaxSpeed(self: InternalMovementController): number
+	return self._moveVars.weaponMaxSpeed
 end
 
 function MovementSystem.GetProfileId(self: InternalMovementController): string

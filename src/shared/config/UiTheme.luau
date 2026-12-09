@@ -55,6 +55,13 @@ export type Theme = {
 	PanelRowHeight: number,
 	PanelTextSize: number,
 	PanelWidth: number,
+	-- The tabbed game menu on the tilde.
+	MenuWidthFraction: number,
+	MenuHeightFraction: number,
+	TabColumnWidth: number,
+	TabHeight: number,
+	TabTextSize: number,
+	PageTextSize: number,
 }
 
 local Theme: Theme = {
@@ -100,6 +107,16 @@ local Theme: Theme = {
 	PanelRowHeight = 36,
 	PanelTextSize = 22,
 	PanelWidth = 620,
+
+	-- The game menu on the tilde: a left column of tabs and a wide content
+	-- page. The numbers are the ones a 1280 x 720 window needs for the tab
+	-- names to fit on one line, which is the only measurement that matters.
+	MenuWidthFraction = 0.82,
+	MenuHeightFraction = 0.88,
+	TabColumnWidth = 230,
+	TabHeight = 44,
+	TabTextSize = 24,
+	PageTextSize = 19,
 }
 
 Theme.Palette.InkDim = { 255, 255, 255 }

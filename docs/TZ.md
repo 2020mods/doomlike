@@ -1240,3 +1240,73 @@ The gameplay brief was "like Bhop Pro, but not cluttered", and the reference it 
 **A jump counter that resets is not a jump counter.** `JumpsThisAirborne` clears on the ground, which is correct for the oldbuttons gate and useless for a HUD: a perfect bhop chain reads 0, 1, 0, 1. The movement core now publishes `JumpsTotal`, monotonic for the life of a character, and `LandedTicksAgo`, which is what tells a bhop from a jump after a walk. The `LastJumpSpeedGain` field was found never written -- always zero -- and is now a real difference between two telemetry reads, computed by the speedometer's own rule.
 
 **Every file parses, not only the pure ones.** The suites load the pure modules; `Speed`, the HUD and `MapService` were never loaded by anything, so a syntax error in them was invisible until Studio. One such error was written during this task: a multi-line `if ... else ... end` expression is not valid Luau. `tests/compile_all.mjs` now compiles all 61 files, and a structural check requires it to exist.
+
+### 4.8 The game menu, the roster, and the keys
+
+The keys were spread over five modules and had drifted: the settings were on Right Shift (a key nobody looks for), the map overlay was on the tilde, and the stock Roblox backpack and player list were both still on. The brief for this pass was one menu that holds the settings, the map information, the controls and the exit -- and a player list that actually says what people did.
+
+**One page, five tabs, on the tilde.** `ui/GameMenu` draws `SETTINGS`, `MAP`, `CONTROLS`, `ABOUT` and `LEAVE TO MENU`; `services/GameMenuService` owns the key and the session decisions. The settings tab is the *same* `SettingsPanel` the modal on Right Shift used to be -- it now accepts a parent frame instead of always claiming a `ScreenGui`, so the tab is not a second copy of the rows. Nothing in the menu knows what a setting is.
+
+**Right Shift is unbound, everywhere.** It was never chosen for the settings; it was the key that was free. A second key that opens the same values in a second frame is a screen that can be open twice in two states, so there is exactly one module that opens the page, and a structural check verifies it: `KeyCode.Backquote` appears once in the client, and `KeyCode.RightShift` appears in no executable line at all. The check strips comments before searching, because the files still narrate the old key on purpose.
+
+**Tab is the roster, and the roster is a page.** `services/Roster` (server) answers one call with a row per player: name, session time, current map, finishes this session, and best time with the map it was set on. The local player's row also carries the run in progress -- stage, respawns, rank -- because the clock and the fall test live on the client, and the summary line says so. It is drawn as five columns with the local row as a white slab, the same grammar as a selected map. The stock `PlayerList` is off, and `services/CoreGui` turns off the backpack, chat, health bar and emote wheel with a retry loop, because `SetCoreGuiEnabled` throws while CoreGui is initialising.
+
+**The tilde is not the automap's any more; N is.** The automap was on the tilde, and M was the first replacement -- but M already cycles the movement profile, which is in the movement core. Two screens on one key means one of them never opens, so the map overlay is on `N`.
+
+**Weapons exist as a held slot, not as damage.** `config/WeaponSlots` is five slots with the knife first and fastest, `ui/WeaponPanel` draws each one from flat rectangles so there is no asset to 404, and `services/Loadout` binds the digits, bobs the sprite with real speed, and kicks it on a click. The speed cost is the point: the movement core has always read `weaponMaxSpeed` and nothing had ever written it, so holding the shotgun now actually slows you down -- `MovementSystem.SetWeaponMaxSpeed`.
+
+**A key the menu lists must be a key something reads.** The controls tab is prose, and prose goes stale. The structural check reads the `{ "KEY", "ACTION" }` table out of `ui/GameMenu` and requires a matching listener somewhere in `src/client` for every entry -- which is why F3, F4, N, M, Tab and the digits are all still listed, and why a key that moves has to move in two places.
+
+### 4.9 Remotes are declared, not created
+
+Every `RemoteFunction` and `RemoteEvent` used to be built in a service's `Start`. That works and it was the wrong shape, for five reasons that all showed up in this project:
+
+1. **A window between `.Parent` and `OnServerInvoke`.** The instance replicates when it is parented; a client can find and call it before the handler is attached, which raises `OnServerInvoke is not a valid member` *on the client*.
+2. **For an event, that window is silent.** `FireServer` on a `RemoteEvent` with no listener succeeds and returns. A finish would be dropped with no error on either side.
+3. **`FindFirstChild` cannot tell "not yet" from "never".** Both sides polled, and a poll is a number somebody chose: the settings load was sixty attempts at half a second, thirty seconds of retrying a thing that either works or the project was not synced.
+4. **Delete-then-create.** Every `Start` began by destroying an existing remote of the same name, which is exactly the operation I broke a deploy with two commits ago and could not see.
+5. **The interface existed only at runtime**, so `default.project.json` did not describe it and no check could compare the client's names with the server's.
+
+The folder and its six instances are now declared in `default.project.json`; `shared/services/Remotes` is the typed accessor and the single list of names and kinds; services attach handlers and clear them on `Stop`, and never destroy the instances. The client `WaitForChild`s the folder once, so a wait means "the server has not started yet" rather than a guess.
+
+Two things follow from it. A place that still has the old direct children of `ReplicatedStorage` is cleaned **once, by hand**: the migration that did it at boot was removed, because a delete path that exists forever to run once is worse than one instruction in `docs/place-setup.md`. And the structural check now fails on `Instance.new("RemoteFunction")` anywhere, on a name present in the project but missing from the module (or the wrong kind), and on a handler service that does not declare `Remotes`. Verified by mutation: putting `Instance.new` back into `Roster` fails both checks by name.
+
+### 4.10 The place is configured by hand, and the document is checked
+
+Section 4.9 ended with "an instance exists because it was declared". The rest of
+what a place needs cannot be declared, because it is not an instance: geometry,
+Lighting values, a `Workspace.Gravity`, a camera's zoom range. Those live in the
+place and not in the repository, and that is a real gap -- a person following a
+stale document builds a place the code disagrees with, and the failure appears
+as "the menu lists no maps" or "I spawn next to the Spawnpoint, not on it".
+
+So the setup is a file, `docs/place-setup.md`, and two things about it are
+enforced by the structural check:
+
+  * it must list every remote declared in `default.project.json`, or a
+    hand-built place is missing one the client waits ten seconds for;
+  * it must name every part `MapDefs` reads (`Spawnpoint`, `Endpoint`, `ZoneNN`,
+    `CheckpointNN`), so the contract and the prose cannot drift apart.
+
+Renaming a remote in the document fails the check by name.
+
+**Corrections found while writing it.** Each one was the document disagreeing
+with code that had moved, and the first two would have cost a play-test:
+
+| The document said | What the code does | Resolution |
+|---|---|---|
+| create a collision group `Player` that collides with nothing | no code assigns any part to a group | instruction deleted. The body is anchored with `CanCollide = false`; the one part with `CanCollide = true` is an anchored hull the solver cannot move |
+| keep `PlayerModule`, "it forwards input" | input is read from `UserInputService` directly; the camera writes `CameraType = Scriptable` every frame | keep it, but describe it as inert rather than load-bearing |
+| the `Endpoint` must be "tall enough to walk into, not a flat plate" | `ZoneTest.onPlate` accepts the feet anywhere between the part's bottom and top | a plate flush with the floor works; one floating above the floor does not. The rule is "the box must cross the foot level", not "the box must be tall" |
+
+The third is the one that matters: the wrong rule was in the document, the right
+one in the test, so a builder following the document would have added a box they
+did not need and never learned why.
+
+**Two instances stopped existing at runtime** as part of this, both for the same
+reason. `GodlikeRuntime` (a folder holding two physics attributes) is declared in
+the project, so the Explorer shows it before any code runs. And
+`__GodlikeWorldRoot` was deleted outright: it was an empty `Folder` in
+Workspace whose only purpose was for the collision filter to skip its
+descendants, and it had none -- a folder that exists to be skipped is a line of
+code pretending to be an object.

@@ -37,10 +37,11 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local RunRecord = {
 	Name = "RunRecord",
-	Dependencies = { "MapService" },
+	Dependencies = { "MapService", "Remotes" },
 }
 
 local mapService: any = nil
+local remotes: any = nil
 local remote: RemoteEvent? = nil
 local connection: RBXScriptConnection? = nil
 
@@ -151,24 +152,28 @@ end
 
 function RunRecord.Init(_self: any, manager: any)
 	mapService = manager:get("MapService")
+	remotes = manager:get("Remotes")
 end
 
 function RunRecord.Start(_self: any, _manager: any)
-	local existing = ReplicatedStorage:FindFirstChild("GodlikeFinishRun")
-	if existing then
-		existing:Destroy()
-	end
-	local event = Instance.new("RemoteEvent")
-	event.Name = "GodlikeFinishRun"
-	event.Parent = ReplicatedStorage
-	remote = event
-
 	--[=[
-		ON THE EVENT, NOT A FUNCTION.
+		A MISSED EVENT IS THE WORST KIND OF FAILURE.
 
-		A run is a one-way report: the client is not waiting for an answer and
-		must not be blocked on one. RemoteEvent is what that is for.
+		This used to create the `RemoteEvent` and connect the listener on the
+		next line. Between those two lines the event exists and has nobody
+		listening, and a client that fires in that window has its finish
+		DROPPED -- `FireServer` on an event with no listener returns normally.
+		The finish is lost with no error on either side.
+
+		The instance is the project's now, so it is listening from the first
+		frame of the server. Only the handler is attached here.
 	]=]
+	local event = remotes.event("GodlikeFinishRun")
+	if not event then
+		warn("[godlike run] no GodlikeFinishRun remote; finishes will not be recorded. Sync the project.")
+		return
+	end
+	remote = event
 	connection = event.OnServerEvent:Connect(record)
 
 	Players.PlayerRemoving:Connect(function(player)
@@ -182,11 +187,51 @@ function RunRecord.Stop(_self: any, _manager: any)
 		connection = nil
 	end
 	if remote then
-		remote:Destroy()
+		-- The instance belongs to the project; the connection above is ours.
 		remote = nil
 	end
 	table.clear(best)
 	table.clear(history)
+end
+
+--[=[
+	THE TWO ANSWERS A ROSTER ASKS FOR, AND WHY THEY ARE NOT ONE TABLE.
+
+	`best` is per map -- a player is not "fast", they are fast on MAP01 -- so
+	the roster needs the player's best across all maps AND the map it was set
+	on, which are two numbers and one name. `history` is a list of every
+	finish in the session, so the count is a scan; the session is small and the
+	scan happens when somebody opens a screen, not per frame.
+]=]
+
+--- The player's best time across every map, and the map it was set on.
+---@param player Player
+---@return string?, number?
+function RunRecord.bestOfAll(player: Player): (string?, number?)
+	local theirBest = best[player]
+	if not theirBest then
+		return nil, nil
+	end
+	local bestMap, bestSeconds = nil, nil
+	for mapId, seconds in theirBest do
+		if bestSeconds == nil or seconds < bestSeconds then
+			bestMap, bestSeconds = mapId, seconds
+		end
+	end
+	return bestMap, bestSeconds
+end
+
+--- How many runs this player has finished in this session.
+---@param player Player
+---@return number
+function RunRecord.finishesOf(player: Player): number
+	local count = 0
+	for _, row in history do
+		if row.Player == player.Name then
+			count += 1
+		end
+	end
+	return count
 end
 
 --- The best time this player has for this map, or nil.

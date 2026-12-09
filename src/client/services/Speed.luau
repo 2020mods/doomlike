@@ -167,7 +167,8 @@ local function respawn(map: any): boolean
 		return false
 	end
 
-	local remote = ReplicatedStorage:FindFirstChild("GodlikeRestartAt")
+	local remote = ReplicatedStorage:FindFirstChild("GodlikeRemotes")
+		and ReplicatedStorage.GodlikeRemotes:FindFirstChild("GodlikeRestartAt")
 	if not (remote and remote:IsA("RemoteFunction")) then
 		warn("[godlike run] no GodlikeRestartAt remote: the checkpoint cannot move the body")
 		return false

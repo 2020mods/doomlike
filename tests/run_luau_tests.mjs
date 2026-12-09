@@ -52,6 +52,7 @@ const PURE_MODULES = [
 	["shared/maps/ZoneTest.luau", "ZoneTest"],
 	["shared/maps/Checkpoints.luau", "Checkpoints"],
 	["shared/maps/Speedometer.luau", "Speedometer"],
+	["shared/config/WeaponSlots.luau", "WeaponSlots"],
 	["shared/settings/SettingsCore.luau", "SettingsCore"],
 	["shared/core/GameMode.luau", "GameMode"],
 ];
@@ -3796,6 +3797,90 @@ end
 return "10 speedometer invariants: peak, signed gain, chain, band, window, shared rules"
 `;
 
+	const weaponSlotTests = String.raw`
+--[=[
+	THE LOADOUT RULES, WITHOUT A SCREEN.
+
+	Small on purpose: the interesting part of a weapon is its silhouette, and
+	that is not testable. What IS testable is which slot a digit picks, what a
+	weapon costs in top speed, and that an unknown digit does not empty the
+	hand -- all three are one-line rules that fail silently.
+]=]
+
+-- 1. THE SLOTS ARE CONTIGUOUS FROM ONE, AND EVERY ID HAS ONE SLOT.
+do
+	local seen = {}
+	for index, slot in WeaponSlots.SLOTS do
+		assert(slot.Number == index, "slot " .. index .. " must be numbered " .. index .. ", got " .. slot.Number)
+		assert(not seen[slot.Id], "the weapon " .. slot.Id .. " is in two slots")
+		seen[slot.Id] = true
+	end
+end
+
+-- 2. THE DEFAULT IS THE FASTEST ONE, AND IT IS SLOT 1.
+--
+-- A parkour game's starting weapon should not be the slow one. This is the
+-- rule that makes "you spawn holding the knife" a decision instead of an
+-- accident of table order.
+do
+	local default = WeaponSlots.byNumber(WeaponSlots.DEFAULT)
+	assert(default ~= nil, "the default slot exists")
+	local fastest = WeaponSlots.SLOTS[1]
+	for _, slot in WeaponSlots.SLOTS do
+		if slot.MaxSpeed > fastest.MaxSpeed then
+			fastest = slot
+		end
+	end
+	assert(default.MaxSpeed == fastest.MaxSpeed,
+		string.format("the default weapon (%d) must be the fastest one, got %d", default.MaxSpeed, fastest.MaxSpeed))
+end
+
+-- 3. A DIGIT PICKS ITS SLOT, AND AN UNKNOWN DIGIT CHANGES NOTHING.
+do
+	assert(WeaponSlots.resolve("Fist", 2) == "Pistol", "2 picks the pistol")
+	assert(WeaponSlots.resolve("Fist", nil) == "Fist", "no key keeps what is held")
+	assert(WeaponSlots.resolve("Fist", 9) == "Fist", "an empty slot does not empty the hand")
+	assert(WeaponSlots.resolve("Fist", 0) == "Fist", "and neither does zero")
+end
+
+-- 4. EVERY SLOT COSTS SOMETHING, AND THE KNIFE COSTS NOTHING.
+--
+-- The whole reason the number exists: a gun below 250 is what makes holding it
+-- a trade. A table where every weapon runs at 250 is a table with no decision
+-- in it, and that is a valid-looking table.
+do
+	local knife = WeaponSlots.byNumber(1)
+	assert(knife.MaxSpeed == 250, "the knife runs at the CS run speed, 250")
+	for _, slot in WeaponSlots.SLOTS do
+		assert(slot.MaxSpeed > 0 and slot.MaxSpeed <= 250,
+			slot.Id .. " must not be faster than a knife, got " .. slot.MaxSpeed)
+	end
+	local guns = 0
+	for _, slot in WeaponSlots.SLOTS do
+		if slot.MaxSpeed < 250 then
+			guns += 1
+		end
+	end
+	assert(guns >= 1, "at least one weapon must cost speed, or the choice is cosmetic")
+end
+
+-- 5. AN UNKNOWN ID HAS NO SPEED, AND THE CORE IS TOLD NOTHING.
+do
+	assert(WeaponSlots.maxSpeed("Fist") == 250, "a known id answers its speed")
+	assert(WeaponSlots.maxSpeed("BFG9000") == nil, "an id that is not a slot answers nil, not zero")
+end
+
+-- 6. THE STRIP MARKS THE HELD SLOT AND ONLY IT.
+do
+	local strip = WeaponSlots.strip("Shotgun")
+	assert(string.find(strip, "[3 SHOTGUN]", 1, true), "the held slot is bracketed: " .. strip)
+	assert(string.find(strip, "[1 KNIFE]", 1, true) == nil, "and the others are not")
+	assert(string.find(strip, "2 PISTOL", 1, true), "every slot is listed")
+end
+
+return "6 loadout invariants: contiguous slots, fastest default, digits, cost, strip"
+`;
+
 	const suites = [
 
 
@@ -3820,6 +3905,7 @@ return "10 speedometer invariants: peak, signed gain, chain, band, window, share
 		["ZoneTest", zoneTestTests],
 		["Checkpoints", checkpointTests],
 		["Speedometer", speedometerTests],
+		["WeaponSlots", weaponSlotTests],
 		["SettingsCore", settingsTests],
 		["UiTheme", uiThemeTests],
 		["ModuleManager", moduleManagerTests],
