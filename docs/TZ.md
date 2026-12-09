@@ -1,3 +1,39 @@
+### 4.6 The main menu
+
+The menu is a **VGUI window**, not a page. It is 328 px wide, its height is computed from
+the number of maps (`Vgui.windowHeight`), and it has a 16 px title bar with the place's name
+at the left and a small square `x` at the right. Under the bar there is one header line
+(`Server:   PARKOUR TEST PLACE`), a hairline, the map rows, and a footer that carries the
+status and the key hint. The window body is the scheme's `WindowBG` (`62,70,55`), its title
+bar is `TitleBG` (`76,88,68`), and the borders are one pixel of light on the top and left
+and one of dark on the bottom and right.
+
+Two earlier designs were thrown out and both are worth naming, because they are the two
+easy ways to get this wrong. The first was a website: modes on the left, a scrolling list on
+the right, a card of actions below. The second was a "grey VGUI sheet" that filled 86% of the
+screen at 88% of its height with a 64 px white title and 24 px rows. CS 1.6 is neither. Its
+menus are small, dark, olive, and set in 12 to 13 px type, and its items are **bare text**
+that goes white under the cursor -- there is no plaque behind a menu item anywhere in the
+reference. Only a *list selection* has a fill, and that fill is the scheme's gold
+`SelectionBG (149,136,49)` with near-black type on it.
+
+**One theme, and it is the game's own.** Colours, faces and measurements live in
+`src/shared/config/UiTheme.luau`; the arithmetic of a window -- the four bevel edges, the
+title bar and its close button, the row grid, the height from a row count -- lives in
+`src/shared/config/Vgui.luau` and is asserted without an engine. The colours are taken from
+the scheme files the game ships (`ClientScheme.res`), not from memory: the window body, the
+title bar, `BaseText (216,222,211)`, `DimBaseText (160,170,149)`, `SelectionBG`, the two
+bevel tones, the HUD ochre `RGB_YELLOWISH (255,160,0)`, `RGB_REDISH (255,16,16)` and the
+console's `con_color (255,180,30)`.
+
+**Two ways to paint a row, because there are two kinds of row.** `UiTheme.paintRow` fills a
+list row with gold and darkens its type -- the map list, the settings list and the held
+weapon all use it. `UiTheme.paintItem` leaves a menu item bare and only swaps its colour --
+the game menu's tab column uses it.
+
+Keyboard control remains (up/down, `Enter`), but it is a convenience rather than the only
+path: the mouse in the menu is free.
+
 # Parkour Test Place -- technical specification
 
 **Version:** 2.1 (rewritten in English)
@@ -1222,6 +1258,44 @@ Keyboard control remains (up/down, `Enter`), but it is a convenience rather than
 **The order that matters -- and that is now expressed as a dependency.** The deploy callback used to close the menu and raise the HUD, but the HUD was declared **after** the menu, so the closure captured `nil` -- a local slot, not a future value. The HUD could not be raised by deploy: it was visible in the menu and vanished in game, exactly backwards. Now it is not a question of file position: `Hud` is a module, and `Menu` does not know it; both read `GameMode`, and the HUD's visibility is decided by the one module that owns it.
 
 **And the same class of fault, for the settings panel.** `SettingsPanel` was registered before `UiConfig` in `init.client.luau`, so its factory call failed and the panel was never built -- RightShift opened nothing. A missing factory now warns instead of returning silently, and a structural check reads the registration order out of `init.client.luau` and fails when any widget is loaded before a module it requires. Verified by mutation: moving `UiConfig` to the end fails it with the widget and both line numbers.
+
+### 4.65 The HUD, the scoreboard and the rest of the chrome
+
+The in-game HUD has **no boxes**. A CS 1.6 HUD draws its numbers additively straight onto the
+world -- health and armour at the bottom left, ammo at the bottom right, the round clock at
+the top centre with a thin bar under it -- and it is readable over a bright sky because the
+type is 24 px of flat ochre with a hard one-pixel dark shadow, not because there is a panel
+behind it. The panels in this interface belong to *windows*: the scoreboard, the console, the
+dialogs. An earlier pass put every readout in a filled box with an edge; that was the same
+mistake as the grey sheet, one layer down.
+
+Where each element went, by the reference's own layout table (base 640x480):
+
+| element | anchor | content |
+| --- | --- | --- |
+| speed, peak | bottom-left, 22 px in | `SPEED 497` at 24 px ochre, `PEAK 512` at 13 px |
+| jumps, gain, chain | bottom-right, 22 px in | three right-aligned rows, the count in ochre |
+| rank line | below the speed, 11 px | `RANKED`, or the fall count in `RGB_REDISH` |
+| run clock + bar | top centre | 22 px ochre, a 150 px track and an ochre fill |
+| splits | under the bar, 11 px | one line per zone |
+| weapon list | bottom-right, a window | five 12 px rows, the held one on the scheme's gold |
+| crosshair | centre | four 2 px arms, the gap opening with speed |
+| scoreboard | centred, `Tab` | 60% dark sheet, 1 px light rule, a red team heading, right-aligned columns |
+
+**The scoreboard is a window, and it is translucent.** Its body is `HudPanel` at
+`HudPanelAlpha`, so the map stays visible through it, the way the reference's does. Rows are
+12 px on a 17 px stride, the numbers are right-aligned in a block, and the local player's row
+is the one gold row -- the same fact as "this is the selected map" in the menu.
+
+**The settings and the game menu are the same window.** Both use `Vgui.titleBar`, both wear
+the theme's body and one-pixel bevel, and both put their items in a column of bare type. The
+active tab is marked with a gold `>` in the gutter and full-brightness text, not with a
+pressed plaque, because that is the whole of the reference's vocabulary for it. Option values
+are ochre and show `< value >` only on the selected row.
+
+**Everything is small on purpose.** The theme's title is 13 px, a row is 12 px, the bevel is
+one pixel and the HUD's biggest number is 24. A test asserts those ceilings, so a later
+"readability" pass that doubles a size fails the suite instead of shipping.
 
 ### 4.7 Speed, jumps and checkpoints
 

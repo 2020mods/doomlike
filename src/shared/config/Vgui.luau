@@ -229,4 +229,91 @@ function Vgui.crosshair(spread: number, length: number, thickness: number)
 	}
 end
 
+--[=[
+	THE TITLE BAR, AND THE WINDOW THAT FITS ITS CONTENT.
+
+	A GoldSrc window is a title bar with a small square button at its right
+	end, a one-pixel bevel, and a client area. There is no padding constant to
+	guess at: the title bar starts where the bevel ends, and the button is
+	inset from the bar's own edge by the same amount.
+
+	`titleBar` returns the bar and the button as fractions of a 1 x 1 window,
+	so the frames follow the window when it resizes -- the same trick `bevel`
+	uses, and the same reason: reading `AbsoluteSize` in a widget would make it
+	unreachable from a headless test.
+]=]
+---@param panelWidth number
+---@param bevel number
+---@param height number
+---@param buttonSize number
+---@return { bar: Rect, close: Rect, rule: Rect }
+function Vgui.titleBar(panelWidth: number, bevel: number, height: number, buttonSize: number)
+	local bar = rect(bevel, bevel, panelWidth - bevel * 2, height)
+	return {
+		bar = bar,
+		close = rect(bar.W - buttonSize, 0, buttonSize, height),
+		-- The one-pixel line under the bar: the window's own edge, not a shadow.
+		rule = rect(bevel, bevel + height, panelWidth - bevel * 2, 1),
+	}
+end
+
+--[=[
+	A WINDOW SIZED FROM ITS CONTENT.
+
+	The main menu's window is as tall as its rows and no taller. A window with
+	a fixed height and three rows in it is a window with two thirds of nothing
+	in it, which is exactly what the rejected screenshot was: a 0.88-of-the-
+	screen sheet with one map in it.
+
+	`floor` is the smallest the window may be, so that a window with a list of
+	one is still a window rather than a strip.
+]=]
+---@param rows number
+---@param rowHeight number
+---@param gap number
+---@param head number the title bar, the header row and the padding above the list
+---@param foot number the status line, the hint line and the padding below
+---@param floor number
+---@return number
+function Vgui.windowHeight(rows: number, rowHeight: number, gap: number, head: number, foot: number, floor: number): number
+	local list = math.max(rows, 0) * rowHeight + math.max(rows - 1, 0) * gap
+	return math.max(floor, head + list + foot)
+end
+
+--[=[
+	A MENU ITEM'S BOX.
+
+	Items are `height` tall with no gap, because in the reference a list of
+	items is a solid column: "New Game" sits directly above "Find Servers" and
+	the only space between them is the line height. A gap is a hover target
+	that does nothing, which reads as a bug to a player clicking between items.
+
+	The first item starts at `index` 1, as everywhere else in this file.
+]=]
+---@param index number 1-based
+---@param height number
+---@return Rect
+function Vgui.item(index: number, height: number): Rect
+	return rect(0, (index - 1) * height, 0, height)
+end
+
+--[=[
+	A HUD READOUT'S BOX FROM ITS TWO LINES.
+
+	CS 1.6's health box is two rows -- an icon row and a number -- and the
+	ammo box is the same. A box whose height is computed from its rows cannot
+	clip the second one when the theme's sizes change, which is the bug that
+	`hudBox` alone could not prevent: it knew the text size but not how many
+	lines of it there were.
+]=]
+---@param rows number
+---@param rowHeight number
+---@param padding number
+---@param edge number
+---@return { fill: Rect, edge: Rect }
+function Vgui.stackBox(rows: number, rowHeight: number, padding: number, edge: number)
+	local height = math.max(rows, 1) * rowHeight
+	return Vgui.hudBox(0, height, padding, edge)
+end
+
 return table.freeze(Vgui)

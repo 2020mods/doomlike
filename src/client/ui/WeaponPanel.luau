@@ -35,6 +35,7 @@
 local Shared = game:GetService("ReplicatedStorage"):WaitForChild("Shared")
 local UiRegistry = require(Shared:WaitForChild("core"):WaitForChild("UiRegistry"))
 local UiTheme = require(Shared:WaitForChild("config"):WaitForChild("UiTheme"))
+local Vgui = require(Shared:WaitForChild("config"):WaitForChild("Vgui"))
 local WeaponSlots = require(Shared:WaitForChild("config"):WaitForChild("WeaponSlots"))
 
 export type WeaponPanel = {
@@ -54,8 +55,8 @@ type Internal = WeaponPanel & {
 	_sprite: Frame,
 	_pieces: { Frame },
 	_ammo: TextLabel,
-	_note: TextLabel,
 	_flash: Frame,
+	_rows: { [any]: { slab: Frame, text: TextLabel } },
 	_slot: any,
 	_visible: boolean,
 	_raiseAt: number,
@@ -215,19 +216,6 @@ function WeaponPanel.new(): WeaponPanel
 	inner.BackgroundTransparency = 1
 	inner.Parent = frame
 
-	local self = (setmetatable({
-		_gui = gui,
-		_frame = frame,
-		_sprite = inner,
-		_pieces = {},
-		_ammo = nil :: any,
-		_note = nil :: any,
-		_flash = nil :: any,
-		_slot = nil,
-		_visible = false,
-		_raiseAt = 0,
-	}, WeaponPanel) :: any) :: Internal
-
 	-- The flash is created once and moved, rather than created per shot: a
 	-- 60 ms effect that allocates is an effect that occasionally misses a frame.
 	local flash = Instance.new("Frame")
@@ -238,39 +226,144 @@ function WeaponPanel.new(): WeaponPanel
 	flash.BackgroundTransparency = 1
 	flash.BorderSizePixel = 0
 	flash.Parent = inner
-	self._flash = flash
 
 	--[=[
-		THE SLOT STRIP: THE FIVE WEAPONS, THE HELD ONE AT FULL WEIGHT.
+		THE WEAPON LIST IS A VGUI WINDOW, BECAUSE THAT IS WHAT IT IS IN CS 1.6.
 
-		This is the CS 1.6 weapon list in the bottom right, and it is the one
-		place the digits 1..5 exist on screen -- without it the numbers are a
-		guess. It replaces a single faint grey label that named the current
-		weapon and said nothing about the other four.
+		Pressing 1..5 in Counter-Strike puts a small dark window in the bottom
+		right with one line per carried weapon; the held one is marked. The
+		previous version of this widget was a single ochre line of text at the
+		very edge of the screen, which is neither a list nor a window -- it was
+		a legend, and a legend is something you read once and then ignore.
 
-		One label with the whole list, not five frames: the list only changes
-		when the player switches, so a line of text is the cheapest thing that
-		can be redrawn on a keypress. The held slot is bracketed rather than
-		coloured differently, because colour is used for "you are losing speed"
-		elsewhere on this screen.
+		The window has the same bevel, title bar and row grammar as the main
+		menu and the scoreboard, because it is the same interface. One window,
+		filled at construction: the list of weapons never changes length.
 
-		`[1 KNIFE]  2 PISTOL  3 SHOTGUN  4 RIFLE  5 LAUNCHER`
+		`1  KNIFE` / `2  PISTOL` / ... with the held slot's row filled gold.
 	]=]
-	local note = Instance.new("TextLabel")
-	note.Name = "WeaponSlots"
-	note.AnchorPoint = Vector2.new(1, 1)
-	note.Position = UDim2.new(1, -22, 1, -22)
-	note.Size = UDim2.fromOffset(620, 20)
-	note.BackgroundTransparency = 1
-	note.Font = UiTheme.font(UiTheme.HudFont)
-	note.TextSize = 15
-	note.TextXAlignment = Enum.TextXAlignment.Right
-	note.TextYAlignment = Enum.TextYAlignment.Bottom
-	note.TextColor3 = UiTheme.color(UiTheme.Palette.HudOrange)
-	note.TextTransparency = 0.35
-	note.Text = ""
-	note.Parent = gui
-	self._note = note
+	local slotWindow = Instance.new("Frame")
+	slotWindow.Name = "WeaponWindow"
+	slotWindow.AnchorPoint = Vector2.new(1, 1)
+	slotWindow.Position = UDim2.new(1, -UiTheme.HudMargin, 1, -(UiTheme.HudMargin + 14))
+	slotWindow.Size = UDim2.fromOffset(124, 0)
+	slotWindow.AutomaticSize = Enum.AutomaticSize.Y
+	slotWindow.BackgroundColor3 = UiTheme.color(UiTheme.Palette.MenuSheet)
+	slotWindow.BackgroundTransparency = 0.25
+	slotWindow.BorderSizePixel = 0
+	slotWindow.ZIndex = 4
+	slotWindow.Parent = gui
+
+	local slotBevel = Vgui.bevel({ X = 0, Y = 0, W = 1, H = 1 }, UiTheme.BevelWidth)
+	for _, spec in
+		{
+			{ name = "BevelTop", rect = slotBevel.top, colour = UiTheme.color(UiTheme.Palette.BevelLight) },
+			{ name = "BevelLeft", rect = slotBevel.left, colour = UiTheme.color(UiTheme.Palette.BevelLight) },
+			{ name = "BevelBottom", rect = slotBevel.bottom, colour = UiTheme.color(UiTheme.Palette.BevelDark) },
+			{ name = "BevelRight", rect = slotBevel.right, colour = UiTheme.color(UiTheme.Palette.BevelDark) },
+		}
+	do
+		local line = Instance.new("Frame")
+		line.Name = spec.name
+		line.Position = UDim2.fromScale(spec.rect.X, spec.rect.Y)
+		line.Size = UDim2.fromScale(spec.rect.W, spec.rect.H)
+		line.BackgroundColor3 = spec.colour
+		line.BorderSizePixel = 0
+		line.ZIndex = 5
+		line.Parent = slotWindow
+	end
+
+	local slotBar = Instance.new("Frame")
+	slotBar.Name = "TitleBar"
+	slotBar.Position = UDim2.new(0, UiTheme.BevelWidth, 0, UiTheme.BevelWidth)
+	slotBar.Size = UDim2.new(1, -UiTheme.BevelWidth * 2, 0, UiTheme.TitleBarHeight)
+	slotBar.BackgroundColor3 = UiTheme.color(UiTheme.Palette.MenuTitleBar)
+	slotBar.BorderSizePixel = 0
+	slotBar.ZIndex = 5
+	slotBar.Parent = slotWindow
+
+	local slotTitle = Instance.new("TextLabel")
+	slotTitle.Name = "Title"
+	slotTitle.Position = UDim2.fromOffset(4, 0)
+	slotTitle.Size = UDim2.new(1, -8, 1, 0)
+	slotTitle.BackgroundTransparency = 1
+	slotTitle.Font = UiTheme.font(UiTheme.Font)
+	slotTitle.TextSize = UiTheme.HeaderTextSize
+	slotTitle.TextColor3 = UiTheme.color(UiTheme.Palette.Ink)
+	slotTitle.TextXAlignment = Enum.TextXAlignment.Left
+	slotTitle.TextYAlignment = Enum.TextYAlignment.Center
+	slotTitle.Text = "Weapons"
+	slotTitle.ZIndex = 6
+	slotTitle.Parent = slotBar
+
+	local slotList = Instance.new("Frame")
+	slotList.Name = "Items"
+	slotList.Position = UDim2.new(0, 0, 0, UiTheme.BevelWidth + UiTheme.TitleBarHeight + 2)
+	slotList.Size = UDim2.new(1, 0, 0, 0)
+	slotList.AutomaticSize = Enum.AutomaticSize.Y
+	slotList.BackgroundTransparency = 1
+	slotList.ZIndex = 5
+	slotList.Parent = slotWindow
+
+	local self = (setmetatable({
+		_gui = gui,
+		_frame = frame,
+		_sprite = inner,
+		_pieces = {},
+		_ammo = nil :: any,
+		_flash = nil :: any,
+		_slot = nil,
+		_visible = false,
+		_raiseAt = 0,
+		_rows = slotRows,
+	}, WeaponPanel) :: any) :: Internal
+	self._flash = flash
+
+	-- One row per weapon, built once. The gold fill is a slab under the text,
+	-- the same pair the map list uses, so "this one is held" means the same
+	-- thing on both screens.
+	local slotRows: { [string]: { slab: Frame, text: TextLabel } } = {}
+	local rowHeight = UiTheme.RowHeight
+	for index, slot in WeaponSlots.SLOTS do
+		local row = Instance.new("Frame")
+		row.Name = "Slot_" .. slot.Number
+		row.Position = UDim2.fromOffset(0, (index - 1) * rowHeight)
+		row.Size = UDim2.new(1, 0, 0, rowHeight)
+		row.BackgroundTransparency = 1
+		row.ZIndex = 5
+		row.Parent = slotList
+
+		local slab = Instance.new("Frame")
+		slab.Name = "Slab"
+		slab.Position = UDim2.fromOffset(2, 1)
+		slab.Size = UDim2.new(1, -4, 0, rowHeight - 2)
+		slab.BackgroundColor3 = UiTheme.color(UiTheme.Palette.Selection)
+		slab.BackgroundTransparency = 1
+		slab.BorderSizePixel = 0
+		slab.ZIndex = 5
+		slab.Parent = row
+
+		local text = Instance.new("TextLabel")
+		text.Name = "Label"
+		text.Position = UDim2.fromOffset(5, 0)
+		text.Size = UDim2.new(1, -8, 1, 0)
+		text.BackgroundTransparency = 1
+		text.Font = UiTheme.font(UiTheme.Font)
+		text.TextSize = UiTheme.RowSize
+		text.TextColor3 = UiTheme.color(UiTheme.Palette.Ink)
+		text.TextXAlignment = Enum.TextXAlignment.Left
+		text.TextYAlignment = Enum.TextYAlignment.Center
+		text.Text = string.format("%d  %s", slot.Number, slot.Name)
+		text.ZIndex = 6
+		text.Parent = row
+
+		slotRows[slot.Number] = { slab = slab, text = text }
+	end
+	slotList.Size = UDim2.new(1, 0, 0, #WeaponSlots.SLOTS * rowHeight + 4)
+	slotWindow.Size = UDim2.fromOffset(
+		124,
+		UiTheme.BevelWidth * 2 + UiTheme.TitleBarHeight + 2 + #WeaponSlots.SLOTS * rowHeight + 6
+	)
 
 	gui.Parent = playerGui
 	return self
@@ -292,7 +385,22 @@ function WeaponPanel.SetWeapon(self: Internal, slot: WeaponSlots.Slot, id: strin
 	if self._flash then
 		self._flash.Position = UDim2.new(muzzleFor(id).X.Scale, muzzleFor(id).X.Offset, muzzleFor(id).Y.Scale, muzzleFor(id).Y.Offset)
 	end
-	self._note.Text = WeaponSlots.strip(id)
+	self:_paint(slot.Number)
+end
+
+--[=[
+	PAINT THE HELD ROW, AND ONLY THE HELD ROW.
+
+	The window is filled once and then only the slabs change, because the list
+	of five weapons never changes. Painting it through `UiTheme.paintRow` keeps
+	"held" and "selected" the same visual fact as everywhere else.
+]=]
+---@param self Internal
+---@param number number the held slot's digit
+function WeaponPanel._paint(self: Internal, number: number)
+	for key, row in self._rows do
+		UiTheme.paintRow(row.text, row.slab, key == number)
+	end
 end
 
 --- Offset the whole sprite by the bob and the kick. `bobY` is positive downward.

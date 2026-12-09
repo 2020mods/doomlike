@@ -1,55 +1,54 @@
 --!strict
 
 --[=[
-	THE MAIN MENU.
 
-	Black. A list of maps. Nothing else.
+	THE MAIN MENU -- a small VGUI window, not a page.
 
-	That is the whole design, and it is a deliberate replacement rather than a
-	simplification: the previous menu painted a procedural skyline, drew a
-	logotype, offered two modes and a quit button, and none of it helped anyone
-	start a run. The thing a player needs at the front door is the list of
-	maps, so the list of maps is the front door.
+	WHAT THE SCREENSHOT THAT WAS REJECTED SHOWED.
 
-	WHAT IS ON SCREEN
+	A pale grey sheet covering 86% of the width and 88% of the height, with a
+	64 px white heading across the top, one 30 px row under it, a hint line, and
+	a blank white square in the corner. It was called "the CS 1.6 menu" and it
+	was the opposite of one: the reference window is about a third of the
+	screen, its heading is 13 px, its items are 12 px, and it has a title bar
+	with a close button on it.
 
-	    PARKOUR TEST PLACE      <- the name, so you know what you are in
-	    MAP01   Hall            <- one row per map in Workspace
-	    MAP02   ...
-	    ...
-	    keys: UP DOWN  ENTER  ESC
+	So this file is now a WINDOW:
 
-	A row is one line of text. The selected row is the only bright thing in the
-	window, and the selection bar to its left says where you are. Rows are
-	buttons, so the mouse works and the keyboard works, and neither is a
-	special case of the other.
+	    +---------------------------------------------+
+	    | PARKOUR TEST PLACE                    [ X ] |  <- 16 px title bar
+	    +---------------------------------------------+
+	    | Server:  PARKOUR TEST PLACE                 |  <- 12 px, warm paper
+	    |---------------------------------------------|
+	    | MAP01  entryway                             |  <- a list, gold when
+	    | MAP02  ...                                  |     selected
+	    | ...                                         |
+	    |---------------------------------------------|
+	    | ENTER  START     UP DOWN  SELECT            |
+	    +---------------------------------------------+
 
-	WHERE THE LIST COMES FROM
+	A COMPUTED HEIGHT, BECAUSE THE LIST IS THE WINDOW.
 
-	`MapDefs`, which reads the folders out of Workspace. The menu does not know
-	the name of any map, does not know how many there are, and cannot fall out
-	of step with the place: it rebuilds its rows from `MapDefs.forMode` every
-	time it is drawn.
+	The rejected sheet was a fixed fraction of the screen with one row in it.
+	A window has no business being taller than what it contains, and the number
+	of maps is not known here -- `MapDefs` decides it. `Vgui.windowHeight` takes
+	the row count and returns the height, and the window is re-sized every time
+	the list is rebuilt. One map gives a short window; twelve give a tall one.
 
-	WHY THE LOBBY IS NOT IN THE LIST
-
-	MAP00 is where the menu itself is. Offering it as a destination would let a
-	player "deploy" to the room they are standing in, which reads as a broken
-	button.
-
-	WHY THERE IS NO MODE SELECTOR ANY MORE
-
-	Campaign and Parkour were two lists of the same folders, chosen before the
-	player knew which maps existed. A map already carries its Mode; the menu
-	lists every map and the map's own metadata says what it is. One fewer
-	question between the player and the game.
-
-	WHY THE ROWS ARE REBUILT AND NOT CACHED
+	WHY THE LIST IS STILL REBUILT RATHER THAN CACHED.
 
 	Workspace is live. A folder added by a teammate while the menu is open is a
 	map, and the menu must show it. Rebuilding is one scan and a handful of
 	Frames, and it happens when the list can have changed -- on open, and when
 	the registry says the world moved.
+
+	WHY THERE IS NO PICTURE.
+
+	The rejected design reserved a white square "for a map preview". A white
+	square is an unfinished asset, and a placeholder for a picture that does
+	not exist is a placeholder that ships. The window has type, a rule and a
+	button, which is everything the reference has.
+
 ]=]
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -74,43 +73,39 @@ local UiRegistry = require(Core:WaitForChild("UiRegistry"))
 --[=[
 	THE LOOK IS NOT DECIDED HERE.
 
-	`UiTheme` holds the palette, the font, the row metrics and the
-	selected/unselected rule, because the reference is a statement about the
-	whole game rather than about this screen: white on black, a plain sans,
-	and a selection that is a filled slab with inverted text. The settings
-	screen paints its rows with the same function.
+	`UiTheme` holds the palette, the faces and the row metrics; `Vgui` holds the
+	arithmetic of a window -- its bevel, its title bar, its close button. A
+	widget that computes its own bevel is a widget that can be one pixel out in
+	a file nobody diffs against its neighbours.
 ]=]
 local UiTheme = require(shared:WaitForChild("config"):WaitForChild("UiTheme"))
 local Vgui = require(shared:WaitForChild("config"):WaitForChild("Vgui"))
 
---[=[
-	THE MAIN MENU IS A VGUI SHEET NOW, NOT A BLACK PAGE.
-
-	The reference for the main menu in GoldSrc is the same sheet as the Escape
-	menu: a grey panel, a raised title bar, and a column of buttons. The black
-	page with white type was a title-screen look -- correct for a film, wrong
-	for a game whose other screens are grey.
-
-	The colours still come from one place. What changed is which place:
-	`MenuSheet` and the button pair instead of `Background`/`Slab`.
-]=]
-local COLORS = {
-	background = UiTheme.color(UiTheme.Palette.MenuSheet),
-	text = UiTheme.color(UiTheme.Palette.Ink),
-	textDim = UiTheme.color(UiTheme.Palette.InkDim),
-	accent = UiTheme.color(UiTheme.Palette.HudOrange),
-}
-
 local FONT = UiTheme.font(UiTheme.Font)
+local FONT_BOLD = UiTheme.font(UiTheme.FontBold)
+local MONO = UiTheme.font(UiTheme.HudFont)
 
--- Everything is measured from the theme, so a change to the row height moves
--- the list AND the slab that highlights it without a second edit.
-local ROW_HEIGHT = UiTheme.RowHeight
-local ROW_TOP = UiTheme.ListTop
-local COLUMNS = UiTheme.Columns
--- One column's width. 300 at RowSize 34 fits "map06   3 seconds" with room
--- for the slab's 24 px of padding either side.
-local CELL_WIDTH = 300
+local PALETTE = UiTheme.Palette
+local SHEET = UiTheme.color(PALETTE.MenuSheet)
+local TITLE_BAR = UiTheme.color(PALETTE.MenuTitleBar)
+local BEVEL_LIGHT = UiTheme.color(PALETTE.BevelLight)
+local BEVEL_DARK = UiTheme.color(PALETTE.BevelDark)
+local TEXT = UiTheme.color(PALETTE.Ink)
+local TEXT_DIM = UiTheme.color(PALETTE.InkDim)
+local HOVER = UiTheme.color(PALETTE.InkBright)
+
+-- One item's width, and the window's width. Both are pixels rather than
+-- fractions: a menu is a fixed-size object at any resolution, the way the
+-- reference's is, and a width that grows with the window is a width that
+-- changes the line length of every row.
+local MENU_WIDTH = 328
+local HEADER_TOP = UiTheme.TitleBarHeight + UiTheme.BevelWidth * 2 + 6
+local HEADER_LINE = 14
+local RULE_TOP = HEADER_TOP + HEADER_LINE + 3
+local LIST_TOP = RULE_TOP + 6
+local LIST_BOTTOM = 8
+local FOOTER_LINE = 13
+local MIN_HEIGHT = 132
 
 --[=[
 	A MAP'S ROW TEXT.
@@ -125,7 +120,7 @@ local function rowText(map: any): string
 	if map.Name == map.Id then
 		return map.Id
 	end
-	return string.format("%s   %s", map.Id, map.Name)
+	return string.format("%s  %s", map.Id, map.Name)
 end
 
 export type MainMenu = {
@@ -140,9 +135,13 @@ export type MainMenu = {
 
 type InternalMainMenu = MainMenu & {
 	_gui: ScreenGui,
+	_window: Frame,
 	_list: Frame,
 	_status: TextLabel,
-	_rows: { TextButton },
+	_hint: TextLabel,
+	_rows: { TextLabel },
+	_slabs: { Frame },
+	_buttons: { TextButton },
 	_selected: number,
 	_mapIds: { string },
 	_onDeploy: ((mapId: string, mode: string) -> ())?,
@@ -151,40 +150,63 @@ type InternalMainMenu = MainMenu & {
 	_build: (self: InternalMainMenu) -> (),
 	_select: (self: InternalMainMenu, index: number) -> (),
 	_deploy: (self: InternalMainMenu) -> (),
+	_resize: (self: InternalMainMenu, rows: number) -> (),
 }
 
 local MainMenu = {}
 MainMenu.__index = MainMenu
 
 --[=[
-	DRAW THE LIST.
+	A ONE-PIXEL BEVEL, DRAWN ON THE WINDOW'S OWN EDGE.
 
-	Destroys the previous rows and builds one button per map. Called on create,
+	Light on the top and left, dark on the bottom and right -- the only depth
+	cue in the interface, and the reason a VGUI window has an edge at all. It
+	is one pixel because the reference's is: a two-pixel bevel on a 328 px
+	window is a picture frame.
+]=]
+---@param parent Instance
+local function drawBevel(parent: Instance)
+	local edges = Vgui.bevel({ X = 0, Y = 0, W = 1, H = 1 }, UiTheme.BevelWidth)
+	for _, spec in
+		{
+			{ name = "BevelTop", rect = edges.top, colour = BEVEL_LIGHT },
+			{ name = "BevelLeft", rect = edges.left, colour = BEVEL_LIGHT },
+			{ name = "BevelBottom", rect = edges.bottom, colour = BEVEL_DARK },
+			{ name = "BevelRight", rect = edges.right, colour = BEVEL_DARK },
+		}
+	do
+		local line = Instance.new("Frame")
+		line.Name = spec.name
+		line.Position = UDim2.fromScale(spec.rect.X, spec.rect.Y)
+		line.Size = UDim2.fromScale(spec.rect.W, spec.rect.H)
+		line.BackgroundColor3 = spec.colour
+		line.BorderSizePixel = 0
+		line.ZIndex = 2
+		line.Parent = parent
+	end
+end
+
+--[=[
+	DRAW THE LIST, AND RESIZE THE WINDOW AROUND IT.
+
+	Destroys the previous rows and builds one label per map. Called on create,
 	on keyboard navigation and whenever the world might have changed, so there
 	is exactly one place that decides what a row looks like.
 
-	AN EMPTY LIST SAYS WHY IT IS EMPTY.
-
-	A black screen with a title and nothing under it is indistinguishable from
-	a menu that failed to load. The line below it names the folder, the parts,
-	and the fact that a map is a folder -- which is the answer to the question
-	the empty screen provokes.
+	AN EMPTY LIST SAYS WHY IT IS EMPTY. A window with a title and nothing under
+	it is indistinguishable from a menu that failed to load.
 ]=]
 function MainMenu._build(self: InternalMainMenu)
 	MapDefs.refresh()
 
-	--[=[
-		CLEAR THE WHOLE LIST, NOT JUST THE ROWS.
-
-		`_rows` only holds map buttons, so the "no maps" labels were left
-		behind on every rebuild -- the dump showed NoMaps and NoMapsWhy twice,
-		one pair stacked on the other. Everything inside the list frame is
-		this function's to destroy, so it destroys all of it.
-	]=]
+	-- Everything inside the list frame is this function's to destroy, so it
+	-- destroys all of it -- including the "no maps" pair from a previous pass.
 	for _, child in self._list:GetChildren() do
 		child:Destroy()
 	end
 	table.clear(self._rows)
+	table.clear(self._slabs)
+	table.clear(self._buttons)
 	table.clear(self._mapIds)
 
 	local maps = MapDefs.forMode("Campaign")
@@ -195,122 +217,147 @@ function MainMenu._build(self: InternalMainMenu)
 	if #maps == 0 then
 		local empty = Instance.new("TextLabel")
 		empty.Name = "NoMaps"
-		empty.Size = UDim2.new(0, 520, 0, 30)
-		empty.Position = UDim2.new(0.5, -260, 0, 0)
+		empty.Size = UDim2.new(1, 0, 0, 14)
 		empty.BackgroundTransparency = 1
 		empty.Font = FONT
-		empty.TextSize = 24
-		empty.TextColor3 = COLORS.text
-		empty.TextXAlignment = Enum.TextXAlignment.Center
+		empty.TextSize = UiTheme.RowSize
+		empty.TextColor3 = TEXT
+		empty.TextXAlignment = Enum.TextXAlignment.Left
 		empty.Text = "no maps"
 		empty.Parent = self._list
 
 		local why = Instance.new("TextLabel")
 		why.Name = "NoMapsWhy"
-		why.Size = UDim2.new(0, 520, 0, 24)
-		why.Position = UDim2.new(0.5, -260, 0, 36)
+		why.Position = UDim2.fromOffset(0, 15)
+		why.Size = UDim2.new(1, 0, 0, 13)
 		why.BackgroundTransparency = 1
 		why.Font = FONT
-		why.TextSize = 16
-		why.TextColor3 = COLORS.text
-		why.TextTransparency = 0.5
-		why.TextXAlignment = Enum.TextXAlignment.Center
-		why.Text = "MAP01 folder expected, with Spawnpoint, Endpoint, Zone01"
+		why.TextSize = UiTheme.RowSize - 1
+		why.TextColor3 = TEXT_DIM
+		why.TextXAlignment = Enum.TextXAlignment.Left
+		why.TextWrapped = true
+		why.Text = "a map is a folder MAP01 in Workspace, with Spawnpoint, Endpoint and Zone01"
 		why.Parent = self._list
+
+		self:_resize(2)
 		return
 	end
 
+	local rowHeight = UiTheme.RowHeight
+	local gap = UiTheme.RowGap
+	local perColumn = math.ceil(#maps / math.max(UiTheme.Columns, 1))
+	local columnWidth = (MENU_WIDTH - 20) / perColumn
+
 	for index, map in maps do
-		--[=[
-			TWO COLUMNS, FILLED DOWN EACH ONE.
-
-			The reference lists map01..map06 as two columns of three, not as
-			one column of six. The column is derived from how many maps there
-			are, so three maps are one column and twelve are two columns of
-			six -- no configuration, and no half-empty second column.
-		]=]
-		local rowsPerColumn = math.ceil(#maps / COLUMNS)
-		local column = math.floor((index - 1) / math.max(rowsPerColumn, 1))
-		local rowInColumn = (index - 1) % math.max(rowsPerColumn, 1)
-
-		local cell = Instance.new("Frame")
-		cell.Name = "Cell_" .. map.Id
-		cell.Size = UDim2.fromOffset(CELL_WIDTH, ROW_HEIGHT)
-		cell.Position = UDim2.fromOffset(column * CELL_WIDTH, rowInColumn * ROW_HEIGHT)
-		cell.BackgroundTransparency = 1
-		cell.ZIndex = 11
-		cell.Parent = self._list
+		local column = math.floor((index - 1) / math.max(perColumn, 1))
+		local line = (index - 1) % math.max(perColumn, 1)
+		local y = Vgui.item(line + 1, rowHeight + gap).Y
 
 		-- The slab is the selection, drawn UNDER the text so the letters stay
-		-- crisp. It is what "highlighted" means everywhere in this game.
+		-- crisp. Gold fill, dark type -- the scheme's selected row.
 		local slab = Instance.new("Frame")
 		slab.Name = "Slab"
-		slab.Size = UDim2.new(1, 24, 0, ROW_HEIGHT - UiTheme.RowGap)
-		slab.Position = UDim2.fromOffset(-12, UiTheme.RowGap * 0.5)
-		slab.BackgroundColor3 = COLORS.text
+		slab.Position = UDim2.fromOffset(column * columnWidth - 3, y)
+		slab.Size = UDim2.new(0, columnWidth - 2, 0, rowHeight)
+		slab.BackgroundColor3 = UiTheme.color(PALETTE.Selection)
 		slab.BackgroundTransparency = 1
 		slab.BorderSizePixel = 0
-		slab.ZIndex = 11
-		slab.Parent = cell
+		slab.ZIndex = 3
+		slab.Parent = self._list
 
-		local row = Instance.new("TextButton")
+		local row = Instance.new("TextLabel")
 		row.Name = "Map_" .. map.Id
-		row.Size = UDim2.fromScale(1, 1)
+		row.Position = UDim2.fromOffset(column * columnWidth, y)
+		row.Size = UDim2.new(0, columnWidth - 6, 0, rowHeight)
 		row.BackgroundTransparency = 1
-		row.BorderSizePixel = 0
 		row.Font = FONT
 		row.TextSize = UiTheme.RowSize
-		row.TextColor3 = COLORS.text
+		row.TextColor3 = TEXT
 		row.TextXAlignment = Enum.TextXAlignment.Left
+		row.TextYAlignment = Enum.TextYAlignment.Center
+		row.TextTruncate = Enum.TextTruncate.AtEnd
 		row.Text = rowText(map)
-		row.AutoButtonColor = false
-		row.ZIndex = 12
-		row.Parent = cell
+		row.ZIndex = 4
+		row.Parent = self._list
+
+		-- The click target is the whole row, not the letters: a 12 px line of
+		-- text is a hard thing to hit and the reference's items are full-width.
+		local button = Instance.new("TextButton")
+		button.Name = "Hit_" .. map.Id
+		button.Position = UDim2.fromOffset(column * columnWidth - 3, y)
+		button.Size = UDim2.new(0, columnWidth, 0, rowHeight)
+		button.BackgroundTransparency = 1
+		button.BorderSizePixel = 0
+		button.Text = ""
+		button.AutoButtonColor = false
+		button.ZIndex = 5
+		button.Parent = self._list
+
+		table.insert(self._rows, row)
+		table.insert(self._slabs, slab)
+		table.insert(self._buttons, button)
+		table.insert(self._mapIds, map.Id)
 
 		--[=[
-			CLICK ONCE TO SELECT, TWICE TO DEPLOY.
-
-			The same rule as the keyboard: the first press moves the marker,
-			the second one acts. A menu where a click both selects and starts
-			means a mis-click is a map load.
+			CLICK ONCE TO SELECT, TWICE TO DEPLOY. The same rule as the
+			keyboard: the first press moves the marker, the second one acts. A
+			menu where a click both selects and starts means a mis-click is a
+			map load.
 		]=]
-		row.MouseButton1Click:Connect(function()
+		button.MouseButton1Click:Connect(function()
 			if self._selected == index then
 				self:_deploy()
 			else
 				self:_select(index)
 			end
 		end)
-		row.MouseEnter:Connect(function()
+		button.MouseEnter:Connect(function()
 			if self._selected ~= index then
-				row.TextTransparency = 0.15
+				row.TextColor3 = HOVER
 			end
 		end)
-		row.MouseLeave:Connect(function()
+		button.MouseLeave:Connect(function()
 			if self._selected ~= index then
-				row.TextTransparency = 0.55
+				row.TextColor3 = TEXT
 			end
 		end)
-
-		table.insert(self._rows, row)
-		table.insert(self._mapIds, map.Id)
 	end
 
+	self:_resize(#maps)
 	self:_select(math.clamp(self._selected, 1, #self._rows))
+end
+
+--[=[
+	THE WINDOW IS AS TALL AS ITS LIST.
+
+	`head` is everything above the first row -- the title bar, the header line,
+	its rule -- and `foot` is the hint line under the last one. `Vgui` does the
+	arithmetic so the two windows in this project (this one and the scoreboard)
+	cannot disagree about how tall a row is.
+]=]
+function MainMenu._resize(self: InternalMainMenu, rows: number)
+	local head = HEADER_TOP + HEADER_LINE + 3 + 6
+	local foot = FOOTER_LINE + 10
+	local height = Vgui.windowHeight(
+		rows,
+		UiTheme.RowHeight + UiTheme.RowGap,
+		0,
+		head,
+		foot,
+		MIN_HEIGHT
+	)
+	self._window.Size = UDim2.fromOffset(MENU_WIDTH, height)
+	self._list.Size = UDim2.new(1, -20, 0, 0)
+	self._list.AutomaticSize = Enum.AutomaticSize.Y
+	self._hint.Position = UDim2.new(0, 10, 1, -(FOOTER_LINE + 6))
 end
 
 --[=[
 	PAINT THE SELECTION.
 
-	A selected row is a WHITE SLAB with BLACK TEXT; every other row is white
-	text at a lower opacity. That pair is the whole visual grammar of the
-	reference, and it is applied through `UiTheme.paintRow` so the settings
-	screen cannot drift from the menu.
-
-	There is no moving marker any more. The old design had a translucent bar
-	that slid to the selected row, which was a third thing to keep in sync and
-	the only coloured element on the screen; the reference inverts the row
-	instead, and it reads as one object rather than as a highlight behind one.
+	The selected row is a GOLD SLAB with dark text; every other row is bare
+	paper-coloured type. That is the scheme's `SelectionBG`, and it is applied
+	through `UiTheme.paintRow` so the settings list cannot drift from this one.
 ]=]
 function MainMenu._select(self: InternalMainMenu, index: number)
 	if #self._rows == 0 then
@@ -319,11 +366,10 @@ function MainMenu._select(self: InternalMainMenu, index: number)
 	end
 	self._selected = math.clamp(index, 1, #self._rows)
 
-	for position, button in self._rows do
-		local cell = button.Parent
-		local slab = if cell then cell:FindFirstChild("Slab") else nil
-		if slab and slab:IsA("Frame") then
-			UiTheme.paintRow(button, slab, position == self._selected)
+	for position, row in self._rows do
+		local slab = self._slabs[position]
+		if slab then
+			UiTheme.paintRow(row, slab, position == self._selected)
 		end
 	end
 end
@@ -360,203 +406,173 @@ function MainMenu.new(): MainMenu
 	gui.IgnoreGuiInset = true
 	gui.Enabled = false
 
-	--[=[
-		THE PAGE IS THE SHEET, AND IT DOES NOT COVER THE SCREEN.
-
-		GoldSrc leaves the world visible around the panel: the sheet is a
-		box with a margin, and the WAD background behind it. Filling the
-		screen edge to edge is a different design -- a title screen -- and it
-		is what made this menu read as "not part of the game".
-
-		The corner margins are the sheet's own margin; `Size` is what makes it
-		a sheet rather than a page.
-	]=]
-	local background = Instance.new("Frame")
-	background.Name = "Background"
-	background.AnchorPoint = Vector2.new(0.5, 0.5)
-	background.Position = UDim2.fromScale(0.5, 0.5)
-	background.Size = UDim2.fromScale(0.86, 0.88)
-	background.BackgroundColor3 = COLORS.background
-	background.BorderSizePixel = 0
-	background.ZIndex = 1
-	background.Parent = gui
-
-	-- The bevel: two pixels, light top-left, dark bottom-right. Drawn inside
-	-- the sheet so the page keeps its exact size at any window.
 	local bevel = UiTheme.BevelWidth
-	local bevelEdges = {
-		{ rect = Vgui.bevel({ X = 0, Y = 0, W = 1, H = 1 }, bevel).top, colour = UiTheme.color(UiTheme.Palette.BevelLight) },
-		{ rect = Vgui.bevel({ X = 0, Y = 0, W = 1, H = 1 }, bevel).left, colour = UiTheme.color(UiTheme.Palette.BevelLight) },
-		{ rect = Vgui.bevel({ X = 0, Y = 0, W = 1, H = 1 }, bevel).bottom, colour = UiTheme.color(UiTheme.Palette.MenuBevel) },
-		{ rect = Vgui.bevel({ X = 0, Y = 0, W = 1, H = 1 }, bevel).right, colour = UiTheme.color(UiTheme.Palette.MenuBevel) },
-	}
-	for index, spec in bevelEdges do
-		local line = Instance.new("Frame")
-		line.Name = "Bevel" .. index
-		line.Position = UDim2.fromScale(spec.rect.X, spec.rect.Y)
-		line.Size = UDim2.fromScale(spec.rect.W, spec.rect.H)
-		line.BackgroundColor3 = spec.colour
-		line.BorderSizePixel = 0
-		line.ZIndex = 2
-		line.Parent = background
-	end
+	local titleHeight = UiTheme.TitleBarHeight
 
 	--[=[
-		EVERYTHING SITS IN ONE COLUMN, 72 PIXELS FROM THE LEFT.
+		THE WINDOW IS CENTRED, AND IT IS NOT THE SCREEN.
 
-		The column is what makes the list read as one object. A title, rows and
-		a hint line all starting at the same X is the difference between a menu
-		and three things that happen to be on screen.
+		A VGUI window has a margin of world around it -- that is what makes it
+		a window laid over the game rather than a page that has replaced it.
 	]=]
-	-- The page: everything that is not the title or the corner mark hangs off
-	-- the same centred frame, so "centred" is one number rather than four.
-	local column = Instance.new("Frame")
-	column.Name = "Column"
-	column.AnchorPoint = Vector2.new(0.5, 0)
-	column.Size = UDim2.new(0, 640, 1, 0)
-	column.Position = UDim2.new(0.5, 0, 0, 0)
-	column.BackgroundTransparency = 1
-	column.ZIndex = 10
-	column.Parent = gui
+	local window = Instance.new("Frame")
+	window.Name = "Window"
+	window.AnchorPoint = Vector2.new(0.5, 0.5)
+	window.Position = UDim2.fromScale(0.5, 0.5)
+	window.Size = UDim2.fromOffset(MENU_WIDTH, MIN_HEIGHT)
+	window.BackgroundColor3 = SHEET
+	window.BackgroundTransparency = 0
+	window.BorderSizePixel = 0
+	window.ZIndex = 1
+	window.Parent = gui
 
-	--[=[
-		THE TITLE IS THE ONE THING THAT IS NOT IN THE COLUMN.
+	drawBevel(window)
 
-		In the reference the name is centred across the page and set much
-		larger than anything else; the map list starts below it, in columns of
-		its own. A left-aligned title over a left-aligned list reads as a
-		header for the list rather than as the name of the game.
-	]=]
+	-- The title bar: a lighter band with the window's name at the left and a
+	-- small square X at the right, exactly as the reference's console has.
+	local barRect = Vgui.titleBar(MENU_WIDTH, bevel, titleHeight, titleHeight - 4)
+	local bar = Instance.new("Frame")
+	bar.Name = "TitleBar"
+	bar.Position = UDim2.fromOffset(barRect.bar.X, barRect.bar.Y)
+	bar.Size = UDim2.new(1, -bevel * 2, 0, titleHeight)
+	bar.BackgroundColor3 = TITLE_BAR
+	bar.BorderSizePixel = 0
+	bar.ZIndex = 2
+	bar.Parent = window
+
 	local title = Instance.new("TextLabel")
 	title.Name = "Title"
-	title.Size = UDim2.new(1, 0, 0, 96)
-	title.Position = UDim2.fromOffset(0, UiTheme.TitleTop)
+	title.Position = UDim2.fromOffset(5, 0)
+	title.Size = UDim2.new(1, -30, 1, 0)
 	title.BackgroundTransparency = 1
-	title.Font = FONT
+	title.Font = FONT_BOLD
 	title.TextSize = UiTheme.TitleSize
-	title.TextColor3 = COLORS.text
-	title.TextXAlignment = Enum.TextXAlignment.Center
+	title.TextColor3 = TEXT
+	title.TextXAlignment = Enum.TextXAlignment.Left
+	title.TextYAlignment = Enum.TextYAlignment.Center
 	title.Text = "PARKOUR TEST PLACE"
-	title.ZIndex = 12
+	title.ZIndex = 3
+	title.Parent = bar
+
+	-- The close button is drawn, not wired: this menu IS the front door, so
+	-- there is nothing behind it to close to. It is there because a VGUI
+	-- window without one is a window that looks broken.
+	local close = Instance.new("Frame")
+	close.Name = "Close"
+	close.Position = UDim2.fromOffset(barRect.close.X, barRect.close.Y + 2)
+	close.Size = UDim2.fromOffset(barRect.close.W, titleHeight - 4)
+	close.BackgroundColor3 = UiTheme.color(PALETTE.MenuButton)
+	close.BorderSizePixel = 0
+	close.ZIndex = 3
+	close.Parent = bar
+
+	local cross = Instance.new("TextLabel")
+	cross.Name = "Cross"
+	cross.Size = UDim2.fromScale(1, 1)
+	cross.BackgroundTransparency = 1
+	cross.Font = FONT_BOLD
+	cross.TextSize = UiTheme.TitleSize - 2
+	cross.TextColor3 = BEVEL_DARK
+	cross.Text = "x"
+	cross.ZIndex = 4
+	cross.Parent = close
+
+	local rule = Instance.new("Frame")
+	rule.Name = "TitleRule"
+	rule.Position = UDim2.fromOffset(barRect.rule.X, barRect.rule.Y)
+	rule.Size = UDim2.new(1, -bevel * 2, 0, 1)
+	rule.BackgroundColor3 = BEVEL_DARK
+	rule.BorderSizePixel = 0
+	rule.ZIndex = 2
+	rule.Parent = window
+
 	--[=[
-		SCALE DOWN, DO NOT CLIP.
+		THE HEADER LINE: WHAT THE LIST IS A LIST OF.
 
-		The old name was one word and fitted anywhere. "PARKOUR TEST PLACE" is
-		seventeen characters, and at 72 pt it is already close to the width of
-		a 1280 px window -- on a narrower one, a fixed-size label clips the end
-		of its own name. TextScaled lets the label fit the line to its box, and
-		the constraint keeps the ceiling at the theme's size so a wide screen
-		still gets the large title from the reference.
+		"Server:" and the place's name, in the grammar a server browser uses.
+		It is one line and it names the thing -- a menu whose list is unnamed
+		is a menu that could be listing anything.
 	]=]
-	title.TextScaled = true
-	local limit = Instance.new("UITextSizeConstraint")
-	limit.Name = "TitleSizeLimit"
-	limit.MaxTextSize = UiTheme.TitleSize
-	limit.Parent = title
-	title.Parent = gui
+	local header = Instance.new("TextLabel")
+	header.Name = "Header"
+	header.Position = UDim2.fromOffset(10, HEADER_TOP)
+	header.Size = UDim2.new(1, -20, 0, HEADER_LINE)
+	header.BackgroundTransparency = 1
+	header.Font = FONT
+	header.TextSize = UiTheme.HeaderTextSize
+	header.TextColor3 = TEXT_DIM
+	header.TextXAlignment = Enum.TextXAlignment.Left
+	header.TextYAlignment = Enum.TextYAlignment.Center
+	header.Text = "Server:   PARKOUR TEST PLACE"
+	header.ZIndex = 3
+	header.Parent = window
 
-	--[=[
-		THE LIST IS CENTRED AND AS WIDE AS ITS COLUMNS.
+	local rule2 = Instance.new("Frame")
+	rule2.Name = "HeaderRule"
+	rule2.Position = UDim2.fromOffset(10, RULE_TOP)
+	rule2.Size = UDim2.new(1, -20, 0, 1)
+	rule2.BackgroundColor3 = TEXT_DIM
+	rule2.BackgroundTransparency = 0.65
+	rule2.BorderSizePixel = 0
+	rule2.ZIndex = 3
+	rule2.Parent = window
 
-		Cells are CELL_WIDTH wide and laid out by column, so the frame that
-		contains them has to be exactly COLUMNS * CELL_WIDTH or the second
-		column hangs outside the page. Anchored at 0.5 so it stays centred at
-		any resolution -- the reference has equal margins either side.
-	]=]
 	local list = Instance.new("Frame")
 	list.Name = "Maps"
-	list.AnchorPoint = Vector2.new(0.5, 0)
-	list.Size = UDim2.new(0, COLUMNS * CELL_WIDTH, 0, 0)
+	list.Position = UDim2.fromOffset(10, LIST_TOP)
+	list.Size = UDim2.new(1, -20, 0, 0)
 	list.AutomaticSize = Enum.AutomaticSize.Y
-	list.Position = UDim2.new(0.5, 0, 0, ROW_TOP)
 	list.BackgroundTransparency = 1
-	list.ZIndex = 11
-	list.Parent = gui
+	list.ZIndex = 3
+	list.Parent = window
 
 	--[=[
-		THE CORNER BLOCK, EXACTLY AS IN THE REFERENCE.
+		THE HINT LINE IS THE WINDOW'S FOOTER, AND THE STATUS LINE SITS IN IT.
 
-		A white square in the bottom-right, and the author mark under it. The
-		square is where a map's preview image goes -- it is deliberately empty
-		and white rather than a grey placeholder box, because an empty white
-		square is a space reserved for something, and a grey one looks like a
-		missing asset.
-	]=]
-	local image = Instance.new("Frame")
-	image.Name = "ImageSlot"
-	image.AnchorPoint = Vector2.new(1, 1)
-	image.Size = UDim2.fromOffset(UiTheme.ImageSize, UiTheme.ImageSize)
-	image.Position = UDim2.new(1, -UiTheme.ImageMargin, 1, -(UiTheme.ImageMargin + UiTheme.FooterSize + 12))
-	image.BackgroundColor3 = COLORS.text
-	image.BackgroundTransparency = 0
-	image.BorderSizePixel = 0
-	image.ZIndex = 11
-	image.Parent = gui
-
-	local footer = Instance.new("TextLabel")
-	footer.Name = "Footer"
-	footer.AnchorPoint = Vector2.new(1, 1)
-	footer.Size = UDim2.new(0, 400, 0, UiTheme.FooterSize + 8)
-	footer.Position = UDim2.new(1, -UiTheme.ImageMargin, 1, -UiTheme.ImageMargin)
-	footer.BackgroundTransparency = 1
-	footer.Font = FONT
-	footer.TextSize = UiTheme.FooterSize
-	footer.TextColor3 = COLORS.text
-	footer.TextXAlignment = Enum.TextXAlignment.Right
-	footer.Text = "2020mods"
-	footer.ZIndex = 12
-	footer.Parent = gui
-
-	--[=[
-		THE OLD MARKER IS GONE.
-
-		It was a translucent coloured bar that slid under the selected row. The
-		reference inverts the row instead, and a sliding bar is a second thing
-		to keep in position for no gain. `_select` paints the slabs now.
-	]=]
-
-	--[=[
-		STATUS AND HINT SIT UNDER THE LIST, CENTRED.
-
-		They were pinned to the bottom of a left-hand column, which only made
-		sense while the whole page was that column. With the list centred they
-		belong under it: the status line answers "what happened to my deploy"
-		and the hint answers "what do I press", and both are about the list.
+		"When the server is still starting" and "loading MAP01" and "what do I
+		press" are all one short line at the bottom of the window. The rejected
+		design had status at the top of the page and the keys in the middle,
+		which is two places to look for one sentence.
 	]=]
 	local status = Instance.new("TextLabel")
 	status.Name = "Status"
-	status.AnchorPoint = Vector2.new(0.5, 0)
-	status.Size = UDim2.new(0, 640, 0, 28)
-	status.Position = UDim2.new(0.5, 0, 0, ROW_TOP + 8)
+	status.AnchorPoint = Vector2.new(0, 1)
+	status.Position = UDim2.new(0, 10, 1, -(FOOTER_LINE + 16))
+	status.Size = UDim2.new(1, -20, 0, FOOTER_LINE)
 	status.BackgroundTransparency = 1
-	status.Font = FONT
-	status.TextSize = UiTheme.FooterSize - 4
-	status.TextColor3 = COLORS.text
-	status.TextXAlignment = Enum.TextXAlignment.Center
+	status.Font = MONO
+	status.TextSize = UiTheme.FooterSize
+	status.TextColor3 = UiTheme.color(PALETTE.HudOrange)
+	status.TextXAlignment = Enum.TextXAlignment.Left
+	status.TextYAlignment = Enum.TextYAlignment.Bottom
 	status.Text = ""
-	status.ZIndex = 12
-	status.Parent = gui
+	status.ZIndex = 3
+	status.Parent = window
 
 	local hint = Instance.new("TextLabel")
 	hint.Name = "Hint"
-	hint.AnchorPoint = Vector2.new(0.5, 0)
-	hint.Size = UDim2.new(0, 640, 0, 24)
-	hint.Position = UDim2.new(0.5, 0, 0, ROW_TOP + 40)
+	hint.AnchorPoint = Vector2.new(0, 1)
+	hint.Position = UDim2.new(0, 10, 1, -6)
+	hint.Size = UDim2.new(1, -20, 0, FOOTER_LINE)
 	hint.BackgroundTransparency = 1
-	hint.Font = FONT
-	hint.TextSize = 16
-	hint.TextColor3 = COLORS.text
-	hint.TextTransparency = 0.55
-	hint.TextXAlignment = Enum.TextXAlignment.Center
-	hint.Text = "ENTER  start      UP DOWN  select"
-	hint.ZIndex = 12
-	hint.Parent = gui
+	hint.Font = MONO
+	hint.TextSize = UiTheme.FooterSize
+	hint.TextColor3 = TEXT_DIM
+	hint.TextXAlignment = Enum.TextXAlignment.Left
+	hint.TextYAlignment = Enum.TextYAlignment.Bottom
+	hint.Text = "ENTER start   UP DOWN select   R restart"
+	hint.ZIndex = 3
+	hint.Parent = window
 
 	local self = (setmetatable({
 		_gui = gui,
+		_window = window,
 		_list = list,
 		_status = status,
+		_hint = hint,
 		_rows = {},
+		_slabs = {},
+		_buttons = {},
 		_selected = 1,
 		_mapIds = {},
 		_onDeploy = nil,
@@ -609,13 +625,6 @@ function MainMenu.new(): MainMenu
 		Terrain, so `MapDefs.refresh()` found no folders and the menu drew
 		"no maps" -- once, and then never again. The rows were built before
 		the maps existed and nothing rebuilt them.
-
-		So the list listens to Workspace. Any folder or model arriving, or
-		leaving, or being renamed, redraws it. The guard is deliberately
-		blunt: `MapDefs.refresh` is one GetChildren and a part lookup per
-		map, and a rebuild is a handful of Frames, so being wrong about which
-		change matters costs microseconds and being wrong the other way costs
-		the player their entire menu.
 
 		DEBOUNCED BY A TASK, not by a timer: a map folder arriving brings its
 		parts with it, so one replication step fires DescendantAdded a dozen

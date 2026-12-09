@@ -973,18 +973,24 @@ check(
 			"the HUD takes its colours from UiTheme, not from literals");
 
 		//[=[
-		// THE HUD IS BOXES, NOT NUMBERS ON THE WORLD.
+		// THE HUD IS TYPE ON THE WORLD, AND THAT IS DELIBERATE.
 		//
-		// The play-test screenshot that caused the redesign is the argument:
-		// white type at 46 px over a bright sky, with nothing behind it. The
-		// fix is a fill plus a one-pixel edge, and this checks that both are
-		// still there -- a fill with no edge disappears against a dark wall,
-		// an edge with no fill is a hollow box that reads as a bug.
+		// An earlier pass wrapped every readout in a fill with a one-pixel
+		// edge. That was wrong, and the screenshots say so: CS 1.6 draws its
+		// HUD additively straight onto the scene, and the BOXES in its
+		// interface belong to windows (the scoreboard, the console), not to
+		// health and ammo.
+		//
+		// What makes type readable over a bright sky is not a fill, it is a
+		// hard shadow, so the RULE this check enforces is the rule that
+		// actually holds: every HUD number is at the HUD's ochre and carries a
+		// stroke behind it. A number with neither is the unreadable version
+		// this whole redesign exists to prevent.
 		//]=]
-		check(/BackgroundColor3 = PANEL/.test(hud) && /Palette\.HudPanelAlpha/.test(hud),
-			"the HUD labels sit on a fill, not on the world");
-		check(/BackgroundColor3 = EDGE/.test(hud) && /Palette\.EdgeAlpha/.test(hud),
-			"and the fill has a one-pixel edge");
+		check(/Palette\.HudOrange/.test(hud), "the HUD's numbers are the GoldSrc ochre");
+		check(/Instance\.new\("UIStroke"\)/.test(hud) && /ApplyStrokeMode/.test(hud),
+			"and every one of them has a shadow, which is what makes type read on the world",
+			"a fill was the first answer and it is not the reference's");
 		check(/Vgui\.corners\(/.test(hud), "and is placed from the shared corner arithmetic");
 		check(/Vgui\.crosshair\(/.test(hud),
 			"the crosshair is drawn, because the cursor is hidden and nothing else draws one");
@@ -999,11 +1005,27 @@ check(
 	// one that survives both designs: there is no artwork behind the list,
 	// because artwork behind a list is something to read past.
 	//]=]
+	//[=[
+	// AND IT IS NOW A WINDOW, SO THE CHECK NAMES THE WINDOW.
+	//
+	// The menu used to be a full-bleed page painted with the sheet colour, so
+	// the invariant was "the page is MenuSheet". It is a small window with a
+	// title bar and a close button now -- the reference's shape -- and the
+	// thing that must stay true is that it is built from the theme's window
+	// entries and its arithmetic, not that it covers the screen.
+	//]=]
 	const themeSource = fs.readFileSync(path.join(SRC, "shared", "config", "UiTheme.luau"), "utf8");
-	check(/background\s*=\s*UiTheme\.color\(UiTheme\.Palette\.MenuSheet\)/.test(menuCode)
+	check(/window\.BackgroundColor3 = SHEET/.test(menuCode) && /SHEET = UiTheme\.color\(PALETTE\.MenuSheet\)/.test(menuCode)
 		&& /MenuSheet = \{ \d+, \d+, \d+ \}/.test(themeSource),
-		"the menu background is the theme's VGUI sheet",
-		"one palette entry, so the menu and the Escape page are the same grey");
+		"the menu is a window on the theme's VGUI body",
+		"one palette entry, so the menu and the Escape page are the same olive");
+	check(/MenuTitleBar/.test(menuCode) && /Vgui\.titleBar\(/.test(menuCode),
+		"with the reference's title bar, drawn from the shared arithmetic");
+	check(/Vgui\.windowHeight\(/.test(menuCode),
+		"and a height computed from its rows, not a fixed fraction of the screen");
+	check(/local MENU_WIDTH = \d+/.test(menuCode) && parseInt((menuCode.match(/local MENU_WIDTH = (\d+)/) || [])[1], 10) < 420,
+		"and a small fixed width, because a window is a fixed-size object",
+		"the rejected sheet was 86 percent of the window");
 	check(!/paintBackground|Skyline|Silhouettes/.test(menuCode),
 		"the procedural artwork is gone with it");
 	// The name on the front door. It is a product decision, and a stray edit to
@@ -2313,7 +2335,9 @@ check(
 	const menu = fs.readFileSync(path.join(clientRoot, "ui", "GameMenu.luau"), "utf8");
 	check(/UiTheme\.color\(UiTheme\.Palette\.MenuSheet\)/.test(menu), "the menu sheet is the theme's VGUI grey");
 	check(/UiTheme\.color\(UiTheme\.Palette\.Ink\)/.test(menu), "and its text is the theme's ink");
-	check(/UiTheme\.Palette\.MenuButton/.test(menu), "and its buttons come from the theme's button pair");
+	check(/Palette\.MenuInk/.test(menu) && /Palette\.InkBright/.test(menu),
+		"and its items are the theme's ochre, going white when hovered",
+		"the reference's menu items are bare type, not plaques: a slab behind every item is what made the rejected page look like a form");
 	check(/require\(Shared:WaitForChild\("config"\):WaitForChild\("Vgui"\)\)/.test(menu),
 		"the panel is laid out with the shared VGUI arithmetic");
 	check(!/Color3\.fromRGB\(\s*(?:2[0-9]{2}|1[0-9]{2})\s*,/.test(menu), "with no colour literals of its own",
