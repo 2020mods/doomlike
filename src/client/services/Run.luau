@@ -389,6 +389,12 @@ function Run.Debug(_self: any, _manager: any): { [string]: any }
 end
 
 --- The live run, for the dump.
+--- The map this client is running, or "" before a deploy. The game menu's map
+--- tab reads it -- the client already knows, because the menu asked for it.
+function Run.mapId(): string
+	return mapId
+end
+
 function Run.runState(): any
 	return state
 end

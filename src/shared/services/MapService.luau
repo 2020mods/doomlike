@@ -39,6 +39,7 @@
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
 
 local MapService = {
 	Name = "MapService",
@@ -392,7 +393,26 @@ function MapService.Init(_self: any, manager: any)
 	defs = manager:get("MapDefs")
 end
 
+--[=[
+	A SHARED MODULE WITH A SERVER-ONLY LIFECYCLE -- AND IT SAYS SO.
+
+	`MapService` lives in `ReplicatedStorage` because the client needs to
+	`require` it, not because it is a client service. `Start` publishes the
+	remotes and holds every player, which is the server's job and nobody
+	else's.
+
+	The guard is the lesson from the manifest: a client that loaded this
+	module as a service would enter `Start`, destroy the replicated remotes and
+	recreate them with no handler -- and since the client's copies are what
+	`InvokeServer` resolves through, the deploy would fail with a round-trip
+	error in a place where the code looks correct. A shared module cannot stop
+	itself from being registered; it can refuse to do the server's work.
+]=]
 function MapService.Start(_self: any, _manager: any)
+	if not RunService:IsServer() then
+		return
+	end
+
 	local existing = ReplicatedStorage:FindFirstChild("GodlikeLoadMap")
 	if existing then
 		existing:Destroy()

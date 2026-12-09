@@ -1987,6 +1987,31 @@ check(
 }
 
 //[=[
+// THE SERVER'S SERVICES ARE NOT ON THE CLIENT MANIFEST.
+//
+// `MapService` is a shared module -- `ReplicatedStorage.Shared.services` -- and
+// that made it LOOK registerable on both sides. It was, once, for one line: the
+// map tab reading `mapOf`. Running `Start` on a client then destroys the
+// replicated `GodlikeLoadMap` / `GodlikeRestartMap` / `GodlikeRestartAt` and
+// recreates them without a handler, so every deploy and every respawn stops
+// working, silently, on that client only.
+//
+// The guard is also checked: a shared module cannot stop itself from being
+// registered, so `MapService.Start` must refuse to run anywhere but the server.
+//]=]
+{
+	const manifest = fs.readFileSync(path.join(clientRoot, "init.client.luau"), "utf8");
+	const code = manifest.split("\n").filter((line) => !/^\s*--/.test(line)).join("\n");
+	for (const name of ["MapService", "RunRecord", "Roster", "SettingsServer", "PlaytimeService", "PhysicsService"]) {
+		const registered = new RegExp('add\\(Shared:WaitForChild\\("services"\\), "' + name + '"\\)').test(code);
+		check(!registered, name + " is a server service and is not on the client manifest");
+	}
+	const mapService = fs.readFileSync(path.join(SRC, "shared", "services", "MapService.luau"), "utf8");
+	check(/if not RunService:IsServer\(\) then\s*\n\s*return\s*\n\s*end/.test(mapService),
+		"MapService.Start refuses to run anywhere but the server");
+}
+
+//[=[
 // EVERY MODULE A SERVICE BUILDS BY NAME IS IN THE MANIFEST.
 //
 // `manager:get("WeaponPanel")` throws at Start if the manifest never loaded

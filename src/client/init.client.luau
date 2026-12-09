@@ -161,19 +161,19 @@ add(Shared:WaitForChild("config"), "ScaleConfig")
 add(Shared:WaitForChild("util"), "MathUtil")
 
 --[=[
-	THE SERVICES THE CLIENT TALKS TO BY NAME.
+	`MapService` IS NOT ON THIS MANIFEST, AND MUST NOT COME BACK.
 
-	`MapService` is registered on both sides: the server owns the teleport, and
-	the client reads `mapOf` to answer "which map am I on" for the menu's map
-	tab. It is the same module in both manifests, which is how the place has
-	always shared code -- one copy in ReplicatedStorage, required on the side
-	that needs it.
+	It was added here for one line -- the game menu's map tab reading `mapOf`
+	to answer "which map am I on". It is the SERVER's service, and running
+	`Start` on a client does real damage: it destroys the replicated
+	`GodlikeLoadMap`, `GodlikeRestartMap` and `GodlikeRestartAt` and recreates
+	them without an `OnServerInvoke`, so every deploy and every respawn stops
+	working -- on the client's own copy, silently. It also calls `holdPlayer`,
+	which is server-only, for every player.
 
-	Registering it here rather than declaring a dependency the manager cannot
-	satisfy: a client module that lists `MapService` needs the manifest to have
-	it, and the structural check reads that off the manifest.
+	The map tab does not need it: the client already knows its own map, because
+	the menu asked for it and `Run` recorded it. The tab reads that instead.
 ]=]
-add(Shared:WaitForChild("services"), "MapService")
 
 -- The settings model. Shared, because the values are validated the same way
 -- whoever reads them, and loadable without a place so the rules can be tested

@@ -39,14 +39,13 @@ local UserInputService = game:GetService("UserInputService")
 
 local GameMenuService = {
 	Name = "GameMenuService",
-	Dependencies = { "GameMode", "GameMenu", "SettingsService", "MapService", "Run", "Speed", "MenuService" },
+	Dependencies = { "GameMode", "GameMenu", "SettingsService", "Run", "Speed", "MenuService" },
 }
 
 local menu: any = nil
 local settings: any = nil
 local gameMode: any = nil
 local settingsService: any = nil
-local mapService: any = nil
 local run: any = nil
 local speed: any = nil
 --- Resolved in Init; leave-to-menu is one call to it, and it is declared.
@@ -69,7 +68,7 @@ local function open()
 	if not gameMode.isPlaying(Players.LocalPlayer) then
 		return
 	end
-	menu:RefreshMap(speed and speed.currentMap and speed.currentMap() or nil)
+	menu:RefreshMap(run and run.mapId and run.mapId() or nil)
 	menu:Show()
 end
 
@@ -110,7 +109,6 @@ end
 function GameMenuService.Init(_self: any, manager: any)
 	gameMode = manager:get("GameMode")
 	settingsService = manager:get("SettingsService")
-	mapService = manager:get("MapService")
 	run = manager:get("Run")
 	speed = manager:get("Speed")
 	GameMenuService.menuService = manager:get("MenuService")
