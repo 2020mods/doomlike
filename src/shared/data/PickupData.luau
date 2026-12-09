@@ -289,6 +289,16 @@ local PickupData = {
 	KeysResetOnLevelExit = true,
 }
 
+-- Declared ABOVE its first reader. It used to sit below `isRefused`, where the
+-- name resolved to a nil global and every Ammo pickup raised "attempt to index
+-- nil" -- a branch no test happened to walk.
+local BASE_MAX_AMMO: { [string]: number } = {
+	Bullets = 200,
+	Shells = 50,
+	Rockets = 50,
+	Cells = 300,
+}
+
 --[=[
 	Whether the pickup is refused outright given the current stat values.
 	`currentAmmo` is only consulted for Ammo pickups.
@@ -336,13 +346,6 @@ export type PlayerStats = {
 export type ApplyResult = {
 	Changed: boolean,
 	Stats: PlayerStats,
-}
-
-local BASE_MAX_AMMO: { [string]: number } = {
-	Bullets = 200,
-	Shells = 50,
-	Rockets = 50,
-	Cells = 300,
 }
 
 local function maxAmmoFor(stats: PlayerStats, ammoType: string): number

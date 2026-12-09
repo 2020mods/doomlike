@@ -305,6 +305,20 @@ function WeaponPanel.new(): WeaponPanel
 	slotList.ZIndex = 5
 	slotList.Parent = slotWindow
 
+	--[=[
+		THE ROW TABLE IS DECLARED BEFORE THE OBJECT THAT HOLDS IT.
+
+		`_rows = slotRows` used to sit above `local slotRows`. A local does not
+		exist before its own statement, so the name resolved to a GLOBAL of the
+		same spelling -- nil -- and the panel was built with `_rows = nil`. It
+		parsed, it constructed, and the first `SetWeapon` died in `_paint` on
+		"attempt to iterate over a nil value", which took `Loadout.Start` with
+		it: no digits, no click, no viewmodel.
+
+		Keyed by slot NUMBER, because that is what `_paint` compares against.
+	]=]
+	local slotRows: { [number]: { slab: Frame, text: TextLabel } } = {}
+
 	local self = (setmetatable({
 		_gui = gui,
 		_frame = frame,
@@ -322,7 +336,6 @@ function WeaponPanel.new(): WeaponPanel
 	-- One row per weapon, built once. The gold fill is a slab under the text,
 	-- the same pair the map list uses, so "this one is held" means the same
 	-- thing on both screens.
-	local slotRows: { [string]: { slab: Frame, text: TextLabel } } = {}
 	local rowHeight = UiTheme.RowHeight
 	for index, slot in WeaponSlots.SLOTS do
 		local row = Instance.new("Frame")

@@ -123,8 +123,6 @@ GameMenu.__index = GameMenu
 local FONT = UiTheme.font(UiTheme.Font)
 local TEXT = UiTheme.color(UiTheme.Palette.Ink)
 local ORANGE = UiTheme.color(UiTheme.Palette.HudOrange)
-local SLAB = UiTheme.color(UiTheme.Palette.Slab)
-local SLAB_INK = UiTheme.color(UiTheme.Palette.SlabInk)
 
 local SHEET = UiTheme.color(UiTheme.Palette.MenuSheet)
 local TITLE_BAR = UiTheme.color(UiTheme.Palette.MenuTitleBar)

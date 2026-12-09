@@ -20,6 +20,7 @@
 
 import fs from "node:fs";
 import path from "node:path";
+import { analyze, describeUndeclared } from "./luau_scope.mjs";
 
 const ROOT = process.cwd();
 const PROJECT = path.join(ROOT, "default.project.json");
@@ -2591,6 +2592,47 @@ check(
 		"no Cyrillic anywhere in the repository",
 		`found ${offenders.length} line(s), first: ${offenders.slice(0, 8).join(", ")} -- ` +
 			"the product and the code are English only");
+}
+
+/*
+	EVERY NAME A FILE READS IS A LOCAL IN SCOPE OR A KNOWN GLOBAL.
+
+	`ui/WeaponPanel.luau` built its object with `_rows = slotRows` seven lines
+	ABOVE `local slotRows = {}`. A local does not exist before its own
+	statement, so that read a nil global: the panel constructed, and the first
+	`SetWeapon` died on "attempt to iterate over a nil value", which stopped
+	`Loadout.Start` before it bound a single key. `data/PickupData.luau` had the
+	same shape in a branch no test walked.
+
+	Neither is a syntax error, so `compile_all.mjs` passed both, and no regex
+	above can see them: the question is "is this name declared HERE", and that
+	needs scopes. `tests/luau_scope.mjs` answers it.
+
+	A file this project wrote has no reason to read or write a global of its
+	own, so the rule has no exceptions: a new ENGINE global is one line in
+	KNOWN_GLOBALS there.
+
+	Verified by mutation: putting `local slotRows` back below its use fails
+	this by file, name and both line numbers.
+*/
+{
+	let analysed = 0;
+	for (const file of walk(SRC)) {
+		if (!file.endsWith(".luau")) continue;
+		const rel = path.relative(ROOT, file);
+		let problem = "";
+		try {
+			const report = analyze(fs.readFileSync(file, "utf8"));
+			problem = report.undeclared.slice(0, 4).map(describeUndeclared).join("; ");
+		} catch (err) {
+			problem =
+				`tests/luau_scope.mjs could not read this file (${err.message}). ` +
+				"If the file is valid Luau, the scope reader is missing a construct: fix it there";
+		}
+		analysed += 1;
+		check(problem === "", `${rel} reads no undeclared name`, problem);
+	}
+	check(analysed >= 60, `the scope check read ${analysed} files`, "it must cover all of src/");
 }
 
 const total = checksRun;
