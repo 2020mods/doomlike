@@ -50,6 +50,7 @@ local UserInputService = game:GetService("UserInputService")
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local UiRegistry = require(Shared:WaitForChild("core"):WaitForChild("UiRegistry"))
 local UiTheme = require(Shared:WaitForChild("config"):WaitForChild("UiTheme"))
+local Vgui = require(Shared:WaitForChild("config"):WaitForChild("Vgui"))
 
 export type Leaderboard = {
 	SetVisible: (self: Leaderboard, visible: boolean) -> (),
@@ -216,28 +217,31 @@ function LeaderboardPanel.new(isBlocked: (() -> boolean)?, ownRun: (() -> { [str
 	sheet.Name = "Sheet"
 	sheet.AnchorPoint = Vector2.new(0.5, 0.5)
 	sheet.Position = UDim2.fromScale(0.5, 0.5)
-	sheet.Size = UDim2.fromScale(UiTheme.MenuWidthFraction + 0.18, UiTheme.MenuHeightFraction - 0.06)
+	-- A fixed size on the design screen, like every window: the canvas
+	-- scales it with its type. As a fraction of the window it grew with the
+	-- monitor while its 12 px rows did not.
+	sheet.Size = UDim2.fromOffset(UiTheme.RosterWidth, UiTheme.RosterHeight)
 	sheet.BackgroundColor3 = SHEET
 	sheet.BackgroundTransparency = 0.4
 	sheet.BorderSizePixel = 0
-	sheet.Parent = gui
+	sheet.Parent = UiRegistry.canvas(gui)
 
 	-- The edge: one pixel of light on the top and left and one of dark on the
 	-- bottom and right. In the screenshot the frame is a single light line,
 	-- which is what the light half of this pair reads as against the world.
-	local bevelWidth = UiTheme.BevelWidth
+	local edges = Vgui.edges(UiTheme.BevelWidth)
 	for _, spec in
 		{
-			{ name = "BevelTop", pos = UDim2.fromScale(0, 0), size = UDim2.new(1, 0, 0, bevelWidth), colour = BEVEL_LIGHT },
-			{ name = "BevelLeft", pos = UDim2.fromScale(0, 0), size = UDim2.new(0, bevelWidth, 1, 0), colour = BEVEL_LIGHT },
-			{ name = "BevelBottom", pos = UDim2.fromScale(0, 1), size = UDim2.new(1, 0, 0, bevelWidth), colour = BEVEL_DARK },
-			{ name = "BevelRight", pos = UDim2.fromScale(1, 0), size = UDim2.new(0, bevelWidth, 1, 0), colour = BEVEL_DARK },
+			{ name = "BevelTop", edge = edges.top, colour = BEVEL_LIGHT },
+			{ name = "BevelLeft", edge = edges.left, colour = BEVEL_LIGHT },
+			{ name = "BevelBottom", edge = edges.bottom, colour = BEVEL_DARK },
+			{ name = "BevelRight", edge = edges.right, colour = BEVEL_DARK },
 		}
 	do
 		local line = Instance.new("Frame")
 		line.Name = spec.name
-		line.Position = spec.pos
-		line.Size = spec.size
+		line.Position = spec.edge.Position
+		line.Size = spec.edge.Size
 		line.BackgroundColor3 = spec.colour
 		line.BorderSizePixel = 0
 		line.Parent = sheet

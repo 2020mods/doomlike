@@ -133,8 +133,12 @@ export type Theme = {
 
 	-- A window's own size as a fraction of the screen, and its floor.
 	PanelWidth: number,
-	MenuWidthFraction: number,
-	MenuHeightFraction: number,
+	BaseWidth: number,
+	BaseHeight: number,
+	MenuWidth: number,
+	MenuHeight: number,
+	RosterWidth: number,
+	RosterHeight: number,
 	FooterSize: number,
 	FooterMargin: number,
 
@@ -248,8 +252,26 @@ local Theme: Theme = {
 	TabTextSize = 12,
 
 	PanelWidth = 360,
-	MenuWidthFraction = 0.54,
-	MenuHeightFraction = 0.70,
+
+	--[=[
+		THE DESIGN SCREEN.
+
+		Every size in this table is in pixels of a 640 x 480 screen, the base
+		GoldSrc draws its HUD on. `UiRegistry.canvas` multiplies all of it by
+		one factor so that the base screen fills the window; nothing here is
+		a pixel of the player's monitor.
+
+		The windows have fixed sizes on that screen for the same reason. They
+		were fractions of the window, which kept the frame in proportion and
+		left the type inside it at its pixel size: a full window of settings
+		on one monitor and a clipped one on another.
+	]=]
+	BaseWidth = 640,
+	BaseHeight = 480,
+	MenuWidth = 480,
+	MenuHeight = 336,
+	RosterWidth = 520,
+	RosterHeight = 308,
 	FooterSize = 10,
 	FooterMargin = 8,
 

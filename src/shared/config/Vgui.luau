@@ -164,6 +164,123 @@ function Vgui.hudBox(contentWidth: number, contentHeight: number, padding: numbe
 end
 
 --[=[
+	THE FOUR BEVEL EDGES OF A WINDOW OF ANY SIZE, AS THE ENGINE TAKES THEM.
+
+	`bevel` above answers in the units of the panel it is given. Three
+	windows gave it a 1 x 1 panel and a 1 px bevel and used the answer as
+	`Scale`: a top edge "1 wide and 1 tall" is the whole window, and the
+	other three came out with a width or height of zero. So each of those
+	windows was one opaque rectangle in the bevel's light grey, drawn over
+	its own sheet colour -- measurable in a screenshot, (140, 140, 132)
+	where the palette says (62, 70, 55) -- and had no edges at all.
+
+	An edge is a fraction of the window along its length and pixels across
+	its thickness, which is a `UDim2` with both parts. These four are that:
+	a ring exactly `bevel` thick, light edges meeting at the top left, dark
+	ones at the bottom right, no pixel covered twice and none left out.
+]=]
+---@param bevel number
+---@return {
+---	top: { Position: UDim2, Size: UDim2 },
+---	left: { Position: UDim2, Size: UDim2 },
+---	bottom: { Position: UDim2, Size: UDim2 },
+---	right: { Position: UDim2, Size: UDim2 },
+--- }
+function Vgui.edges(bevel: number)
+	return {
+		top = {
+			Position = UDim2.new(0, 0, 0, 0),
+			Size = UDim2.new(1, 0, 0, bevel),
+		},
+		left = {
+			Position = UDim2.new(0, 0, 0, bevel),
+			Size = UDim2.new(0, bevel, 1, -bevel),
+		},
+		bottom = {
+			Position = UDim2.new(0, bevel, 1, -bevel),
+			Size = UDim2.new(1, -bevel, 0, bevel),
+		},
+		right = {
+			Position = UDim2.new(1, -bevel, 0, bevel),
+			Size = UDim2.new(0, bevel, 1, -bevel * 2),
+		},
+	}
+end
+
+--[=[
+	ONE NUMBER TURNS THE DESIGN SIZE INTO THE SCREEN SIZE.
+
+	Every size in this project is written for a 640 x 480 screen, which is
+	the base GoldSrc's own HUD is drawn on. A window of any other size shows
+	the same layout multiplied by one factor: the largest that still fits
+	the whole base screen inside the window. A wide window therefore gains
+	room at the sides and a tall one gains room at the bottom, and neither
+	stretches a glyph.
+
+	A window that has no size yet (the engine reports 1 x 1 before the first
+	frame) gets the floor instead of a factor near zero.
+]=]
+--- The smallest factor `scale` returns.
+Vgui.MIN_SCALE = 0.25
+
+---@param viewportWidth number
+---@param viewportHeight number
+---@param baseWidth number
+---@param baseHeight number
+---@return number
+function Vgui.scale(viewportWidth: number, viewportHeight: number, baseWidth: number, baseHeight: number): number
+	local factor = math.min(viewportWidth / baseWidth, viewportHeight / baseHeight)
+	if factor ~= factor then
+		return 1
+	end
+	return math.max(factor, Vgui.MIN_SCALE)
+end
+
+--[=[
+	WHERE AN ANCHORED BOX LANDS ON A CANVAS OF A GIVEN SIZE.
+
+	The same arithmetic the engine applies to `AnchorPoint`, `Position` and
+	`Size`: the anchor is a fraction of the canvas, the offset is added to
+	it, and the box hangs from that point by the same fraction of its own
+	size. It exists so that "do two HUD boxes overlap on a 4:3 screen" is a
+	question a test can ask without a screen.
+]=]
+---@param anchorX number
+---@param anchorY number
+---@param offsetX number
+---@param offsetY number
+---@param width number
+---@param height number
+---@param canvasWidth number
+---@param canvasHeight number
+---@return Rect
+function Vgui.anchored(
+	anchorX: number,
+	anchorY: number,
+	offsetX: number,
+	offsetY: number,
+	width: number,
+	height: number,
+	canvasWidth: number,
+	canvasHeight: number
+): Rect
+	return rect(
+		anchorX * canvasWidth + offsetX - anchorX * width,
+		anchorY * canvasHeight + offsetY - anchorY * height,
+		width,
+		height
+	)
+end
+
+--- Whether two rectangles share any area. Touching edges do not count.
+---@param a Rect
+---@param b Rect
+---@return boolean
+function Vgui.overlaps(a: Rect, b: Rect): boolean
+	return a.X < b.X + b.W and b.X < a.X + a.W and a.Y < b.Y + b.H and b.Y < a.Y + a.H
+end
+
+--[=[
 	WHERE THE FOUR HUD CORNERS ARE.
 
 	CS 1.6 puts health and armour bottom-left, ammo bottom-right, and nothing

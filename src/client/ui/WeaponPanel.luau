@@ -35,6 +35,7 @@
 local Shared = game:GetService("ReplicatedStorage"):WaitForChild("Shared")
 local UiRegistry = require(Shared:WaitForChild("core"):WaitForChild("UiRegistry"))
 local UiTheme = require(Shared:WaitForChild("config"):WaitForChild("UiTheme"))
+local HudLayout = require(Shared:WaitForChild("config"):WaitForChild("HudLayout"))
 local Vgui = require(Shared:WaitForChild("config"):WaitForChild("Vgui"))
 local WeaponSlots = require(Shared:WaitForChild("config"):WaitForChild("WeaponSlots"))
 
@@ -191,6 +192,8 @@ function WeaponPanel.new(): WeaponPanel
 	gui.ResetOnSpawn = false
 	gui.Enabled = false
 
+	local canvas = UiRegistry.canvas(gui)
+
 	--[=[
 		THE SPRITE BOX IS 160 x 120 UNITS, ANCHORED BOTTOM-CENTRE, AND A
 		`Frame`'s Position IS ITS TOP-LEFT CORNER.
@@ -206,7 +209,7 @@ function WeaponPanel.new(): WeaponPanel
 	frame.Position = UDim2.new(0.5, 0, 1, 0)
 	frame.Size = UDim2.fromOffset(160 * UNIT, 120 * UNIT)
 	frame.BackgroundTransparency = 1
-	frame.Parent = gui
+	frame.Parent = canvas
 
 	local inner = Instance.new("Frame")
 	inner.Name = "Sprite"
@@ -244,29 +247,29 @@ function WeaponPanel.new(): WeaponPanel
 	]=]
 	local slotWindow = Instance.new("Frame")
 	slotWindow.Name = "WeaponWindow"
-	slotWindow.AnchorPoint = Vector2.new(1, 1)
-	slotWindow.Position = UDim2.new(1, -UiTheme.HudMargin, 1, -(UiTheme.HudMargin + 14))
-	slotWindow.Size = UDim2.fromOffset(124, 0)
-	slotWindow.AutomaticSize = Enum.AutomaticSize.Y
+	-- Its place is above the jump readout, and both come from the one table
+	-- that can see them: the window used to sit 14 px above the margin with
+	-- the readout drawn over its last row.
+	HudLayout.place(slotWindow, HudLayout.Blocks.Weapons)
 	slotWindow.BackgroundColor3 = UiTheme.color(UiTheme.Palette.MenuSheet)
 	slotWindow.BackgroundTransparency = 0.25
 	slotWindow.BorderSizePixel = 0
 	slotWindow.ZIndex = 4
-	slotWindow.Parent = gui
+	slotWindow.Parent = canvas
 
-	local slotBevel = Vgui.bevel({ X = 0, Y = 0, W = 1, H = 1 }, UiTheme.BevelWidth)
+	local slotBevel = Vgui.edges(UiTheme.BevelWidth)
 	for _, spec in
 		{
-			{ name = "BevelTop", rect = slotBevel.top, colour = UiTheme.color(UiTheme.Palette.BevelLight) },
-			{ name = "BevelLeft", rect = slotBevel.left, colour = UiTheme.color(UiTheme.Palette.BevelLight) },
-			{ name = "BevelBottom", rect = slotBevel.bottom, colour = UiTheme.color(UiTheme.Palette.BevelDark) },
-			{ name = "BevelRight", rect = slotBevel.right, colour = UiTheme.color(UiTheme.Palette.BevelDark) },
+			{ name = "BevelTop", edge = slotBevel.top, colour = UiTheme.color(UiTheme.Palette.BevelLight) },
+			{ name = "BevelLeft", edge = slotBevel.left, colour = UiTheme.color(UiTheme.Palette.BevelLight) },
+			{ name = "BevelBottom", edge = slotBevel.bottom, colour = UiTheme.color(UiTheme.Palette.BevelDark) },
+			{ name = "BevelRight", edge = slotBevel.right, colour = UiTheme.color(UiTheme.Palette.BevelDark) },
 		}
 	do
 		local line = Instance.new("Frame")
 		line.Name = spec.name
-		line.Position = UDim2.fromScale(spec.rect.X, spec.rect.Y)
-		line.Size = UDim2.fromScale(spec.rect.W, spec.rect.H)
+		line.Position = spec.edge.Position
+		line.Size = spec.edge.Size
 		line.BackgroundColor3 = spec.colour
 		line.BorderSizePixel = 0
 		line.ZIndex = 5
@@ -299,8 +302,7 @@ function WeaponPanel.new(): WeaponPanel
 	local slotList = Instance.new("Frame")
 	slotList.Name = "Items"
 	slotList.Position = UDim2.new(0, 0, 0, UiTheme.BevelWidth + UiTheme.TitleBarHeight + 2)
-	slotList.Size = UDim2.new(1, 0, 0, 0)
-	slotList.AutomaticSize = Enum.AutomaticSize.Y
+	slotList.Size = UDim2.new(1, 0, 0, #WeaponSlots.SLOTS * UiTheme.RowHeight + 4)
 	slotList.BackgroundTransparency = 1
 	slotList.ZIndex = 5
 	slotList.Parent = slotWindow
@@ -372,11 +374,6 @@ function WeaponPanel.new(): WeaponPanel
 
 		slotRows[slot.Number] = { slab = slab, text = text }
 	end
-	slotList.Size = UDim2.new(1, 0, 0, #WeaponSlots.SLOTS * rowHeight + 4)
-	slotWindow.Size = UDim2.fromOffset(
-		124,
-		UiTheme.BevelWidth * 2 + UiTheme.TitleBarHeight + 2 + #WeaponSlots.SLOTS * rowHeight + 6
-	)
 
 	gui.Parent = playerGui
 	return self

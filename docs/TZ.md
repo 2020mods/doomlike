@@ -89,7 +89,8 @@ CS 1.6 physics is not a "setting", it is the product. If acceleration is not 5, 
 | Structure | `tests/check_project_structure.mjs` | the Rojo tree, absence of forbidden dependencies |
 | Names | `tests/luau_scope.mjs`, called by both gates | every name a file reads is a local in scope or a known global; every `Module.member` the source names exists in that module |
 | Engine names | `tests/roblox_api.json`, read by both gates | every `Enum` item, every class given to `Instance.new` / `IsA`, every `GetService` name the source spells out exists in Roblox. The list is cut from the API dump Roblox publishes (`node tests/tools/snapshot_roblox_api.mjs`), not typed by hand |
-| Client boot | `ClientBoot` in `tests/run_luau_tests.mjs` | `src/client/init.client.luau` runs unmodified against instances that know their Roblox class: every `require`, every `Init` and `Start`, with no module failure; then every widget is built and takes its first calls. It does **not** fire any event (no key, no frame, no character, no remote answer) and draws nothing |
+| Client boot | `ClientBoot` in `tests/run_luau_tests.mjs` | `src/client/init.client.luau` runs unmodified against instances that know their Roblox class: every `require`, every `Init` and `Start`, with no module failure; then every widget is built and takes its first calls. A property write reaches the listeners of that property and `Destroy` reaches `Destroying`; no other event fires by itself (no key, no frame, no character, no remote answer) |
+| Screen layout | step 4 of `ClientBoot`; suites `HudLayout`, `Vgui` | the built GUIs are laid out by a **model** of Roblox's layout rules (`UDim2`, `AnchorPoint`, `UIScale`, `UIPadding`, the top-bar inset) at eight window sizes from 640x480 to 3440x1440 and 720x1280: every object is inside the window and inside its HUD box, no two boxes of the game screen share a pixel, none is under the top-bar buttons, HUD-face text fits its box, a bevel edge is one bevel thick, every canvas carries the factor the window needs. It is arithmetic, not a renderer: lists (`UIListLayout`), automatic sizes and proportional type are skipped, and nothing is drawn |
 | Studio | by hand | what cannot be checked offline (see 2.4) |
 
 **Rule:** every step of work ends with green `node tests/run_luau_tests.mjs` and `node tests/check_project_structure.mjs`, a formatted `stylua src/` and a commit. The report on the step says separately what is **checked offline** and what **requires Studio**.
@@ -1284,6 +1285,40 @@ Where each element went, by the reference's own layout table (base 640x480):
 | weapon list | bottom-right, a window | five 12 px rows, the held one on the scheme's gold |
 | crosshair | centre | four 2 px arms, the gap opening with speed |
 | scoreboard | centred, `Tab` | 60% dark sheet, 1 px light rule, a red team heading, right-aligned columns |
+
+**Every size on this page is a design pixel of a 640x480 screen, not a pixel of the monitor.**
+`UiRegistry.canvas(gui)` returns a frame with a `UIScale` under it; the factor is
+`min(width / 640, height / 480)` of the camera's viewport (`Vgui.scale`, never below 0.25) and
+follows the window when it is resized. A widget builds on that frame and parents nothing to
+its `ScreenGui`. On a wider or taller window the canvas is larger than 640x480 along one axis,
+so the corners move apart and nothing is stretched.
+
+The first play test with a HUD on screen was an 881x639 Studio viewport, and it showed what
+sizing in monitor pixels with per-widget numbers does: the jump counter drawn over the last row
+of the weapon list, a 330 px debug panel, and three windows whose "top bevel" was the whole
+window. So:
+
+* **`HudLayout` is the one table of where the game screen's boxes are** -- speed, jumps,
+  weapon list, clock, debug panel, crosshair -- and of the rows inside them. The weapon list
+  is stacked above the jump readout; the table is tested for overlap, the built GUIs are
+  tested against each other (2.1, "Screen layout").
+* **A window's bevel is `Vgui.edges(bevel)`**: four `UDim2` pairs that are a ring one bevel
+  thick on a window of any size. `Vgui.bevel` returns pixel rectangles and is not to be used as
+  fractions of a window.
+* **The menu and the roster have a design size** (`MenuWidth` x `MenuHeight`,
+  `RosterWidth` x `RosterHeight`) instead of a fraction of the screen, so their type and their
+  frame grow together.
+* **The clock shows the last four splits**, which is what its box holds; the controls page is
+  one column, because its key names did not fit the second one.
+
+Not checked offline, and to be looked at in Studio: that a `UIStroke` thickens with the
+canvas, that the type is sharp at a fractional factor, and the real width of the top-bar
+buttons (the model reserves 240x58 window pixels for them). The `SCREEN` section of the place
+dump prints each ScreenGui's size and scale and every visible object's rectangle for this.
+
+Known and not settled here: the weapon sprite (`GodlikeWeapon.Canvas.Viewmodel`) is placed
+with its top-left corner at the bottom centre of the window, so it is entirely below the
+window and is never drawn.
 
 **The scoreboard is a window, and it is translucent.** Its body is `HudPanel` at
 `HudPanelAlpha`, so the map stays visible through it, the way the reference's does. Rows are
