@@ -88,7 +88,8 @@ CS 1.6 physics is not a "setting", it is the product. If acceleration is not 5, 
 | End-to-end scenarios | `Parkour` in the same file | all of `PM_PlayerMove` against a synthetic world |
 | Structure | `tests/check_project_structure.mjs` | the Rojo tree, absence of forbidden dependencies |
 | Names | `tests/luau_scope.mjs`, called by both gates | every name a file reads is a local in scope or a known global; every `Module.member` the source names exists in that module |
-| Load smoke | `ClientSmoke` in `tests/run_luau_tests.mjs` | every module the unit tests do not load runs its body, every widget constructs and takes its first calls, against a stand-in engine that accepts anything -- so it sees an index of nil or a throw at load, and does **not** see a wrong property name or a wrong layout |
+| Engine names | `tests/roblox_api.json`, read by both gates | every `Enum` item, every class given to `Instance.new` / `IsA`, every `GetService` name the source spells out exists in Roblox. The list is cut from the API dump Roblox publishes (`node tests/tools/snapshot_roblox_api.mjs`), not typed by hand |
+| Client boot | `ClientBoot` in `tests/run_luau_tests.mjs` | `src/client/init.client.luau` runs unmodified against instances that know their Roblox class: every `require`, every `Init` and `Start`, with no module failure; then every widget is built and takes its first calls. It does **not** fire any event (no key, no frame, no character, no remote answer) and draws nothing |
 | Studio | by hand | what cannot be checked offline (see 2.4) |
 
 **Rule:** every step of work ends with green `node tests/run_luau_tests.mjs` and `node tests/check_project_structure.mjs`, a formatted `stylua src/` and a commit. The report on the step says separately what is **checked offline** and what **requires Studio**.

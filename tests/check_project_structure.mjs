@@ -20,7 +20,7 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import { analyze, describeUndeclared } from "./luau_scope.mjs";
+import { analyze, describeUndeclared, tokenize } from "./luau_scope.mjs";
 
 const ROOT = process.cwd();
 const PROJECT = path.join(ROOT, "default.project.json");
@@ -2633,6 +2633,107 @@ check(
 		check(problem === "", `${rel} reads no undeclared name`, problem);
 	}
 	check(analysed >= 60, `the scope check read ${analysed} files`, "it must cover all of src/");
+}
+
+/*
+	EVERY ENGINE NAME THE SOURCE SPELLS OUT IS A NAME THE ENGINE HAS.
+
+	`UiTheme.Font = "Tahoma"` reached Studio and stopped the client:
+
+	    Tahoma is not a valid member of "Enum.Font"
+
+	The engine raises on a name it lacks, and only when the line runs. The
+	suites run the boot; they do not run a key handler or a frame callback, so
+	a wrong `Enum.KeyCode.Onee` inside one would wait for someone to press the
+	key. A name written out in the source can be checked without running
+	anything, so every one of these is, in every file:
+
+	    Enum.<Enum>.<Item>
+	    Instance.new("<Class>")           -- and the class can be created
+	    :GetService("<Class>")            -- and the class is a service
+	    :IsA("<Class>"), :FindFirstChildOfClass("<Class>"), ...
+
+	The names come from tests/roblox_api.json, which is cut from the API dump
+	Roblox publishes -- not from a list typed here, which is how the theme
+	test came to agree that Tahoma exists.
+
+	What this cannot see is a name that is computed: `Enum.Font[name]`. The
+	theme's three face names are the only such lookup, and the UiTheme suite
+	checks them against the same list.
+*/
+{
+	const api = JSON.parse(fs.readFileSync(path.join(ROOT, "tests", "roblox_api.json"), "utf8"));
+	const enumNames = new Set(api.enumNames);
+	const classNames = new Set(api.classNames);
+	const REGENERATE = "is not in tests/roblox_api.json -- run node tests/tools/snapshot_roblox_api.mjs";
+	const CLASS_ARGUMENT = new Set([
+		"IsA", "FindFirstChildOfClass", "FindFirstChildWhichIsA",
+		"FindFirstAncestorOfClass", "FindFirstAncestorWhichIsA",
+	]);
+
+	const badEnums = [];
+	const badCreates = [];
+	const badServices = [];
+	const badClasses = [];
+	let enumReads = 0;
+	let classReads = 0;
+	for (const file of walk(SRC)) {
+		if (!file.endsWith(".luau")) continue;
+		const rel = path.relative(ROOT, file);
+		const tokens = tokenize(fs.readFileSync(file, "utf8"));
+		const symbol = (index, value) => tokens[index]?.t === "sym" && tokens[index].v === value;
+		for (let i = 0; i < tokens.length; i++) {
+			const token = tokens[i];
+			if (token.t !== "name") continue;
+			const at = `${rel}:${token.line}`;
+
+			// Enum.<Enum>.<Item> -- but not `x.Enum.y`, a field of something else.
+			if (token.v === "Enum" && !symbol(i - 1, ".") && symbol(i + 1, ".") && tokens[i + 2]?.t === "name") {
+				const enumName = tokens[i + 2].v;
+				if (!enumNames.has(enumName)) {
+					badEnums.push(`${at} Enum.${enumName} does not exist`);
+				} else if (!api.enums[enumName]) {
+					badEnums.push(`${at} Enum.${enumName} ${REGENERATE}`);
+				} else if (symbol(i + 3, ".") && tokens[i + 4]?.t === "name") {
+					enumReads += 1;
+					const item = tokens[i + 4].v;
+					if (!(item in api.enums[enumName])) {
+						badEnums.push(`${at} Enum.${enumName}.${item} does not exist`);
+					}
+				}
+				continue;
+			}
+
+			// A call with one literal class name: Name("Class").
+			if (!symbol(i + 1, "(") || tokens[i + 2]?.t !== "str" || typeof tokens[i + 2].text !== "string") continue;
+			const className = tokens[i + 2].text;
+			const isMethod = symbol(i - 1, ":");
+			const isInstanceNew = token.v === "new" && symbol(i - 1, ".") && tokens[i - 2]?.v === "Instance";
+			if (isInstanceNew) {
+				classReads += 1;
+				if (!classNames.has(className)) badCreates.push(`${at} Instance.new("${className}"): no such class`);
+				else if (!api.classes[className]) badCreates.push(`${at} class ${className} ${REGENERATE}`);
+				else if (!api.classes[className].creatable) badCreates.push(`${at} Instance.new("${className}"): the class cannot be created by a script`);
+			} else if (isMethod && token.v === "GetService") {
+				classReads += 1;
+				if (!classNames.has(className)) badServices.push(`${at} GetService("${className}"): no such class`);
+				else if (!api.classes[className]) badServices.push(`${at} class ${className} ${REGENERATE}`);
+				else if (!api.classes[className].service) badServices.push(`${at} GetService("${className}"): the class is not a service`);
+			} else if (isMethod && CLASS_ARGUMENT.has(token.v)) {
+				classReads += 1;
+				if (!classNames.has(className)) badClasses.push(`${at} ${token.v}("${className}"): no such class`);
+			}
+		}
+	}
+
+	const first = (list) => `${list.length} found: ${list.slice(0, 6).join("; ")}`;
+	check(badEnums.length === 0, "every Enum item the source names exists in Roblox", first(badEnums));
+	check(badCreates.length === 0, "every class given to Instance.new exists and can be created", first(badCreates));
+	check(badServices.length === 0, "every name given to GetService is a service", first(badServices));
+	check(badClasses.length === 0, "every class name given to IsA and FindFirstChildOfClass exists", first(badClasses));
+	check(enumReads >= 100 && classReads >= 100,
+		`the engine-name check read ${enumReads} enum items and ${classReads} class names`,
+		"it has stopped seeing the source; the tokenizer or the patterns above changed");
 }
 
 const total = checksRun;

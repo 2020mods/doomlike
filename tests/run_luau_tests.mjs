@@ -6,6 +6,23 @@ import { analyze } from "./luau_scope.mjs";
 const ROOT = process.cwd();
 const SRC_DIR = path.join(ROOT, "src");
 
+// What Roblox has, cut from its published API dump by
+// tests/tools/snapshot_roblox_api.mjs. Every engine name the offline VM
+// answers for comes from here, never from a list typed into this file.
+const ROBLOX_API = JSON.parse(fs.readFileSync(path.join(ROOT, "tests", "roblox_api.json"), "utf8"));
+
+// A JS value as a Luau literal. Arrays become lists, objects become tables
+// keyed by string.
+function luauLiteral(value) {
+	if (value === null || value === undefined) return "nil";
+	if (Array.isArray(value)) return `{ ${value.map(luauLiteral).join(", ")} }`;
+	if (typeof value === "object") {
+		const fields = Object.entries(value).map(([key, inner]) => `[${JSON.stringify(key)}] = ${luauLiteral(inner)}`);
+		return `{ ${fields.join(", ")} }`;
+	}
+	return JSON.stringify(value);
+}
+
 function collectLuauFiles(dir) {
 	const results = [];
 	for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -212,31 +229,49 @@ function CFrame.__mul(a, b) return setmetatable({ X = a.X, Y = a.Y, Z = a.Z, _ya
 	//]=]
 function CFrame.ToOrientation(self) return 0, self._yaw or 0, 0 end
 
-Enum = {
-	Material = setmetatable({}, { __index = function(_, k) return k end }),
-	SurfaceType = setmetatable({}, { __index = function(_, k) return k end }),
-	ModelStreamingMode = setmetatable({}, { __index = function(_, k) return k end }),
-	--[=[
-		THE FONT LIST IS REAL, NOT OPEN-ENDED.
+--[=[
+	Enum IS THE ENGINE'S LIST, AND IT RAISES LIKE THE ENGINE.
 
-		UiTheme names its font as a string so the module stays free of the
-		engine, and the widgets look it up with Enum.Font[name]. An
-		open-ended mock would make that lookup succeed for any typo, so this
-		one lists the faces the project actually uses and returns nil for the
-		rest -- which is what the engine does.
-	]=]
-	Font = setmetatable({
-		Code = "Code",
-		Tahoma = "Tahoma",
-		TahomaBold = "TahomaBold",
-		Gotham = "Gotham",
-		GothamBold = "GothamBold",
-		GothamMedium = "GothamMedium",
-		SourceSans = "SourceSans",
-		SourceSansBold = "SourceSansBold",
-		SourceSansSemibold = "SourceSansSemibold",
-	}, { __index = function() return nil end }),
-}
+	This table was written by hand: three enums that accepted any item, and
+	an Enum.Font that listed "the faces the project actually uses" and
+	answered nil for the rest. Both halves were wrong. The list included
+	Tahoma, which Roblox does not have, because the theme used it; and the
+	engine does not answer nil for a bad item, it raises:
+
+	    Tahoma is not a valid member of "Enum.Font"
+
+	So the mock agreed with the code instead of with Roblox, the theme test
+	passed, and the client died on its first require in Studio.
+
+	The items now come from tests/roblox_api.json, which is cut from the API
+	dump Roblox publishes. An item is still its own name as a string -- the
+	map tests compare materials that way -- but a name the engine lacks is an
+	error with the engine's wording.
+]=]
+do
+	local items = __ENUM_ITEMS__
+	local known = __ENUM_NAMES__
+	local enums = {}
+	for enumName, values in items do
+		local enum = {}
+		for name in values do
+			enum[name] = name
+		end
+		enums[enumName] = setmetatable(enum, {
+			__index = function(_, key)
+				error(tostring(key) .. ' is not a valid member of "Enum.' .. enumName .. '"', 2)
+			end,
+		})
+	end
+	Enum = setmetatable(enums, {
+		__index = function(_, key)
+			if known[key] then
+				error("Enum." .. tostring(key) .. " exists in Roblox but is not in tests/roblox_api.json; run node tests/tools/snapshot_roblox_api.mjs", 2)
+			end
+			error(tostring(key) .. ' is not a valid member of "Enum"', 2)
+		end,
+	})
+end
 
 --[=[
 	THE INSTANCE MOCK EXISTS SO buildAll IS EXECUTED, NOT RE-DERIVED.
@@ -430,7 +465,13 @@ UDim2 = __valueType("UDim2", { "XScale", "XOffset", "YScale", "YOffset" })
 		// in a suite that never mentions the map pipeline.
 		lines.push(`${name} = __REGISTRY.${name}`);
 	}
-	return lines.join("\n");
+	return lines
+		.join("\n")
+		.replace("__ENUM_ITEMS__", () => luauLiteral(ROBLOX_API.enums))
+		.replace(
+			"__ENUM_NAMES__",
+			() => luauLiteral(Object.fromEntries(ROBLOX_API.enumNames.map((name) => [name, true]))),
+		);
 }
 
 
@@ -637,35 +678,63 @@ return checked .. " module members named in ${files} source files all exist"
 }
 
 /*
-	EVERY CLIENT MODULE IS LOADED, AND EVERY WIDGET IS BUILT AND USED ONCE.
+	THE CLIENT BOOTS, EVERY FILE LOADS, EVERY WIDGET IS BUILT AND USED.
 
 	The suites above execute the pure modules. Nothing executed the other half
-	of the project -- the widgets, the services, the movement system -- so a file there only had
-	to PARSE. Two of them did not survive being run:
+	of the project -- the widgets, the services, the movement system, the
+	bootstrap itself -- so a file there only had to PARSE. Studio then found,
+	one run at a time, what running them finds:
 
-	  * `ui/GameMenu` threw while it was being required (a colour key the theme
-	    no longer had). `init.client.luau` requires its manifest without a
-	    pcall, on purpose, so that one throw ended the client bootstrap before
-	    a single module was initialised: no movement, no camera, no menu.
-	  * `ui/WeaponPanel` constructed, then threw on its first `SetWeapon`.
+	  * `Tahoma is not a valid member of "Enum.Font"`, in the first widget the
+	    bootstrap requires. `init.client.luau` requires its manifest without a
+	    pcall, on purpose, so that one throw ended the client before a single
+	    module was initialised: no movement, no camera, no menu;
+	  * behind it, `ui/GameMenu` throwing at require on a colour key the theme
+	    no longer had, and `ui/WeaponPanel` constructing and then throwing on
+	    its first `SetWeapon`.
 
-	So this suite does what the first frame of a session does: it runs the body
-	of every module the pure suites do not load, calls `.new()` on every
-	widget, and then makes the first calls a service makes on it.
+	So this suite does what the place does, in three steps:
 
-	THE ENGINE HERE IS A SINK, AND THAT IS A STATED LIMIT.
+	  1. it runs `src/client/init.client.luau` itself, unmodified -- the
+	     manifest, the Initializer, every `Init` and every `Start` -- and
+	     requires the manager to report no failure. A good boot in Studio ends
+	     with "[godlike] client: N modules started"; this is that line;
+	  2. it requires every file the pure suites do not load, including the
+	     ones the manifest does not name;
+	  3. it builds every widget the way its service does and makes the first
+	     calls a service makes on it.
 
-	The prelude's `Instance` is strict because the map registry is judged on
-	what it reads. A widget touches hundreds of properties the tests have no
-	opinion about, so here an instance accepts any write, and an unknown read
-	or call answers with another sink. That means this suite cannot see a
-	wrong PROPERTY NAME or a wrong layout -- only Studio can. What it can see
-	is the code's own mistakes: an index of nil, a call of nil, an iteration
-	over nil, an error thrown at load. Those are exactly the two above.
+	WHAT STANDS IN FOR THE ENGINE.
+
+	Roblox's own description of itself: tests/roblox_api.json, cut from the
+	API dump published with every build. `Enum` is that list and raises on a
+	name it lacks. Every instance -- the ones the code makes with
+	`Instance.new`, the services, the player, the Workspace -- knows its class
+	and refuses a member the class does not have, a read-only property, and a
+	value of the wrong kind. The tree is the one default.project.json
+	describes, so `script.Parent:WaitForChild("...")` walks real nodes.
+
+	The first version of this suite used an engine that accepted anything,
+	and said so. The next Studio run died on a name the engine does not have.
+
+	WHERE IT STOPS. These are still Studio's, and a green run says nothing
+	about them:
+
+	  * NOTHING HAPPENS AFTER THE BOOT. No event fires: no key is pressed, no
+	    frame is rendered, no character spawns, no remote answers. A handler
+	    is connected and never called, so a mistake inside one is not seen
+	    here (the engine names in it are still checked, statically, by
+	    check_project_structure.mjs);
+	  * what a METHOD of a service returns is an object that accepts
+	    anything, and `task` is one too: nothing is scheduled;
+	  * an unset property reads as zero, empty or false, not as the engine's
+	    default; sizes are never computed;
+	  * nothing is drawn. Whether a window looks right is not a question this
+	    can be asked.
 
 	It runs last and puts back every global it replaced.
 */
-function buildClientSmokeSuite() {
+function buildClientBootSuite() {
 	// Everything the pure suites do not execute: all of src/client, and the
 	// shared modules that touch the engine (services, the UI registry, ...).
 	// The two entry scripts are left out: they do not return, they run.
@@ -679,14 +748,50 @@ function buildClientSmokeSuite() {
 		.filter((module) => !pureFiles.has(module.rel) && !/\.(client|server)\.luau$/.test(module.rel))
 		.map((module) => ({ ...module, widget: module.rel.startsWith("client/ui/") }));
 
+	// src/shared as Rojo mounts it: one folder per directory, one module per file.
+	const sharedTree = {};
+	for (const file of collectLuauFiles(path.join(SRC_DIR, "shared"))) {
+		const parts = path.relative(path.join(SRC_DIR, "shared"), file).split(path.sep);
+		if (parts.length !== 2) continue;
+		(sharedTree[parts[0]] ??= []).push(path.basename(parts[1], ".luau"));
+	}
+	// The instances default.project.json declares beside Shared.
+	const project = JSON.parse(fs.readFileSync(path.join(ROOT, "default.project.json"), "utf8"));
+	const projectTree = {};
+	for (const [name, node] of Object.entries(project.tree.ReplicatedStorage)) {
+		if (name.startsWith("$") || node.$path) continue;
+		const children = {};
+		for (const [childName, childNode] of Object.entries(node)) {
+			if (!childName.startsWith("$")) children[childName] = childNode.$className;
+		}
+		projectTree[name] = { class: node.$className, children };
+	}
+
+	// src/client as Rojo mounts it: init.client.luau becomes the LocalScript
+	// and the directories beside it become its children.
+	const clientTree = {};
+	for (const module of modules) {
+		const parts = module.rel.split("/");
+		if (parts[0] === "client" && parts.length === 3) (clientTree[parts[1]] ??= []).push(module.name);
+	}
+
+	const lineCount = (source) => source.split("\n").length;
 	const loaders = modules
 		.map(
 			(module) => `
-load(${JSON.stringify(module.rel)}, ${JSON.stringify(module.name)}, ${module.widget}, function()
+define(${JSON.stringify(module.rel)}, ${JSON.stringify(module.name)}, ${module.widget}, ${lineCount(module.source)}, function()
 ${module.source}
 end)`,
 		)
 		.join("\n");
+
+	const entryRel = "client/init.client.luau";
+	const entrySource = fs.readFileSync(path.join(SRC_DIR, entryRel), "utf8");
+	const entry = `
+local entry = function()
+${entrySource}
+end
+table.insert(spans, { rel = ${JSON.stringify(entryRel)}, base = debug.info(entry, "l"), count = ${lineCount(entrySource)} })`;
 
 	return `
 local saved = {}
@@ -694,9 +799,20 @@ for _, name in { "game", "workspace", "script", "task", "tick", "UDim", "UDim2",
 	saved[name] = getfenv(0)[name]
 end
 local savedRequire = getfenv(0).require
+-- The VM's _G is read-only and the bootstrap publishes its debug handle
+-- there, so the files below see this one.
+local _G = {}
 
+--[=[
+	A SINK IS WHAT THIS SUITE HAS NO OPINION ABOUT.
+
+	Services, the player, the camera, the task scheduler: anything the engine
+	hands over that the suite does not model. A sink accepts every read, write
+	and call. Everything built with Instance.new is NOT a sink -- see below.
+]=]
+local isSink = setmetatable({}, { __mode = "k" })
 local function sink()
-	return setmetatable({}, {
+	local object = setmetatable({}, {
 		__index = function() return sink() end,
 		__newindex = function() end,
 		__call = function() return sink() end,
@@ -710,24 +826,9 @@ local function sink()
 		__div = function() return 0 end,
 		__unm = function() return 0 end,
 	})
+	isSink[object] = true
+	return object
 end
-
-local Instance = {
-	new = function(className)
-		local properties = { ClassName = className, Name = className }
-		return setmetatable({}, {
-			__index = function(_, key)
-				if properties[key] ~= nil then
-					return properties[key]
-				end
-				return sink()
-			end,
-			__newindex = function(_, key, value)
-				properties[key] = value
-			end,
-		})
-	end,
-}
 
 local function udim2(xs, xo, ys, yo)
 	return { X = { Scale = xs or 0, Offset = xo or 0 }, Y = { Scale = ys or 0, Offset = yo or 0 } }
@@ -737,71 +838,578 @@ UDim2 = {
 	fromOffset = function(x, y) return udim2(0, x, 0, y) end,
 	fromScale = function(x, y) return udim2(x, 0, y, 0) end,
 }
-UDim = { new = function(scale, offset) return { Scale = scale, Offset = offset } end }
+UDim = { new = function(scale, offset) return { Scale = scale or 0, Offset = offset or 0 } end }
 Vector2 = { new = function(x, y) return { X = x or 0, Y = y or 0 } end }
--- Enum.Font stays the prelude's closed list: a face the theme names must exist.
-Enum = setmetatable({ Font = Enum.Font }, {
-	__index = function(_, enumName)
-		return setmetatable({}, { __index = function(_, item) return enumName .. "." .. item end })
-	end,
-})
-task = sink()
-script = sink()
-workspace = sink()
-tick = function() return 0 end
 
 --[=[
-	ReplicatedStorage.Shared.<folder>.<Module>, whatever the folder.
+	Enum, AGAIN FROM THE ENGINE'S LIST.
 
-	The prelude's tree lists the folders the pure modules use. The client also
-	reaches into 'services' and 'util', and it requires shared modules that
-	are not pure and so are not in the registry. A registered module is
-	answered with the real table -- its members are what the code under test
-	will index -- and anything else with a sink.
+	Here an item is an object, as it is in the engine: it has a Name, the
+	Value Roblox gives it ('Enum.RenderPriority.Camera.Value + 1' is real
+	code in the camera) and its EnumType, so a property typed Enum.Font can
+	tell an item of its own enum from an item of another.
 ]=]
-local function child(_, name)
-	local module = __REGISTRY[name]
-	if module ~= nil then
-		return module
+local API_ENUMS = ${luauLiteral(ROBLOX_API.enums)}
+local API_ENUM_NAMES = ${luauLiteral(Object.fromEntries(ROBLOX_API.enumNames.map((name) => [name, true])))}
+local API_CLASSES = ${luauLiteral(ROBLOX_API.classes)}
+local API_CLASS_NAMES = ${luauLiteral(Object.fromEntries(ROBLOX_API.classNames.map((name) => [name, true])))}
+local SNAPSHOT_HINT = " exists in Roblox but is not in tests/roblox_api.json; run node tests/tools/snapshot_roblox_api.mjs"
+
+local enumItems = {}
+do
+	local enums = {}
+	local itemMeta = {
+		__tostring = function(item) return "Enum." .. item.EnumType .. "." .. item.Name end,
+	}
+	for enumName, values in API_ENUMS do
+		local enum = {}
+		local byValue = {}
+		enumItems[enumName] = {}
+		for name, value in values do
+			-- Two names for one number are one item, as with a renamed item.
+			local item = byValue[value] or setmetatable({ Name = name, Value = value, EnumType = enumName }, itemMeta)
+			byValue[value] = item
+			enum[name] = item
+			-- A property of this enum accepts the item, its name or its number.
+			enumItems[enumName][item] = true
+			enumItems[enumName][name] = true
+			enumItems[enumName][value] = true
+		end
+		enums[enumName] = setmetatable(enum, {
+			__index = function(_, key)
+				error(tostring(key) .. ' is not a valid member of "Enum.' .. enumName .. '"', 2)
+			end,
+		})
 	end
-	return setmetatable({ Name = name }, {
+	Enum = setmetatable(enums, {
 		__index = function(_, key)
-			if key == "WaitForChild" or key == "FindFirstChild" then
-				return child
+			if API_ENUM_NAMES[key] then
+				error("Enum." .. tostring(key) .. SNAPSHOT_HINT, 2)
 			end
-			return child(nil, key)
+			error(tostring(key) .. ' is not a valid member of "Enum"', 2)
 		end,
 	})
 end
-local replicatedStorage = child(nil, "ReplicatedStorage")
-game = {
-	GetService = function(_, name)
-		if name == "ReplicatedStorage" then
-			return replicatedStorage
+
+--[=[
+	AN INSTANCE KNOWS ITS CLASS, AND REFUSES WHAT THE CLASS LACKS.
+
+	The first version of this suite built instances that accepted any
+	property. It said so, and the limit was real: the next Studio run died on a
+	name the engine does not have. So an instance made here is checked against
+	the class as Roblox publishes it (tests/roblox_api.json):
+
+	  * the class must exist and be creatable;
+	  * a property that is written must be a property of the class or of an
+	    ancestor, must be writable, and must be given a value of the right
+	    kind -- a boolean for a bool, an item of the right enum for an enum;
+	  * a name that is read must be a member, or a child with that name;
+	  * anything else raises, with the engine's own wording.
+
+	Instances form a real tree: Parent moves a child, GetChildren lists them,
+	FindFirstChild finds them. That matters because the widgets walk their own
+	children, and a tree that answers "no children" skips that code.
+
+	WHAT IT STILL DOES NOT KNOW: defaults (an unset number reads 0, an unset
+	string reads ""), layout (AbsoluteSize is always 0, 0), rendering, and
+	whether the result looks right. Those are Studio's.
+]=]
+local members = {}
+local function membersOf(className)
+	local cached = members[className]
+	if cached then
+		return cached
+	end
+	local class = API_CLASSES[className]
+	if not class then
+		if API_CLASS_NAMES[className] then
+			error("class " .. tostring(className) .. SNAPSHOT_HINT, 0)
 		end
-		return sink()
+		error("class " .. tostring(className) .. " does not exist in Roblox", 0)
+	end
+	local all = {}
+	if class.super then
+		for name, kind in membersOf(class.super) do
+			all[name] = kind
+		end
+	end
+	for name, valueType in class.properties do
+		all[name] = valueType
+	end
+	for _, name in class.functions do
+		all[name] = "function"
+	end
+	for _, name in class.events do
+		all[name] = "event"
+	end
+	for _, name in class.callbacks do
+		all[name] = "callback"
+	end
+	members[className] = all
+	return all
+end
+
+local function isA(className, ancestor)
+	local name = className
+	while name do
+		if name == ancestor then
+			return true
+		end
+		local class = API_CLASSES[name]
+		name = class and class.super
+	end
+	return false
+end
+
+local states = setmetatable({}, { __mode = "k" })
+local serverAnswers = {}
+local instanceMeta = {}
+local makeInstance
+
+local function fullName(instance)
+	local parts = {}
+	local current = instance
+	while current and states[current] do
+		table.insert(parts, 1, states[current].props.Name)
+		current = states[current].parent
+	end
+	return table.concat(parts, ".")
+end
+
+local function notAMember(instance, key, level)
+	-- One more than asked: the caller's level counts from the metamethod.
+	error(tostring(key) .. " is not a valid member of " .. states[instance].class .. ' "' .. fullName(instance) .. '"', level + 1)
+end
+
+local function signal()
+	local connection = { Connected = true, Disconnect = function() end }
+	return {
+		Connect = function() return connection end,
+		Once = function() return connection end,
+		ConnectParallel = function() return connection end,
+		Wait = function() return nil end,
+	}
+end
+
+local function descendants(instance, out)
+	for _, kid in states[instance].children do
+		table.insert(out, kid)
+		descendants(kid, out)
+	end
+	return out
+end
+
+local function find(instance, recursive, accept)
+	for _, kid in states[instance].children do
+		if accept(kid) then
+			return kid
+		end
+	end
+	if recursive then
+		for _, kid in descendants(instance, {}) do
+			if accept(kid) then
+				return kid
+			end
+		end
+	end
+	return nil
+end
+
+local function setParent(instance, parent)
+	local state = states[instance]
+	local old = state.parent
+	if old and states[old] then
+		local kids = states[old].children
+		local index = table.find(kids, instance)
+		if index then
+			table.remove(kids, index)
+		end
+	end
+	state.parent = parent
+	if parent and states[parent] then
+		table.insert(states[parent].children, instance)
+	end
+end
+
+local methods = {
+	IsA = function(self, className) return isA(states[self].class, className) end,
+	GetFullName = function(self) return fullName(self) end,
+	GetChildren = function(self) return table.clone(states[self].children) end,
+	GetDescendants = function(self) return descendants(self, {}) end,
+	FindFirstChild = function(self, name, recursive)
+		return find(self, recursive, function(kid) return states[kid].props.Name == name end)
+	end,
+	FindFirstChildOfClass = function(self, className)
+		return find(self, false, function(kid) return states[kid].class == className end)
+	end,
+	FindFirstChildWhichIsA = function(self, className, recursive)
+		return find(self, recursive, function(kid) return isA(states[kid].class, className) end)
+	end,
+	WaitForChild = function(self, name)
+		return find(self, false, function(kid) return states[kid].props.Name == name end)
+	end,
+	IsDescendantOf = function(self, ancestor)
+		local current = states[self].parent
+		while current do
+			if current == ancestor then
+				return true
+			end
+			current = states[current] and states[current].parent
+		end
+		return false
+	end,
+	ClearAllChildren = function(self)
+		for _, kid in table.clone(states[self].children) do
+			setParent(kid, nil)
+		end
+	end,
+	Destroy = function(self)
+		setParent(self, nil)
+	end,
+	Clone = function(self)
+		local copy = makeInstance(states[self].class)
+		for key, value in states[self].props do
+			states[copy].props[key] = value
+		end
+		for _, kid in states[self].children do
+			setParent(methods.Clone(kid), copy)
+		end
+		return copy
+	end,
+	GetAttribute = function(self, name) return states[self].attributes[name] end,
+	SetAttribute = function(self, name, value) states[self].attributes[name] = value end,
+	GetPropertyChangedSignal = function() return signal() end,
+	GetAttributeChangedSignal = function() return signal() end,
+	-- There is no server here. A remote answers only what a test has put in
+	-- 'serverAnswers' under the remote's name; otherwise the call raises, as
+	-- it does in the window before the server has attached its handler.
+	InvokeServer = function(self, ...)
+		local answer = serverAnswers[states[self].props.Name]
+		if not answer then
+			error("OnServerInvoke is not a valid member of RemoteFunction (no server offline)", 2)
+		end
+		return answer(...)
 	end,
 }
 
--- UiRegistry is not a pure module (it reads PlayerGui), so it is supplied:
--- every widget claims its ScreenGui through it.
-__REGISTRY.UiRegistry = {
-	Name = "UiRegistry",
-	claim = function(name)
-		local gui = Instance.new("ScreenGui")
-		gui.Name = name
-		return Instance.new("PlayerGui"), gui
-	end,
-}
-getfenv(0).require = function(target)
-	for _, module in __REGISTRY do
-		if module == target then
-			return module
+local NUMERIC = { int = true, int64 = true, float = true, double = true }
+
+-- What an unset property reads as. Not the engine's defaults -- see above.
+local function unset(valueType)
+	local category, name = string.match(valueType, "^(%a+):([%w_]+)")
+	if category == "Primitive" then
+		if name == "bool" then
+			return false
+		elseif NUMERIC[name] then
+			return 0
+		elseif name == "string" then
+			return ""
+		end
+	elseif category == "Class" then
+		return nil
+	elseif category == "DataType" then
+		if name == "UDim2" then
+			return udim2(0, 0, 0, 0)
+		elseif name == "Vector2" then
+			return Vector2.new(0, 0)
+		elseif name == "UDim" then
+			return UDim.new(0, 0)
 		end
 	end
-	-- A module this suite does not hold: a sibling reached through 'script',
-	-- or a shared module that is not pure.
 	return sink()
+end
+
+-- Raises, as the engine does, when a property is given the wrong kind of
+-- value. A sink is let through: it stands for a value this suite did not make.
+local function checkValue(key, valueType, value)
+	if isSink[value] then
+		return
+	end
+	local category, name = string.match(valueType, "^(%a+):([%w_]+)")
+	local got = type(value)
+	local expected
+	if category == "Primitive" then
+		if name == "bool" then
+			expected = got == "boolean" or "bool"
+		elseif NUMERIC[name] then
+			expected = got == "number" or "number"
+		elseif name == "string" then
+			-- The engine coerces a number to a string, and nothing else.
+			expected = (got == "string" or got == "number") or "string"
+		end
+	elseif category == "Enum" then
+		local items = enumItems[name]
+		if not items then
+			error("Enum." .. name .. SNAPSHOT_HINT .. " (it is the type of property " .. key .. ")", 0)
+		end
+		expected = (value ~= nil and items[value] == true) or ("Enum." .. name)
+	elseif category == "Class" then
+		expected = (value == nil or states[value] ~= nil) or "Instance"
+	elseif category == "DataType" then
+		expected = (got == "table" or got == "userdata" or got == "vector") or name
+	end
+	if expected ~= nil and expected ~= true then
+		local shown = if got == "string" then '"' .. value .. '"' elseif got == "table" then tostring(value) else got
+		error("Unable to assign property " .. key .. ". " .. expected .. " expected, got " .. shown, 0)
+	end
+end
+
+instanceMeta.__index = function(self, key)
+	local state = states[self]
+	local kind = membersOf(state.class)[key]
+	if kind == nil then
+		for _, kid in state.children do
+			if states[kid].props.Name == key then
+				return kid
+			end
+		end
+		notAMember(self, key, 2)
+	elseif kind == "function" then
+		return methods[key] or function() return sink() end
+	elseif kind == "event" then
+		return signal()
+	elseif kind == "callback" then
+		return nil
+	elseif key == "Parent" then
+		return state.parent
+	elseif key == "ClassName" then
+		return state.class
+	end
+	local value = state.props[key]
+	if value == nil then
+		return unset(kind)
+	end
+	return value
+end
+
+instanceMeta.__newindex = function(self, key, value)
+	local state = states[self]
+	local kind = membersOf(state.class)[key]
+	if kind == nil or kind == "function" or kind == "event" then
+		notAMember(self, key, 2)
+	elseif kind == "callback" then
+		return
+	end
+	if string.sub(kind, -1) == "!" then
+		error("Unable to assign property " .. key .. ". Property is read only", 2)
+	end
+	local ok, problem = pcall(checkValue, key, kind, value)
+	if not ok then
+		error(tostring(problem) .. " (" .. state.class .. ' "' .. fullName(self) .. '")', 2)
+	end
+	if key == "Parent" then
+		setParent(self, value)
+	else
+		state.props[key] = value
+	end
+end
+
+makeInstance = function(className)
+	membersOf(className)
+	local instance = setmetatable({}, instanceMeta)
+	states[instance] = { class = className, props = { Name = className }, children = {}, attributes = {}, parent = nil }
+	return instance
+end
+
+local Instance = {
+	new = function(className, parent)
+		local class = API_CLASSES[className]
+		if not class and API_CLASS_NAMES[className] then
+			error("class " .. tostring(className) .. SNAPSHOT_HINT, 2)
+		end
+		if not class or not class.creatable then
+			error('Unable to create an Instance of type "' .. tostring(className) .. '"', 2)
+		end
+		local instance = makeInstance(className)
+		if parent ~= nil then
+			instance.Parent = parent
+		end
+		return instance
+	end,
+}
+
+task = sink()
+script = sink()
+tick = function() return 0 end
+
+-- The Workspace, with the camera the engine always puts in it.
+workspace = makeInstance("Workspace")
+do
+	local camera = makeInstance("Camera")
+	states[camera].props.Name = "Camera"
+	setParent(camera, workspace)
+	states[workspace].props.CurrentCamera = camera
+end
+
+--[=[
+	ReplicatedStorage IS THE TREE default.project.json DESCRIBES.
+
+	Shared holds one Folder per directory of src/shared and one ModuleScript
+	per file; GodlikeRemotes holds the remotes the project file declares, with
+	the classes it declares. So a WaitForChild on a folder or a remote that
+	does not exist answers nil here, and the code that trusted it fails the
+	way it would in the place.
+]=]
+local function place(className, name, parent)
+	local instance = makeInstance(className)
+	instance.Name = name
+	instance.Parent = parent
+	return instance
+end
+local replicatedStorage = makeInstance("ReplicatedStorage")
+do
+	local shared = place("Folder", "Shared", replicatedStorage)
+	for folderName, moduleNames in ${luauLiteral(sharedTree)} do
+		local folder = place("Folder", folderName, shared)
+		for _, moduleName in moduleNames do
+			place("ModuleScript", moduleName, folder)
+		end
+	end
+	for name, node in ${luauLiteral(projectTree)} do
+		local folder = place(node.class, name, replicatedStorage)
+		for childName, childClass in node.children do
+			place(childClass, childName, folder)
+		end
+	end
+end
+--[=[
+	Players, WITH ONE PLAYER IN IT.
+
+	LocalPlayer is read-only to a script, so it is put in place directly. The
+	player has a PlayerGui and no character yet, which is the state the client
+	scripts start in.
+]=]
+local players = makeInstance("Players")
+local services = { ReplicatedStorage = replicatedStorage, Players = players, Workspace = workspace }
+local localPlayer = place("Player", "Tester", players)
+place("PlayerGui", "PlayerGui", localPlayer)
+states[players].props.LocalPlayer = localPlayer
+states[localPlayer].props.UserId = 1
+
+game = {
+	GetService = function(_, name)
+		local class = API_CLASSES[name]
+		if not class and API_CLASS_NAMES[name] then
+			error("class " .. tostring(name) .. SNAPSHOT_HINT, 2)
+		end
+		if not class or not class.service then
+			error("'" .. tostring(name) .. "' is not a valid Service name", 2)
+		end
+		-- One instance per service, of the service's real class: a member the
+		-- class lacks raises here as it does in the place. What a method of a
+		-- service RETURNS is still a sink.
+		local service = services[name]
+		if not service then
+			service = makeInstance(name)
+			services[name] = service
+		end
+		return service
+	end,
+}
+
+--[=[
+	THE CLIENT, AS ROJO MOUNTS IT.
+
+	Players.Tester.PlayerScripts.Client is the LocalScript; the directories of
+	src/client are Folders inside it and every file is a ModuleScript. 'script'
+	is the node of whichever file is running, so
+	'script.Parent:WaitForChild("CharacterCollider")' walks this tree and finds
+	the real sibling -- or does not, if the name is wrong.
+]=]
+local clientRoot = place("LocalScript", "Client", place("PlayerScripts", "PlayerScripts", localPlayer))
+for folderName, moduleNames in ${luauLiteral(clientTree)} do
+	local folder = place("Folder", folderName, clientRoot)
+	for _, moduleName in moduleNames do
+		place("ModuleScript", moduleName, folder)
+	end
+end
+
+--[=[
+	AN ERROR NAMES THE FILE AND THE LINE IN THE FILE.
+
+	Every module body is pasted into this one chunk, so the VM reports
+	'[string "ClientBoot_tests.luau"]:18047'. Each body knows the chunk line
+	it starts on and how many lines it has, which is enough to say
+	'src/client/ui/Menu.luau:212' instead.
+]=]
+local spans = {}
+local function located(message)
+	return (string.gsub(tostring(message), '%[string "[^"]*"%]:(%d+)', function(digits)
+		local line = tonumber(digits)
+		for _, span in spans do
+			if line > span.base and line <= span.base + span.count then
+				return "src/" .. span.rel .. ":" .. (line - span.base)
+			end
+		end
+		return nil
+	end))
+end
+
+--[=[
+	require RUNS THE FILE, ONCE, WITH 'script' SET TO IT.
+
+	A pure module is the table the prelude already loaded. Every other module
+	is its real source, run the first time something requires it and cached
+	after, so a widget that requires UiRegistry gets UiRegistry and not a
+	stand-in. A body that throws is remembered, and everyone who requires it
+	gets the same error.
+]=]
+local definitions = {}
+local defined = {}
+local cache = {}
+local failed = {}
+local loading = {}
+local function requireNode(target)
+	local definition = definitions[target]
+	if not definition then
+		local pure = __REGISTRY[states[target].props.Name]
+		if pure ~= nil then
+			return pure
+		end
+		error("offline require: " .. fullName(target) .. " has no source in this suite", 0)
+	end
+	if cache[target] ~= nil then
+		return cache[target]
+	end
+	if failed[target] then
+		error(failed[target], 0)
+	end
+	if loading[target] then
+		error("Requested module was required recursively (" .. definition.rel .. ")", 0)
+	end
+	loading[target] = true
+	local previous = script
+	script = target
+	local results = table.pack(pcall(definition.body))
+	script = previous
+	loading[target] = nil
+	if results[1] and results.n ~= 2 then
+		results[1], results[2] = false, definition.rel .. ": Module code did not return exactly one value"
+	end
+	if not results[1] then
+		failed[target] = located(results[2])
+		error(failed[target], 0)
+	end
+	cache[target] = results[2]
+	return results[2]
+end
+getfenv(0).require = function(target)
+	if isSink[target] then
+		return sink()
+	end
+	if not states[target] or states[target].class ~= "ModuleScript" then
+		error("Attempted to call require with invalid argument(s).", 2)
+	end
+	return requireNode(target)
+end
+
+local function define(rel, name, isWidget, lineCount, body)
+	local parts = string.split(rel, "/")
+	local root = if parts[1] == "shared" then replicatedStorage.Shared else clientRoot
+	local node = root[parts[2]][name]
+	table.insert(spans, { rel = rel, base = debug.info(body, "l"), count = lineCount })
+	definitions[node] = { rel = rel, body = body }
+	table.insert(defined, { rel = rel, name = name, node = node, isWidget = isWidget })
 end
 
 --[=[
@@ -839,51 +1447,198 @@ local firstUse = {
 		menu:Show()
 		menu:Hide()
 	end,
+	RunHudPanel = function(panel)
+		local reading = Speedometer.new()
+		panel:Set(reading)
+		reading = Speedometer.jump(Speedometer.sample(reading, 320), 320, 1)
+		panel:Set(reading)
+		panel:Set(Speedometer.land(reading))
+		panel:SetRanked(false, 2)
+		panel:SetRanked(true, 0)
+		panel:Note("respawned")
+		panel:SetVisible(true)
+		panel:SetVisible(false)
+	end,
+	TimerPanel = function(panel)
+		panel:SetVisible(true)
+		panel:SetTotal("00:12.345")
+		panel:SetProgress(0.5)
+		panel:SetSplits({ "1  00:04.000", "2  00:08.000" })
+		panel:Flash()
+		panel:SetVisible(false)
+	end,
+	LeaderboardPanel = function(panel)
+		panel:SetVisible(true)
+		-- Before the server answers, then with the rows Roster.Row describes.
+		panel:Refresh()
+		serverAnswers.GodlikeRoster = function()
+			return {
+				{ Name = "Tester", UserId = 1, IsMe = true, PlaytimeSeconds = 75, Map = "MAP01", BestMap = "MAP01", BestSeconds = 12.345, Finishes = 2, Stage = "2", Respawns = 1, Ranked = false },
+				{ Name = "Other", UserId = 2, IsMe = false, PlaytimeSeconds = 3700, Map = "menu", Finishes = 0 },
+			}
+		end
+		panel:Refresh()
+		panel:Refresh()
+		-- Two refreshes, two rows: the second rebuilt the list, not added to it.
+		local rows = 0
+		for _, child in panel._rows:GetChildren() do
+			if child:IsA("Frame") and child.Name == "Row" then
+				rows += 1
+			end
+		end
+		assert(rows == 2, "the roster shows " .. rows .. " rows for 2 players after two refreshes")
+		serverAnswers.GodlikeRoster = nil
+		panel:SetVisible(false)
+	end,
+	Automap = function(map)
+		map:SetOpen(true)
+		map:SetOpen(false)
+	end,
+	DebugHudPanel = function(panel)
+		panel:SetVisible(true)
+		panel:SetVisible(false)
+	end,
 }
 
+-- What each widget's service passes to .new(). Absent: nothing.
+local construct = {
+	Automap = function(module)
+		return module.new(function() return nil end, function() return 0 end)
+	end,
+	DebugHudPanel = function(module)
+		return module.new(function() return nil end)
+	end,
+	LeaderboardPanel = function(module)
+		return module.new(function() return false end, function() return nil end)
+	end,
+}
+
+${loaders}
+${entry}
+
 local failures = {}
-local loaded, built, used = 0, 0, 0
-local function load(rel, name, isWidget, body)
-	local ok, module = pcall(body)
-	if not ok then
-		table.insert(failures, rel .. " throws while it is being required: " .. tostring(module))
-		return
-	end
-	if type(module) ~= "table" then
-		table.insert(failures, rel .. " returns " .. type(module) .. ", not a module table")
-		return
-	end
-	loaded += 1
-	if not isWidget then
-		return
-	end
-	local built_ok, widget = pcall(module.new)
-	if not built_ok then
-		table.insert(failures, rel .. " .new() throws: " .. tostring(widget))
-		return
-	end
-	built += 1
-	local use = firstUse[name]
-	if use then
-		local used_ok, problem = pcall(use, widget)
-		if not used_ok then
-			table.insert(failures, rel .. " throws on first use: " .. tostring(problem))
-			return
-		end
-		used += 1
+local seen = {}
+local function fail(message)
+	if not seen[message] then
+		seen[message] = true
+		table.insert(failures, message)
 	end
 end
-${loaders}
+
+--[=[
+	1. THE BOOT, AS THE PLACE RUNS IT.
+
+	src/client/init.client.luau itself, unmodified: it requires its manifest
+	through Bootstrap, hands the modules to the Initializer, and the manager
+	runs every Init and every Start. In Studio the last line of a good boot is
+	"[godlike] client: N modules started"; here the same thing is read from
+	the manager the script publishes in _G.
+
+	Output is collected rather than printed, and shown only on a failure.
+]=]
+local output = {}
+local savedPrint, savedWarn = print, warn
+print = function(...)
+	table.insert(output, table.concat({ ... }, " "))
+end
+warn = print
+
+local started = 0
+do
+	script = clientRoot
+	local ok, problem = pcall(entry)
+	script = nil
+	local handle = _G.GodlikeClient
+	if not ok then
+		fail("the client bootstrap stops: " .. located(problem))
+	elseif type(handle) ~= "table" or handle.manager == nil then
+		fail("the client bootstrap finished without publishing _G.GodlikeClient.manager")
+	else
+		for _, failure in handle.manager:failures() do
+			fail("module " .. tostring(failure.name) .. " fails in " .. tostring(failure.phase) .. ": " .. located(failure.message))
+		end
+		started = #handle.manager:list()
+	end
+end
+
+--[=[
+	2. EVERY FILE LOADS, INCLUDING THE ONES THE MANIFEST DOES NOT NAME.
+	3. EVERY WIDGET IS BUILT THE WAY ITS SERVICE BUILDS IT, AND USED.
+]=]
+local modulesByName = {}
+local loaded, built, used = 0, 0, 0
+for _, entry in defined do
+	local rel, name = entry.rel, entry.name
+	local ok, module = pcall(requireNode, entry.node)
+	if not ok then
+		fail(rel .. " throws while it is being required: " .. located(module))
+		continue
+	end
+	if type(module) ~= "table" then
+		fail(rel .. " returns " .. type(module) .. ", not a module table")
+		continue
+	end
+	loaded += 1
+	if not entry.isWidget then
+		continue
+	end
+	modulesByName[name] = module
+	local built_ok, widget = pcall(construct[name] or function() return module.new() end, module)
+	if not built_ok then
+		fail(rel .. " .new() throws: " .. located(widget))
+		continue
+	end
+	built += 1
+	-- A widget without an entry above is a widget nothing has used: a new
+	-- one must say what its first calls are.
+	local use = firstUse[name]
+	if not use then
+		fail(rel .. " has no first-use entry in the ClientBoot suite; add the calls its service makes")
+		continue
+	end
+	local used_ok, problem = pcall(use, widget)
+	if not used_ok then
+		fail(rel .. " throws on first use: " .. located(problem))
+		continue
+	end
+	used += 1
+end
+
+-- The settings page has two homes: its own modal, built above, and a tab of
+-- the game menu. The tab is the one the game actually opens.
+if modulesByName.GameMenu and modulesByName.SettingsPanel and #failures == 0 then
+	local ok, problem = pcall(function()
+		local menu = modulesByName.GameMenu.new()
+		local settings = modulesByName.SettingsPanel.new(menu:SettingsHost())
+		menu:SetSettings(settings)
+		settings:SetValues(SettingsCore.fromSaved(nil))
+		menu:Show()
+		for _, id in menu._order do
+			menu:SetTab(id)
+		end
+		menu:Hide()
+	end)
+	if not ok then
+		fail("the settings tab inside the game menu throws: " .. located(problem))
+	end
+end
 
 for name, value in saved do
 	getfenv(0)[name] = value
 end
 getfenv(0).require = savedRequire
-__REGISTRY.UiRegistry = nil
+print, warn = savedPrint, savedWarn
 
 assert(loaded + #failures >= 30, "the smoke suite saw only " .. loaded .. " modules")
-assert(#failures == 0, #failures .. " module(s) do not survive being run:\\n        " .. table.concat(failures, "\\n        "))
-return loaded .. " engine-facing modules load, " .. built .. " widgets build, " .. used .. " are driven through their first calls"
+if #failures > 0 then
+	local tail = {}
+	for index = math.max(1, #output - 25), #output do
+		table.insert(tail, output[index])
+	end
+	error(#failures .. " thing(s) do not survive being run:\\n        " .. table.concat(failures, "\\n        ")
+		.. "\\n      what the client printed (last lines):\\n        " .. table.concat(tail, "\\n        "), 0)
+end
+return "the client boots (" .. started .. " modules started), " .. loaded .. " engine-facing modules load, " .. built .. " widgets build and take their first calls"
 `;
 }
 
@@ -3613,13 +4368,25 @@ assert(UiTheme.Palette.TeamT[1] > UiTheme.Palette.TeamT[2], "T is red")
 -- 4. TWO FACES, AND THEY ARE NOT THE SAME FACE.
 --
 -- The HUD is monospace because a number that changes every frame must not
--- change width. The chrome is Tahoma, because the reference names Trebuchet
--- MS with Tahoma as its own fallback and Roblox ships no Trebuchet.
+-- change width. The chrome is a proportional sans.
+--
+-- This used to assert that the chrome face IS "Tahoma" and that Enum.Font has
+-- it -- against an Enum.Font written by hand that listed Tahoma. Roblox has no
+-- such face, and the client died on its first require. So the names are not
+-- asserted any more; what is asserted is that the ENGINE has them, and
+-- Enum.Font here is the engine's own list (tests/roblox_api.json). It raises
+-- on a name it lacks, as the engine does, so each lookup is under pcall.
 assert(UiTheme.HudFont ~= UiTheme.Font, "the HUD face is not the chrome face")
-assert(UiTheme.Font == "Tahoma", "the chrome face is the reference's fallback, Tahoma")
-assert(type(Enum.Font[UiTheme.HudFont]) ~= "nil", "the HUD face exists")
-assert(type(Enum.Font[UiTheme.Font]) ~= "nil", "the chrome face exists")
-assert(type(Enum.Font[UiTheme.FontBold]) ~= "nil", "the bold face exists")
+assert(UiTheme.FontBold ~= UiTheme.Font, "the bold face is not the regular face")
+for _, field in { "Font", "HudFont", "FontBold" } do
+	local name = UiTheme[field]
+	local ok, face = pcall(function() return Enum.Font[name] end)
+	assert(ok and face ~= nil, "UiTheme." .. field .. ' = "' .. tostring(name) .. '" is not an Enum.Font item in Roblox')
+	local viaTheme = UiTheme.font(name)
+	assert(viaTheme == face, "UiTheme.font answers the same item")
+end
+local ok = pcall(function() return Enum.Font.Tahoma end)
+assert(not ok, "Enum.Font has no Tahoma, and the offline Enum must say so the way the engine does")
 
 -- 5. A LIST ROW IS GOLD, AND A MENU ITEM IS NOT A ROW.
 --
@@ -4470,7 +5237,7 @@ return "6 loadout invariants: contiguous slots, fastest default, digits, cost, s
 		["ModuleManager", moduleManagerTests],
 		["GameMode", gameModeTests],
 		["ModuleMembers", buildMemberSuite()],
-		["ClientSmoke", buildClientSmokeSuite()],
+		["ClientBoot", buildClientBootSuite()],
 	];
 
 	let failures = 0;

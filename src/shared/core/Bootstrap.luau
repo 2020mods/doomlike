@@ -97,9 +97,21 @@ function Bootstrap.requireModule(parent: Instance, name: string, required: { str
 
 	local ok, result = pcall(require, moduleScript :: any)
 	if not ok then
+		--[=[
+			WHAT THIS LINE MAY CLAIM.
+
+			`require` reports only "Requested module experienced an error while
+			loading"; the module's own error is printed by the engine one entry
+			earlier. This message used to add "if it says 'is not a valid
+			member', the file never reached the place -- Rojo sync, not code".
+			The first time it was read, the earlier entry was
+			`Tahoma is not a valid member of "Enum.Font"`: a wrong name in the
+			code, with the file synced perfectly. So it points at the entry
+			above and names the one case that does mean a sync problem.
+		]=]
 		error(
 			string.format(
-				"[godlike] requiring %s failed: %s. If it says 'is not a valid member', the file never reached the place -- Rojo sync, not code",
+				"[godlike] requiring %s failed: %s. The module's own error is the entry ABOVE this one in Output, with the file and line. Only 'X is not a valid member of <a Folder or a script>' there means a file did not reach the place; anything else is the code",
 				moduleScript:GetFullName(),
 				tostring(result)
 			),
