@@ -45,8 +45,27 @@ Every part below is a **normal anchored `Part`**. There are no triggers, no `Cli
 | `Endpoint` | `Part` | **yes** (not for `MAP00`) | The finish. The **foot level must be between the part's bottom and top** (`ZoneTest.onPlate`, +/-0.5 studs). A plate flush with the floor works; a plate *hanging above* the floor or *sunk below* it does not. |
 | `Zone01`, `Zone02`, … | `Part` | no | Splits. Invisible, `CanCollide` off, `CanQuery` on. Numbered from `01`. |
 | `Checkpoint01`, … | `Part` | no | Respawn points. Invisible or not — it is a box, so make it cover the floor you want to come back to. |
-| `Title` | `StringValue` | no | Shown in the menu instead of the folder name. |
-| `Blurb` | `StringValue` | no | One line under the title. |
+| `Title` | `StringValue` **or attribute** | no | Shown in the menu instead of the folder name. On the **map folder**, not on Workspace. |
+| `Blurb` | `StringValue` **or attribute** | no | One line, drawn on the `MAP` tab of the game menu. On the **map folder**. |
+
+### `Title` and `Blurb` are two spellings of the same thing
+
+`MapDefs.textOf` reads a **String attribute first, then a `StringValue` child**,
+and an empty string counts as absent:
+
+```
+MAP01
+├── Title   StringValue   "entryway"      <- works
+└── Blurb   StringValue   "the first jump" <- works
+
+MAP01  (Attributes: Title = "entryway", Blurb = "the first jump")  <- also works
+```
+
+Both are read from the **map folder**. An attribute set on `Workspace` is a note
+to yourself: nothing reads it, and the menu keeps printing `MAP01`.
+
+Prefer the `StringValue` child: it is visible in the Explorer tree, so a map's
+name is readable without selecting the folder and opening Properties.
 
 Rules that the code enforces, and what happens when you get them wrong:
 
