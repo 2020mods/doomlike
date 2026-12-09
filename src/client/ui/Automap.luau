@@ -152,7 +152,7 @@ function Automap.new(getRootPart: () -> BasePart?, getYaw: () -> number): Automa
 	title.TextSize = 18
 	title.TextColor3 = Color3.fromRGB(220, 38, 38)
 	title.TextXAlignment = Enum.TextXAlignment.Left
-	title.Text = "MAP01: PARKOUR TEST ARENA  [` close | Scroll zoom]"
+	title.Text = "MAP01: PARKOUR TEST ARENA  [N close | Scroll zoom]"
 	title.ZIndex = 10
 	title.Parent = backdrop
 
@@ -181,7 +181,16 @@ function Automap.new(getRootPart: () -> BasePart?, getYaw: () -> number): Automa
 				return
 			end
 
-			if input.KeyCode == Enum.KeyCode.Backquote then
+			--[=[
+				N, NOT THE TILDE AND NOT M.
+
+				The tilde became the game menu, so the automap needed a key of
+				its own. M was the first choice and it is taken: `Movement`
+				cycles the movement profile on M, and two screens on one key
+				means one of them never opens. N is free, is next to M, is not a
+				movement key, and no game has an opinion about it.
+			]=]
+			if input.KeyCode == Enum.KeyCode.N then
 				self:SetOpen(not self._isOpen)
 			elseif self._isOpen then
 				if

@@ -41,6 +41,7 @@
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local RunCore = require(Shared:WaitForChild("maps"):WaitForChild("RunCore"))
@@ -131,11 +132,26 @@ function Run.Init(_self: any, manager: any)
 end
 
 function Run.Start(_self: any, _manager: any)
-	restartConnection = game:GetService("UserInputService").InputBegan:Connect(function(input: InputObject, processed: boolean)
+	restartConnection = UserInputService.InputBegan:Connect(function(input: InputObject, processed: boolean)
 		if processed then
 			return
 		end
+		--[=[
+			R IS REFUSED WHILE A SCREEN HAS THE CURSOR.
+
+			The game menu on the tilde and the roster on Tab both release the
+			mouse, and a player reading a page is not asking to restart their
+			run. The check is the same one the panels use: a focused text box
+			has already eaten the input, and a released cursor means a screen.
+
+			It is deliberately NOT a check on the panels themselves -- that
+			would be three dependencies for one key. The cursor is one fact and
+			both screens set it for the same reason.
+		]=]
 		if input.KeyCode == Enum.KeyCode.R and state.Phase ~= "idle" then
+			if UserInputService.MouseBehavior ~= Enum.MouseBehavior.LockCenter then
+				return
+			end
 			Run.restart()
 		end
 	end)

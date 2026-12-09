@@ -12,10 +12,10 @@
 
 	WHY IT IS A SERVICE AND NOT PART OF THE PANEL.
 
-	The panel draws. It is created once and destroyed on Stop, and it must not
+	The panel draws. It is built by the game menu and destroyed with it, and it must not
 	be the memory of the session: the camera reads sensitivity every frame and
-	cannot depend on a ScreenGui still existing. The values live here, the panel
-	is a view onto them, and closing the panel changes nothing.
+	depend on a ScreenGui this module owns. The values live here, the panel is a
+	view onto them, and closing the panel changes nothing.
 
 	WHY PER PLAYER.
 
@@ -27,15 +27,16 @@
 
 	INPUT.
 
-	RightShift opens, Escape and RightShift close, arrows and Enter are the
-	panel's. RightShift USED TO MEAN "walk" in the movement core, beside
+	Nothing here opens it any more: the game menu on the tilde owns the
+	settings tab, and this service keeps the values and the session decisions.
+	The key that used to open it was the RIGHT SHIFT, which USED TO MEAN "walk"
+	in the movement core, beside
 	LeftShift; that binding is gone, because a key that both slows the player
 	and opens a modal is a key that does neither reliably.
 ]=]
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
-local UserInputService = game:GetService("UserInputService")
 local RunService = game:GetService("RunService")
 
 local SettingsCore = require(ReplicatedStorage.Shared.settings.SettingsCore)
@@ -49,12 +50,13 @@ local SettingsService = {
 	Dependencies = { "GameMode", "Movement", "Camera", "Run", "MenuService", "SettingsPanel" },
 }
 
-local panel: any = nil
+-- The panel the game menu built and lent here. Nil until it exists, and nil
+-- again on Stop: this service never owns a screen any more.
+local view: any = nil
 local managerRef: any = nil
 local gameMode: any = nil
 local movement: any = nil
 local camera: any = nil
-local connection: RBXScriptConnection? = nil
 
 --- The live values. The panel draws from this table directly.
 local values: SettingsCore.Values = {}
@@ -123,10 +125,10 @@ local function save(playerId: string)
 end
 
 local function push()
-	if not panel then
+	if not view then
 		return
 	end
-	panel:SetValues(values)
+	view:SetValues(values)
 end
 
 --[=[
@@ -166,9 +168,19 @@ local function onAdjust(rowId: string, direction: number)
 	end
 end
 
+--[=[
+	CLOSE AND LEAVE GO THROUGH THE MENU NOW, BECAUSE THE MENU OWNS THE FRAME.
+
+	The settings rows live in a tab. Hiding the rows without hiding the page
+	leaves a page with a blank column, and hiding the page from here would be
+	this module closing a screen it does not own. So `close` asks the menu
+	service -- one owner, one call.
+]=]
+
 local function close()
-	if panel then
-		panel:Hide()
+	local menu = managerRef and managerRef:get("GameMenuService")
+	if menu and menu.hide then
+		menu.hide()
 	end
 end
 
@@ -189,9 +201,9 @@ end
 local function leaveToMenu()
 	local run = managerRef and managerRef:get("Run")
 	if not (run and run.runState() and run.runState().Phase ~= "idle") then
-		-- Nothing to leave. Say so on the panel rather than doing nothing.
-		if panel then
-			panel:SetStatus("NOT IN A RUN RIGHT NOW")
+		-- Nothing to leave. Say so on the rows rather than doing nothing.
+		if view then
+			view:SetStatus("NOT IN A RUN RIGHT NOW")
 		end
 		return
 	end
@@ -211,8 +223,8 @@ local function leaveToMenu()
 	elseif gameMode then
 		gameMode.set(Players.LocalPlayer, "Menu")
 	end
-	if panel then
-		panel:SetStatus("")
+	if view then
+		view:SetStatus("")
 	end
 	close()
 end
@@ -223,22 +235,6 @@ local function onActivate(rowId: string)
 	elseif rowId == "Close" then
 		close()
 	end
-end
-
-local function open()
-	if not panel then
-		return
-	end
-	--[=[
-		NO SETTINGS FROM THE FRONT DOOR WHEN NOTHING IS RUNNING.
-
-		The panel is available in both modes on purpose: FOV and sensitivity are
-		worth changing before you start. What it must NOT do is pretend to leave
-		a map that was never entered -- so `leaveToMenu` is refused by the
-		handler below rather than by hiding the row, and the row says so.
-	]=]
-	push()
-	panel:Show()
 end
 
 function SettingsService.Init(_self: any, manager: any)
@@ -262,38 +258,26 @@ function SettingsService.Start(_self: any, manager: any)
 			feature that is absent must be a line in Output, not a key that
 			quietly does not work.
 		]=]
-		warn("[godlike settings] SettingsPanel did not load; RightShift will do nothing. See the module failures above.")
+		warn("[godlike settings] SettingsPanel did not load; the settings tab will be empty. See the module failures above.")
 		return
 	end
-	panel = factory.new()
-	panel:SetHandlers({
-		OnAdjust = onAdjust,
-		OnActivate = onActivate,
-		OnClose = close,
-	})
+	--[=[
+		NO PANEL HERE ANY MORE, ON PURPOSE.
+
+		This service used to build the modal `SettingsPanel` and wire it to these
+		handlers. The panel is now built by `GameMenuService` with the menu's
+		page as its parent, and the handlers still live here -- `adjust` and
+		`activate` are published below and the menu calls them. Building a
+		second panel here as well would be a second widget drawing the same
+		values in a frame nobody can open.
+
+		The factory lookup above stays: it is the check that the widget loaded,
+		and it is the one line that says so in Output when it did not.
+	]=]
 
 	applyAll()
 	push()
 
-	connection = UserInputService.InputBegan:Connect(function(input: InputObject, processed: boolean)
-		if processed then
-			return
-		end
-		if UserInputService:GetFocusedTextBox() ~= nil then
-			return
-		end
-		if input.KeyCode ~= Enum.KeyCode.RightShift then
-			return
-		end
-		if not panel then
-			return
-		end
-		if panel:IsVisible() then
-			close()
-		else
-			open()
-		end
-	end)
 
 	--[=[
 		THE SAVE ARRIVES LATE.
@@ -330,19 +314,15 @@ function SettingsService.Start(_self: any, manager: any)
 end
 
 function SettingsService.Stop(_self: any, _manager: any)
-	if connection then
-		connection:Disconnect()
-		connection = nil
-	end
-	if panel then
-		panel:Destroy()
-		panel = nil
+	if view then
+		view:Destroy()
+		view = nil
 	end
 end
 
 function SettingsService.Debug(_self: any, _manager: any): { [string]: any }
 	return {
-		open = panel ~= nil and panel:IsVisible(),
+		open = view ~= nil and view:IsVisible(),
 		saved = loadedFromSave,
 		values = SettingsCore.toSaved(values),
 	}
@@ -352,6 +332,45 @@ end
 	FOR THE PANEL, AND FOR ANYTHING ELSE THAT NEEDS TO CHANGE A SETTING WITHOUT
 	A KEYBOARD -- the command bar, a future options hotkey, a test.
 ]=]
+--[=[
+	THE TWO HANDLERS, PUBLISHED BECAUSE THERE ARE NOW TWO SCREENS.
+
+	`SettingsPanel` reports a press to whoever built it. The modal was built by
+	this service; the embedded tab is built by `GameMenuService`. Both have to
+	end up in `onAdjust`/`onActivate` -- the code that applies a value and the
+	code that decides what "leave to menu" means -- so those two are named here
+	instead of being reachable only through a closure inside this file.
+]=]
+
+--[=[
+	THE PANEL ARRIVES FROM OUTSIDE.
+
+	`GameMenuService` constructs `SettingsPanel` with its own page as the
+	parent, and the values have to be pushed into that instance -- not into a
+	second one built here. This is the wire between the two services, and it is
+	one line because that is all the coupling there should be: the menu decides
+	where the rows are drawn, this module decides what they mean.
+]=]
+
+---@param panel any
+function SettingsService.attach(panel: any)
+	view = panel
+	if view then
+		view:SetValues(values)
+	end
+end
+
+---@param rowId string
+---@param direction number
+function SettingsService.adjust(rowId: string, direction: number)
+	onAdjust(rowId, direction)
+end
+
+---@param rowId string
+function SettingsService.activate(rowId: string)
+	onActivate(rowId)
+end
+
 function SettingsService.get(id: string): any
 	return values[id]
 end
@@ -385,7 +404,7 @@ end
 --- Whether the panel exists and is up. The leaderboard reads this so Tab
 --- cannot open a list underneath a modal.
 function SettingsService.isOpen(): boolean
-	return panel ~= nil and panel:IsVisible()
+	return view ~= nil and view:IsVisible()
 end
 
 -- silence the unused import while keeping the module list honest

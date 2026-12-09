@@ -25,8 +25,29 @@
 ]=]
 local Overlays = {
 	Name = "Overlays",
-	Dependencies = { "Camera", "Movement", "SettingsService", "Automap", "LeaderboardPanel" },
+	--[=[
+	THE GATE IS NOW THE GAME MENU, NOT THE SETTINGS MODAL.
+
+	Tab is refused while the tilde page is up: the page is a full sheet with a
+	released cursor, and a roster sliding in over it reads as the page being
+	broken. The old gate asked the settings modal, which no longer exists as a
+	thing you can open.
+
+	`GameMenuService` depends on `Run` and `Speed`; this module depends on
+	neither, so asking it here adds no cycle.
+]=]
+Dependencies = { "Camera", "Movement", "GameMenuService", "Automap", "LeaderboardPanel" },
 }
+
+--[=[
+	THE CHECKPOINT REDUCER, REQUIRED AT THE TOP.
+
+	An inline `require` inside a lambda runs on the first Tab, which makes the
+	first Tab slower than every other one and makes a missing module a runtime
+	error instead of a load failure. It is a pure shared module, so it can be
+	required with the rest.
+]=]
+local Checkpoints = require(game:GetService("ReplicatedStorage").Shared.maps.Checkpoints)
 
 local automap: any = nil
 local leaderboard: any = nil
@@ -35,9 +56,23 @@ function Overlays.Start(_self: any, manager: any)
 	local camera = manager:get("Camera")
 	local player = game:GetService("Players").LocalPlayer
 
-	local settings = manager:get("SettingsService")
+	local gameMenu = manager:get("GameMenuService")
+	local speed = manager:get("Speed")
 	leaderboard = manager:get("LeaderboardPanel").new(function()
-		return settings.isOpen()
+		return gameMenu.isOpen()
+	end, function()
+		-- The local player's own run, for the row with their name on it. The
+		-- clock and the checkpoint state live on this machine, so the roster
+		-- merges them in rather than pretending the server knows.
+		local state = speed and speed.runState and speed.runState()
+		if not state then
+			return nil
+		end
+		return {
+			Stage = if state.Stage ~= "" then state.Stage else nil,
+			Respawns = state.Respawns,
+			Ranked = Checkpoints.ranked(state),
+		}
 	end)
 
 	local factory = manager:get("Automap")

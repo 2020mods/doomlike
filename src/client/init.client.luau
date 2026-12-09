@@ -160,6 +160,21 @@ end
 add(Shared:WaitForChild("config"), "ScaleConfig")
 add(Shared:WaitForChild("util"), "MathUtil")
 
+--[=[
+	THE SERVICES THE CLIENT TALKS TO BY NAME.
+
+	`MapService` is registered on both sides: the server owns the teleport, and
+	the client reads `mapOf` to answer "which map am I on" for the menu's map
+	tab. It is the same module in both manifests, which is how the place has
+	always shared code -- one copy in ReplicatedStorage, required on the side
+	that needs it.
+
+	Registering it here rather than declaring a dependency the manager cannot
+	satisfy: a client module that lists `MapService` needs the manifest to have
+	it, and the structural check reads that off the manifest.
+]=]
+add(Shared:WaitForChild("services"), "MapService")
+
 -- The settings model. Shared, because the values are validated the same way
 -- whoever reads them, and loadable without a place so the rules can be tested
 -- offline -- which is where the clamping and the row order are checked.
@@ -179,6 +194,16 @@ add(clientRoot:WaitForChild("ui"), "LeaderboardPanel")
 -- The settings screen. A widget like the ones above, and a factory for the
 -- same reason: SettingsService decides when it exists and what a press means.
 add(clientRoot:WaitForChild("ui"), "SettingsPanel")
+--[=[
+	THE GAME MENU ON THE TILDE, AND THE WEAPON IN THE HAND.
+
+	`GameMenu` is the tabbed page that now owns the settings; `SettingsPanel`
+	above is the widget it embeds, so the tab is the same code as the old modal.
+	`WeaponPanel` is the viewmodel. Both are factories and both are loaded here
+	because a service constructs them by name.
+]=]
+add(clientRoot:WaitForChild("ui"), "GameMenu")
+add(clientRoot:WaitForChild("ui"), "WeaponPanel")
 
 -- Diagnostics.
 add(Shared:WaitForChild("diagnostics"), "PlaceDump")

@@ -189,6 +189,46 @@ function RunRecord.Stop(_self: any, _manager: any)
 	table.clear(history)
 end
 
+--[=[
+	THE TWO ANSWERS A ROSTER ASKS FOR, AND WHY THEY ARE NOT ONE TABLE.
+
+	`best` is per map -- a player is not "fast", they are fast on MAP01 -- so
+	the roster needs the player's best across all maps AND the map it was set
+	on, which are two numbers and one name. `history` is a list of every
+	finish in the session, so the count is a scan; the session is small and the
+	scan happens when somebody opens a screen, not per frame.
+]=]
+
+--- The player's best time across every map, and the map it was set on.
+---@param player Player
+---@return string?, number?
+function RunRecord.bestOfAll(player: Player): (string?, number?)
+	local theirBest = best[player]
+	if not theirBest then
+		return nil, nil
+	end
+	local bestMap, bestSeconds = nil, nil
+	for mapId, seconds in theirBest do
+		if bestSeconds == nil or seconds < bestSeconds then
+			bestMap, bestSeconds = mapId, seconds
+		end
+	end
+	return bestMap, bestSeconds
+end
+
+--- How many runs this player has finished in this session.
+---@param player Player
+---@return number
+function RunRecord.finishesOf(player: Player): number
+	local count = 0
+	for _, row in history do
+		if row.Player == player.Name then
+			count += 1
+		end
+	end
+	return count
+end
+
 --- The best time this player has for this map, or nil.
 ---@param player Player
 ---@param mapId string

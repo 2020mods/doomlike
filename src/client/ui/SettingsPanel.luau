@@ -142,34 +142,72 @@ local function makeRow(order: number, row: SettingsCore.Row, value: any, selecte
 	return frame
 end
 
-function SettingsPanel.new(): SettingsPanel
-	local playerGui, gui = UiRegistry.claim("GodlikeSettings")
-	assert(playerGui and gui, "SettingsPanel.new needs a PlayerGui")
-	gui.IgnoreGuiInset = true
-	-- Above the menu (which sits lower) and below nothing that matters: this is
-	-- a modal, and it is drawn last so it is read first.
-	gui.DisplayOrder = 200
-	gui.Enabled = false
-	gui.Parent = playerGui
+--[=[
+	EMBEDDED OR A MODAL, AND WHY BOTH.
 
-	local backdrop = Instance.new("Frame")
-	backdrop.Name = "Backdrop"
-	backdrop.Size = UDim2.fromScale(1, 1)
-	backdrop.BackgroundColor3 = color(UiConfig.Colors.Black)
-	backdrop.BackgroundTransparency = 0.08
-	backdrop.BorderSizePixel = 0
-	backdrop.Parent = gui
+	The settings were a modal on RightShift. They are now one TAB of the game
+	menu on the tilde, and a tab cannot paint a full-screen backdrop over the
+	page it is a tab of. So the same widget draws itself in one of two places:
 
-	local box = Instance.new("Frame")
-	box.Name = "Box"
-	box.AnchorPoint = Vector2.new(0.5, 0.5)
-	box.Position = UDim2.fromScale(0.5, 0.5)
-	box.Size = UDim2.fromOffset(UiTheme.PanelWidth, 0)
-	box.AutomaticSize = Enum.AutomaticSize.Y
-	box.BackgroundColor3 = color(UiConfig.Colors.Black)
-	box.BackgroundTransparency = 0
-	box.BorderSizePixel = 0
-	box.Parent = gui
+	  * with a `parent` argument -- inside the menu's content area, no backdrop,
+	    no box of its own, no display order of its own;
+	  * without one -- the old modal, which is still what the first second of
+	    the session uses and what a future "open settings from the roster"
+	    would use.
+
+	The alternative was a second settings widget, and two screens drawing the
+	same rows is two screens that disagree the first time a row changes.
+]=]
+
+---@param parent Frame? draw inside this instead of on a page of its own
+function SettingsPanel.new(parent: Frame?): SettingsPanel
+	local playerGui, gui
+	local backdrop: Frame? = nil
+	local box: Frame
+
+	if parent then
+		-- Embedded: the page belongs to the menu, and this widget owns nothing
+		-- outside the frame it was handed.
+		gui = nil :: any
+		box = Instance.new("Frame")
+		box.Name = "SettingsTab"
+		box.Size = UDim2.new(1, 0, 0, 0)
+		box.AutomaticSize = Enum.AutomaticSize.Y
+		box.BackgroundTransparency = 1
+		box.BorderSizePixel = 0
+		box.Parent = parent
+	else
+		playerGui, gui = UiRegistry.claim("GodlikeSettings")
+		assert(playerGui and gui, "SettingsPanel.new needs a PlayerGui")
+		gui.IgnoreGuiInset = true
+		-- Above the menu (which sits lower) and below nothing that matters: this
+		-- is a modal, and it is drawn last so it is read first.
+		gui.DisplayOrder = 200
+		gui.Enabled = false
+		gui.Parent = playerGui
+
+		box = Instance.new("Frame")
+		box.Name = "Box"
+		box.AnchorPoint = Vector2.new(0.5, 0.5)
+		box.Position = UDim2.fromScale(0.5, 0.5)
+		box.Size = UDim2.fromOffset(UiTheme.PanelWidth, 0)
+		box.AutomaticSize = Enum.AutomaticSize.Y
+		box.BackgroundColor3 = color(UiConfig.Colors.Black)
+		box.BackgroundTransparency = 0
+		box.BorderSizePixel = 0
+		box.Parent = gui :: any
+	end
+
+	-- The modal's dimmed page. Embedded, the menu's own sheet is already there.
+	if not parent and gui then
+		backdrop = Instance.new("Frame")
+		backdrop.Name = "Backdrop"
+		backdrop.Size = UDim2.fromScale(1, 1)
+		backdrop.BackgroundColor3 = color(UiConfig.Colors.Black)
+		backdrop.BackgroundTransparency = 0.08
+		backdrop.BorderSizePixel = 0
+		backdrop.Parent = gui
+	end
 
 	local padding = Instance.new("UIPadding")
 	padding.PaddingLeft = UDim.new(0, 18)
@@ -191,7 +229,8 @@ function SettingsPanel.new(): SettingsPanel
 	title.TextSize = 40
 	title.TextColor3 = color(UiConfig.Colors.White)
 	title.TextXAlignment = Enum.TextXAlignment.Center
-	title.Text = "SETTINGS"
+	-- Embedded, the tab already says SETTINGS; the page must not say it twice.
+	title.Text = if parent then "" else "SETTINGS"
 	title.LayoutOrder = 0
 	title.Parent = box
 
@@ -230,11 +269,16 @@ function SettingsPanel.new(): SettingsPanel
 	hint.TextTransparency = 0.55
 	hint.TextXAlignment = Enum.TextXAlignment.Center
 	hint.Text = "UP DOWN  SELECT     LEFT RIGHT  CHANGE     ENTER  ACTIVATE     ESC  CLOSE"
+	if parent then
+		hint.Text = "UP DOWN  SELECT     LEFT RIGHT  CHANGE     ENTER  ACTIVATE"
+	end
 	hint.LayoutOrder = 3
 	hint.Parent = box
 
 	local built = setmetatable({
 		_gui = gui,
+		_embedded = parent ~= nil,
+		_shown = false,
 		_box = box,
 		_rows = {},
 		_values = {},
@@ -245,7 +289,9 @@ function SettingsPanel.new(): SettingsPanel
 	}, SettingsPanel)
 	local self = (built :: any) :: Internal
 
-	self._gui.Parent = playerGui
+	if gui then
+		self._gui.Parent = playerGui :: any
+	end
 	self._box = box
 	--[=[
 		NOTHING IS DRAWN UNTIL IT IS FIRST OPENED.
@@ -260,14 +306,23 @@ function SettingsPanel.new(): SettingsPanel
 	table.insert(
 		self._connections,
 		UserInputService.InputBegan:Connect(function(input: InputObject, processed: boolean)
-			if processed or self._destroyed or not self._gui.Enabled then
+			if processed or self._destroyed then
+				return
+			end
+			-- The modal is gated by its own GUI being enabled; the embedded tab
+			-- is only live while the menu's settings tab is the shown one, and
+			-- that is what `IsVisible` answers.
+			if not self:IsVisible() then
 				return
 			end
 			if UserInputService:GetFocusedTextBox() ~= nil then
 				return
 			end
 			local key = input.KeyCode
-			if key == Enum.KeyCode.Escape or key == Enum.KeyCode.RightShift then
+			-- Escape only. Right Shift used to close this too, and it is now
+			-- unbound everywhere: a panel closed by a key that opens nothing
+			-- is a key the player has to remember for no reason.
+			if key == Enum.KeyCode.Escape then
 				local handlers = self._handlers
 				if handlers then
 					handlers.OnClose()
@@ -363,9 +418,21 @@ function SettingsPanel.SetValues(self: SettingsPanel, values: { [string]: any })
 	end
 end
 
+--[=[
+	SHOWN IS NOT THE SAME AS ENABLED, ONCE THERE ARE TWO HOMES.
+
+	The modal is shown by enabling its GUI. The embedded tab lives inside a
+	parent that decides whether it is on screen, so `_shown` is the flag both
+	shapes read -- and `IsVisible` answers from it rather than from a GUI the
+	embedded one does not have.
+]=]
+
 function SettingsPanel.Show(self: SettingsPanel)
 	local internal = self :: any
-	internal._gui.Enabled = true
+	internal._shown = true
+	if internal._gui then
+		internal._gui.Enabled = true
+	end
 	-- Start at the top every time: a panel that remembers the cursor from a
 	-- previous visit looks like it opened on a random row.
 	internal._index = 1
@@ -373,11 +440,15 @@ function SettingsPanel.Show(self: SettingsPanel)
 end
 
 function SettingsPanel.Hide(self: SettingsPanel)
-	(self :: any)._gui.Enabled = false
+	local internal = self :: any
+	internal._shown = false
+	if internal._gui then
+		internal._gui.Enabled = false
+	end
 end
 
 function SettingsPanel.IsVisible(self: SettingsPanel): boolean
-	return (self :: any)._gui.Enabled
+	return (self :: any)._shown == true
 end
 
 function SettingsPanel.Destroy(self: SettingsPanel)
@@ -390,7 +461,12 @@ function SettingsPanel.Destroy(self: SettingsPanel)
 		connection:Disconnect()
 	end
 	table.clear(internal._connections)
-	internal._gui:Destroy()
+	if internal._embedded then
+		-- The box is ours; the page it sits on is not.
+		internal._box:Destroy()
+	else
+		internal._gui:Destroy()
+	end
 end
 
 return SettingsPanel

@@ -1896,7 +1896,160 @@ check(
 		"RightShift is not a read input any more",
 		"a key that both slows the player and opens a modal does neither reliably");
 	check(/IsKeyDown\(Enum\.KeyCode\.LeftShift\)/.test(system), "LeftShift still is");
-	check(/KeyCode\.RightShift/.test(settings), "and RightShift opens the settings screen");
+	//[=[
+	// RIGHT SHIFT IS UNBOUND, AND THE TILDE IS THE ONLY WAY TO THE SETTINGS.
+	//
+	// The key was chosen when the settings had to live somewhere and Right
+	// Shift was the one key nothing else wanted. They now live in a tab of the
+	// game menu on the tilde, and a second key that opens the same values is a
+	// second way for the screen to be open in a state the other does not know
+	// about. So: no Right Shift in the input path anywhere, and exactly one
+	// module opens the menu.
+	//]=]
+	for (const file of ["services/SettingsService.luau", "ui/SettingsPanel.luau"]) {
+		const source = fs.readFileSync(path.join(clientRoot, file), "utf8");
+		check(!/InputBegan[\s\S]{0,400}?KeyCode\.RightShift/.test(source),
+			file + " does not open anything on Right Shift");
+	}
+	const menuService = fs.readFileSync(path.join(clientRoot, "services", "GameMenuService.luau"), "utf8");
+	check(/KeyCode\.Backquote/.test(menuService), "the game menu is on the tilde");
+	check((menuService.match(/KeyCode\.Backquote/g) || []).length === 1,
+		"and one module owns that key -- two listeners on one key toggle against each other");
+}
+
+//[=[
+// EVERY KEY THE MENU LISTS IS A KEY SOMETHING READS, AND EVERY EDIT KEY IS IN
+// THE MENU.
+//
+// The controls tab is hand-written prose, which is exactly the kind of thing
+// that goes stale the first time a key moves -- and this task moved four of
+// them at once. So the list is checked against the code:
+//
+//   * each key named in the menu has a listener somewhere in src/client;
+//   * Right Shift is not bound anywhere, because the menu says it is not.
+//
+// The second half is the one that matters. "Right Shift opens the settings" was
+// true for three tasks and is now false, and only a check that reads both the
+// documentation and the code can tell when they part ways.
+//]=]
+{
+	const menu = fs.readFileSync(path.join(clientRoot, "ui", "GameMenu.luau"), "utf8");
+	const listed = [...menu.matchAll(/\{ "([^"]+)", "[^"]+" \}/g)].map((m) => m[1]);
+	check(listed.length >= 10, "the controls tab lists the keys (found " + listed.length + ")");
+
+	// The whole client tree as one string, so a listener counts wherever it is.
+	const sources = [];
+	const walk = (dir) => {
+		for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+			const full = path.join(dir, entry.name);
+			if (entry.isDirectory()) walk(full);
+			else if (entry.name.endsWith(".luau")) sources.push(fs.readFileSync(full, "utf8"));
+		}
+	};
+	walk(clientRoot);
+	const all = sources.join("\n");
+
+	// KeyCode names per listed control, where the label is not the code name.
+	const CODE = {
+		"W A S D": ["IsKeyDown\\(Enum\\.KeyCode\\.W"],
+		SPACE: ["IsKeyDown\\(Enum\\.KeyCode\\.Space"],
+		"LEFT SHIFT": ["IsKeyDown\\(Enum\\.KeyCode\\.LeftShift"],
+		"LEFT CTRL / C": ["KeyCode\\.LeftControl"],
+		"LEFT ALT": ["KeyCode\\.LeftAlt"],
+		MOUSE: ["KeyCode", "UserInputService"],
+		"MOUSE 1": ["MouseButton1", "UserInputType"],
+		"1 - 5": ["KeyCode\\.One", "KeyCode\\.Five"],
+		R: ["KeyCode\\.R"],
+		TAB: ["KeyCode\\.Tab"],
+		N: ["KeyCode\\.N"],
+		M: ["KeyCode\\.M"],
+		TILDE: ["KeyCode\\.Backquote"],
+		F3: ["KeyCode\\.F3"],
+		F4: ["KeyCode\\.F4"],
+	};
+	for (const key of listed) {
+		const patterns = CODE[key];
+		if (!patterns) {
+			check(false, "the menu lists a key with no check: " + key, "add it to CODE above");
+			continue;
+		}
+		check(patterns.some((p) => new RegExp(p).test(all)), "the menu lists " + key + " and something reads it");
+	}
+	// COMMENTS ARE NOT BINDINGS. The history of the key is worth keeping in the
+	// files that record it, so the check reads the code with the comment lines
+	// removed -- otherwise a sentence about what the key USED to do fails a
+	// check about what it does.
+	const codeOnly = all
+		.split("\n")
+		.filter((line) => !/^\s*--/.test(line))
+		.join("\n");
+	check(!/KeyCode\.RightShift/.test(codeOnly), "Right Shift is bound nowhere, and the menu says so");
+}
+
+//[=[
+// EVERY MODULE A SERVICE BUILDS BY NAME IS IN THE MANIFEST.
+//
+// `manager:get("WeaponPanel")` throws at Start if the manifest never loaded
+// that widget -- and it throws inside a module start, so the symptom is one
+// line of "N module failures" and a feature that silently does not exist. The
+// list check is cheap and it catches the case exactly.
+//]=]
+{
+	const manifest = fs.readFileSync(path.join(clientRoot, "init.client.luau"), "utf8");
+	const services = fs.readdirSync(path.join(clientRoot, "services")).filter((f) => f.endsWith(".luau"));
+	const wanted = new Set();
+	for (const file of services) {
+		const source = fs.readFileSync(path.join(clientRoot, "services", file), "utf8");
+		for (const match of source.matchAll(/manager:get\("([A-Za-z]+)"\)/g)) {
+			wanted.add(match[1]);
+		}
+	}
+	for (const name of wanted) {
+		// Only modules that need an EXPLICIT line. Everything in
+		// client/services and client/core is loaded by a folder manifest, and
+		// the whole of shared/maps is registered by hand already -- so the
+		// only way to be registered implicitly is to be one of those files.
+		// A widget in ui/, or a shared service, is the case this protects.
+		const needsALine =
+			fs.existsSync(path.join(clientRoot, "ui", name + ".luau")) ||
+			fs.existsSync(path.join(SRC, "shared", "services", name + ".luau"));
+		if (!needsALine) continue;
+		const loaded = new RegExp('"ui"\\), "' + name + '"|"services"\\), "' + name + '"|requireModule\\([^)]*, "' + name + '"');
+		check(loaded.test(manifest), "the manifest loads " + name + ", which a service asks for by name");
+	}
+}
+
+//[=[
+// THE GAME MENU IS THE SAME STYLE AS EVERY OTHER SCREEN.
+//
+// Black page, white ink, one slab for selection -- the theme's palette, not a
+// second one. The failure this prevents is the one 13 fixed for the map list:
+// a new screen with its own colours, which then drifts from the rest.
+//]=]
+{
+	const menu = fs.readFileSync(path.join(clientRoot, "ui", "GameMenu.luau"), "utf8");
+	check(/UiTheme\.color\(UiTheme\.Palette\.Background\)/.test(menu), "the menu page is the theme's background");
+	check(/UiTheme\.color\(UiTheme\.Palette\.Ink\)/.test(menu), "and its text is the theme's ink");
+	check(/UiTheme\.color\(UiTheme\.Palette\.Slab\)/.test(menu), "and a selected tab is the theme's slab");
+	check(!/Color3\.fromRGB\(\s*(?:2[0-9]{2}|1[0-9]{2})\s*,/.test(menu), "with no colour literals of its own",
+		"a second palette is how two screens stop matching");
+	check(/UiTheme\.TabTextSize|UiTheme\.TabHeight/.test(menu), "and its measurements come from the theme");
+}
+
+// THE STOCK INVENTORY AND THE STOCK PLAYER LIST ARE HIDDEN.
+//
+// The backpack is an inventory this game does not use -- the weapons are on the
+// digits -- and the stock player list is the screen Tab replaced. Both are
+// CoreGui, both are on by default, and leaving either on is a second interface
+// drawn over this one.
+{
+	const coreGui = fs.readFileSync(path.join(clientRoot, "services", "CoreGui.luau"), "utf8");
+	check(/Name = "CoreGui"/.test(coreGui), "there is a module that owns CoreGui");
+	for (const kind of ["Backpack", "PlayerList", "Chat", "Health"]) {
+		check(new RegExp("Enum\\.CoreGuiType\\." + kind).test(coreGui), "CoreGui hides " + kind);
+	}
+	check(coreGui.includes("SetCoreGuiEnabled(kind, false)"), "by asking for it to be disabled");
+	check(/pcall/.test(coreGui), "and each call is guarded: the enum does not exist in every build");
 }
 
 // THE LEADERBOARD STARTS CLOSED AND ASKS BEFORE IT OPENS.
@@ -1908,9 +2061,17 @@ check(
 	check(/isBlocked/.test(leaderboard), "and Tab asks before it opens",
 		"a list sliding in under the settings modal reads as the modal being broken");
 
+	//[=[
+	// THE GATE MOVED WITH THE SCREEN.
+	//
+	// Tab was refused under the settings modal; it is now refused under the
+	// game menu, which is the thing that can be open over a full page. The
+	// dependency is declared, not looked up: a global lookup is how a widget
+	// ends up depending on something the manager never proved was loaded.
+	//]=]
 	const overlays = fs.readFileSync(path.join(SRC, "client", "services", "Overlays.luau"), "utf8");
-	check(/settings\.isOpen\(\)/.test(overlays), "the gate is the settings service's own answer");
-	check(/"SettingsService"/.test(overlays), "and it is a declared dependency, not a global lookup");
+	check(/gameMenu\.isOpen\(\)/.test(overlays), "the gate is the game menu's own answer");
+	check(/"GameMenuService"/.test(overlays), "and it is a declared dependency, not a global lookup");
 }
 
 // THE SETTINGS ROWS MUST BE WIRED TO SOMETHING THAT CAN CHANGE.

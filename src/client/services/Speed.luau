@@ -374,6 +374,12 @@ function Speed.Debug(_self: any, _manager: any): { [string]: any }
 	}
 end
 
+--- The map this service is counting, or "" before a deploy. The game menu's
+--- map tab reads it: the tab is asked to draw "what am I running".
+function Speed.currentMap(): string
+	return mapId
+end
+
 --- The live checkpoint state, for the dump.
 function Speed.runState(): any
 	return run
