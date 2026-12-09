@@ -87,6 +87,8 @@ CS 1.6 physics is not a "setting", it is the product. If acceleration is not 5, 
 | Unit tests | `tests/run_luau_tests.mjs` | core maths, profile parameters, data |
 | End-to-end scenarios | `Parkour` in the same file | all of `PM_PlayerMove` against a synthetic world |
 | Structure | `tests/check_project_structure.mjs` | the Rojo tree, absence of forbidden dependencies |
+| Names | `tests/luau_scope.mjs`, called by both gates | every name a file reads is a local in scope or a known global; every `Module.member` the source names exists in that module |
+| Load smoke | `ClientSmoke` in `tests/run_luau_tests.mjs` | every module the unit tests do not load runs its body, every widget constructs and takes its first calls, against a stand-in engine that accepts anything -- so it sees an index of nil or a throw at load, and does **not** see a wrong property name or a wrong layout |
 | Studio | by hand | what cannot be checked offline (see 2.4) |
 
 **Rule:** every step of work ends with green `node tests/run_luau_tests.mjs` and `node tests/check_project_structure.mjs`, a formatted `stylua src/` and a commit. The report on the step says separately what is **checked offline** and what **requires Studio**.

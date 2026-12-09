@@ -118,13 +118,16 @@ local function makeRow(order: number, row: SettingsCore.Row, value: any, selecte
 	frame.BorderSizePixel = 0
 	frame.LayoutOrder = order
 
-	-- The slab is the selection, exactly as on the map list: white fill, dark
-	-- text. One rule, one function -- see UiTheme.paintRow.
+	-- The slab is the selection, exactly as on the map list: the scheme's gold
+	-- fill, dark text. One rule, one function -- see UiTheme.paintRow, which
+	-- paints with this same `Palette.Selection`. The line below used to read
+	-- `Palette.Slab`, a key the theme dropped when the white slab became gold:
+	-- `UiTheme.color(nil)` throws, so the first row built took the panel down.
 	local slab = Instance.new("Frame")
 	slab.Name = "Slab"
 	slab.Size = UDim2.new(1, 20, 1, 0)
 	slab.Position = UDim2.fromOffset(-10, 0)
-	slab.BackgroundColor3 = UiTheme.color(UiTheme.Palette.Slab)
+	slab.BackgroundColor3 = UiTheme.color(UiTheme.Palette.Selection)
 	slab.BackgroundTransparency = 1
 	slab.BorderSizePixel = 0
 	slab.Parent = frame

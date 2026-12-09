@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { LuauState } from "/home/user/.local/luau-tools/node_modules/luau-web/src/index.js";
+import { analyze } from "./luau_scope.mjs";
 
 const ROOT = process.cwd();
 const SRC_DIR = path.join(ROOT, "src");
@@ -548,6 +549,344 @@ const vguiTests = String.raw`
 	return "10 VGUI invariants: the bevel tiles, the bar fits its button, windows size to content"
 `;
 
+/*
+	EVERY MEMBER OF A MODULE THAT THE SOURCE NAMES MUST EXIST IN THAT MODULE.
+
+	`UiTheme.color(UiTheme.Palette.Slab)` was in `main` with every gate green.
+	The theme had renamed the key; indexing a table with a name it lacks is nil,
+	not an error, so nothing complained until `color(nil)` ran -- at require
+	time, in a module the client bootstrap loads without a pcall. One stale
+	colour name was the whole client.
+
+	The suites above load the pure modules and assert on what the TESTS name.
+	This one asserts on what the SOURCE names: every `Module.a.b` chain in
+	value position, in every file under src/, is looked up in the real module
+	inside the VM. The chains come from the scope reader, so a type annotation
+	(`WeaponSlots.Slot`) and a field of something else (`slot.Name`) are not
+	mistaken for a read of the module.
+
+	Two things are out of reach and are skipped rather than guessed at:
+	  * a module that is not in PURE_MODULES is not loaded here, so there is
+	    nothing to look it up in;
+	  * a module's own file is skipped, because that is where the members are
+	    DEFINED (`SettingsCore.x = ...` is not a read of a missing member).
+*/
+function buildMemberSuite() {
+	const pureNames = new Set(PURE_MODULES.map(([, name]) => name));
+	const ownFile = new Map(PURE_MODULES.map(([file, name]) => [file, name]));
+	const checks = [];
+	let files = 0;
+	for (const file of collectLuauFiles(SRC_DIR)) {
+		const rel = path.relative(SRC_DIR, file).split(path.sep).join("/");
+		const source = fs.readFileSync(file, "utf8");
+
+		// `local Theme = require(...UiTheme)`: the local's name need not be
+		// the module's. The module is the last name in the require's argument.
+		const alias = new Map();
+		// The argument may be split over lines, so it runs to the first `)`
+		// that ends a line.
+		for (const match of source.matchAll(/^local\s+([A-Za-z_]\w*)\s*(?::[^=\n]+)?=\s*require\(([\s\S]*?)\)\s*$/gm)) {
+			const names = match[2].match(/[A-Za-z_]\w*/g) ?? [];
+			const moduleName = names[names.length - 1];
+			if (pureNames.has(moduleName)) alias.set(match[1], moduleName);
+		}
+		// `gameMode = manager:get("GameMode")`: the manager hands out the
+		// module table itself, so the local is the module under another name.
+		for (const match of source.matchAll(/^\s*([A-Za-z_]\w*)\s*=\s*manager:get\("([A-Za-z_]\w*)"\)\s*$/gm)) {
+			if (pureNames.has(match[2])) alias.set(match[1], match[2]);
+		}
+		if (alias.size === 0) continue;
+		files += 1;
+
+		for (const chain of analyze(source).members) {
+			const moduleName = alias.get(chain.base);
+			if (!moduleName || ownFile.get(rel) === moduleName) continue;
+			const keys = chain.path.map((key) => JSON.stringify(key)).join(", ");
+			checks.push(
+				`check(${JSON.stringify(`src/${rel}:${chain.line}`)}, ${JSON.stringify(moduleName)}, ${moduleName}, { ${keys} })`,
+			);
+		}
+	}
+
+	return `
+local missing = {}
+local checked = 0
+local function check(where, moduleName, root, keys)
+	checked += 1
+	local value = root
+	local trail = moduleName
+	for _, key in keys do
+		-- Only a table can be asked for a member by name. A string, a number
+		-- or a function ends the part of the chain this can vouch for.
+		if type(value) ~= "table" then
+			return
+		end
+		trail = trail .. "." .. key
+		value = value[key]
+		if value == nil then
+			table.insert(missing, where .. " reads " .. trail .. ", which does not exist")
+			return
+		end
+	end
+end
+${checks.join("\n")}
+assert(checked >= 200, "the member check found only " .. checked .. " references; the scope reader has stopped seeing them")
+assert(#missing == 0, #missing .. " member(s) named in src/ do not exist:\\n        " .. table.concat(missing, "\\n        "))
+return checked .. " module members named in ${files} source files all exist"
+`;
+}
+
+/*
+	EVERY CLIENT MODULE IS LOADED, AND EVERY WIDGET IS BUILT AND USED ONCE.
+
+	The suites above execute the pure modules. Nothing executed the other half
+	of the project -- the widgets, the services, the movement system -- so a file there only had
+	to PARSE. Two of them did not survive being run:
+
+	  * `ui/GameMenu` threw while it was being required (a colour key the theme
+	    no longer had). `init.client.luau` requires its manifest without a
+	    pcall, on purpose, so that one throw ended the client bootstrap before
+	    a single module was initialised: no movement, no camera, no menu.
+	  * `ui/WeaponPanel` constructed, then threw on its first `SetWeapon`.
+
+	So this suite does what the first frame of a session does: it runs the body
+	of every module the pure suites do not load, calls `.new()` on every
+	widget, and then makes the first calls a service makes on it.
+
+	THE ENGINE HERE IS A SINK, AND THAT IS A STATED LIMIT.
+
+	The prelude's `Instance` is strict because the map registry is judged on
+	what it reads. A widget touches hundreds of properties the tests have no
+	opinion about, so here an instance accepts any write, and an unknown read
+	or call answers with another sink. That means this suite cannot see a
+	wrong PROPERTY NAME or a wrong layout -- only Studio can. What it can see
+	is the code's own mistakes: an index of nil, a call of nil, an iteration
+	over nil, an error thrown at load. Those are exactly the two above.
+
+	It runs last and puts back every global it replaced.
+*/
+function buildClientSmokeSuite() {
+	// Everything the pure suites do not execute: all of src/client, and the
+	// shared modules that touch the engine (services, the UI registry, ...).
+	// The two entry scripts are left out: they do not return, they run.
+	const pureFiles = new Set(PURE_MODULES.map(([file]) => file));
+	const modules = collectLuauFiles(SRC_DIR)
+		.map((file) => ({
+			rel: path.relative(SRC_DIR, file).split(path.sep).join("/"),
+			name: path.basename(file, ".luau"),
+			source: fs.readFileSync(file, "utf8"),
+		}))
+		.filter((module) => !pureFiles.has(module.rel) && !/\.(client|server)\.luau$/.test(module.rel))
+		.map((module) => ({ ...module, widget: module.rel.startsWith("client/ui/") }));
+
+	const loaders = modules
+		.map(
+			(module) => `
+load(${JSON.stringify(module.rel)}, ${JSON.stringify(module.name)}, ${module.widget}, function()
+${module.source}
+end)`,
+		)
+		.join("\n");
+
+	return `
+local saved = {}
+for _, name in { "game", "workspace", "script", "task", "tick", "UDim", "UDim2", "Vector2", "Enum" } do
+	saved[name] = getfenv(0)[name]
+end
+local savedRequire = getfenv(0).require
+
+local function sink()
+	return setmetatable({}, {
+		__index = function() return sink() end,
+		__newindex = function() end,
+		__call = function() return sink() end,
+		-- A sink in a for-loop is an empty list, the way GetChildren() of a
+		-- fresh instance is. Without this the callable sink is taken for an
+		-- iterator function and the loop body runs on nil.
+		__iter = function() return next, {} end,
+		__add = function() return 0 end,
+		__sub = function() return 0 end,
+		__mul = function() return 0 end,
+		__div = function() return 0 end,
+		__unm = function() return 0 end,
+	})
+end
+
+local Instance = {
+	new = function(className)
+		local properties = { ClassName = className, Name = className }
+		return setmetatable({}, {
+			__index = function(_, key)
+				if properties[key] ~= nil then
+					return properties[key]
+				end
+				return sink()
+			end,
+			__newindex = function(_, key, value)
+				properties[key] = value
+			end,
+		})
+	end,
+}
+
+local function udim2(xs, xo, ys, yo)
+	return { X = { Scale = xs or 0, Offset = xo or 0 }, Y = { Scale = ys or 0, Offset = yo or 0 } }
+end
+UDim2 = {
+	new = udim2,
+	fromOffset = function(x, y) return udim2(0, x, 0, y) end,
+	fromScale = function(x, y) return udim2(x, 0, y, 0) end,
+}
+UDim = { new = function(scale, offset) return { Scale = scale, Offset = offset } end }
+Vector2 = { new = function(x, y) return { X = x or 0, Y = y or 0 } end }
+-- Enum.Font stays the prelude's closed list: a face the theme names must exist.
+Enum = setmetatable({ Font = Enum.Font }, {
+	__index = function(_, enumName)
+		return setmetatable({}, { __index = function(_, item) return enumName .. "." .. item end })
+	end,
+})
+task = sink()
+script = sink()
+workspace = sink()
+tick = function() return 0 end
+
+--[=[
+	ReplicatedStorage.Shared.<folder>.<Module>, whatever the folder.
+
+	The prelude's tree lists the folders the pure modules use. The client also
+	reaches into 'services' and 'util', and it requires shared modules that
+	are not pure and so are not in the registry. A registered module is
+	answered with the real table -- its members are what the code under test
+	will index -- and anything else with a sink.
+]=]
+local function child(_, name)
+	local module = __REGISTRY[name]
+	if module ~= nil then
+		return module
+	end
+	return setmetatable({ Name = name }, {
+		__index = function(_, key)
+			if key == "WaitForChild" or key == "FindFirstChild" then
+				return child
+			end
+			return child(nil, key)
+		end,
+	})
+end
+local replicatedStorage = child(nil, "ReplicatedStorage")
+game = {
+	GetService = function(_, name)
+		if name == "ReplicatedStorage" then
+			return replicatedStorage
+		end
+		return sink()
+	end,
+}
+
+-- UiRegistry is not a pure module (it reads PlayerGui), so it is supplied:
+-- every widget claims its ScreenGui through it.
+__REGISTRY.UiRegistry = {
+	Name = "UiRegistry",
+	claim = function(name)
+		local gui = Instance.new("ScreenGui")
+		gui.Name = name
+		return Instance.new("PlayerGui"), gui
+	end,
+}
+getfenv(0).require = function(target)
+	for _, module in __REGISTRY do
+		if module == target then
+			return module
+		end
+	end
+	-- A module this suite does not hold: a sibling reached through 'script',
+	-- or a shared module that is not pure.
+	return sink()
+end
+
+--[=[
+	THE FIRST CALLS A SERVICE MAKES ON EACH WIDGET.
+
+	Constructing is not using. 'WeaponPanel.new()' succeeded with '_rows = nil'
+	and 'SettingsPanel.new()' succeeds without building a single row -- the row
+	that named a missing colour is built on Show.
+]=]
+local firstUse = {
+	WeaponPanel = function(panel)
+		for _, slot in WeaponSlots.SLOTS do
+			panel:SetWeapon(slot, slot.Id)
+			panel:Render(0, 0, false)
+		end
+		panel:Flash()
+		panel:Raise()
+		panel:SetVisible(true)
+	end,
+	SettingsPanel = function(panel)
+		panel:SetValues(SettingsCore.fromSaved(nil))
+		panel:Show()
+		panel:Hide()
+	end,
+	GameMenu = function(menu)
+		menu:Show()
+		for _, id in menu._order do
+			menu:SetTab(id)
+		end
+		menu:RefreshMap(nil)
+		menu:Hide()
+	end,
+	Menu = function(menu)
+		menu:Refresh()
+		menu:Show()
+		menu:Hide()
+	end,
+}
+
+local failures = {}
+local loaded, built, used = 0, 0, 0
+local function load(rel, name, isWidget, body)
+	local ok, module = pcall(body)
+	if not ok then
+		table.insert(failures, rel .. " throws while it is being required: " .. tostring(module))
+		return
+	end
+	if type(module) ~= "table" then
+		table.insert(failures, rel .. " returns " .. type(module) .. ", not a module table")
+		return
+	end
+	loaded += 1
+	if not isWidget then
+		return
+	end
+	local built_ok, widget = pcall(module.new)
+	if not built_ok then
+		table.insert(failures, rel .. " .new() throws: " .. tostring(widget))
+		return
+	end
+	built += 1
+	local use = firstUse[name]
+	if use then
+		local used_ok, problem = pcall(use, widget)
+		if not used_ok then
+			table.insert(failures, rel .. " throws on first use: " .. tostring(problem))
+			return
+		end
+		used += 1
+	end
+end
+${loaders}
+
+for name, value in saved do
+	getfenv(0)[name] = value
+end
+getfenv(0).require = savedRequire
+__REGISTRY.UiRegistry = nil
+
+assert(loaded + #failures >= 30, "the smoke suite saw only " .. loaded .. " modules")
+assert(#failures == 0, #failures .. " module(s) do not survive being run:\\n        " .. table.concat(failures, "\\n        "))
+return loaded .. " engine-facing modules load, " .. built .. " widgets build, " .. used .. " are driven through their first calls"
+`;
+}
+
 async function main() {
 	const state = await LuauState.createAsync();
 
@@ -949,6 +1288,20 @@ assert(PickupData.maxAmmoFor(r.Stats, "Cells") == 600, "backpack doubles cell ca
 assert(PickupData.isRefused(P.Stimpack, 100, 0, 0) == true, "isRefused stimpack at 100")
 assert(PickupData.isRefused(P.Stimpack, 99, 0, 0) == false, "isRefused stimpack at 99")
 assert(PickupData.isRefused(P.HealthBonus, 200, 0, 0) == false, "health bonus never refused by rule")
+
+-- The Ammo branch was the one no assertion walked, and it read its cap table
+-- above the table's own 'local': every ammo pickup raised "attempt to index
+-- nil". Walk every pickup, so a branch added later cannot hide the same way.
+assert(PickupData.isRefused(P.Clip, 100, 0, 199) == false, "a clip is taken one bullet under the 200 cap")
+assert(PickupData.isRefused(P.Clip, 100, 0, 200) == true, "a clip is refused at the 200 cap")
+for name, pickup in P do
+	local ok, refused = pcall(PickupData.isRefused, pickup, 100, 100, 1000)
+	assert(ok, "isRefused must not throw for " .. name .. ": " .. tostring(refused))
+	assert(type(refused) == "boolean", "isRefused answers a boolean for " .. name)
+	if pickup.Kind == "Ammo" and pickup.RefuseWhenFull then
+		assert(refused == true, name .. " is refused when its ammo is far over the cap")
+	end
+end
 
 -- Armor absorption constants (p_inter.c).
 assertNear(PickupData.ArmorAbsorption.Green, 1 / 3, 1e-9, "green armor absorbs a third")
@@ -4116,6 +4469,8 @@ return "6 loadout invariants: contiguous slots, fastest default, digits, cost, s
 		["Vgui", vguiTests],
 		["ModuleManager", moduleManagerTests],
 		["GameMode", gameModeTests],
+		["ModuleMembers", buildMemberSuite()],
+		["ClientSmoke", buildClientSmokeSuite()],
 	];
 
 	let failures = 0;
