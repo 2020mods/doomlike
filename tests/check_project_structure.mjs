@@ -1987,6 +1987,61 @@ check(
 }
 
 //[=[
+// A LOCAL NAMED `table` SHADOWS THE STANDARD LIBRARY, AND THE ERROR IS NOT
+// NEAR `table`. `local table = Instance.new("Frame")` in `ui/LeaderboardPanel`
+// was followed forty lines later by `table.insert(...)`, which threw
+// "insert is not a valid member of Frame" out of `Overlays.Start` -- a module
+// that does not mention a frame at all. The rename is one word; the debugging
+// session was not.
+//
+// Names that Luau and Roblox code use as functions are checked by prefix
+// because `local type = ...` and `local string = ...` fail the same way.
+//]=]
+{
+	const shadowed = ["table", "string", "math", "task", "type", "print", "warn", "error", "typeof", "pair", "select"];
+	for (const file of walk(path.join(SRC))) {
+		if (!file.endsWith(".luau")) {
+			continue;
+		}
+		const source = fs.readFileSync(file, "utf8");
+		for (const name of shadowed) {
+			const pattern = new RegExp("^\\s*local\\s+" + name + "\\s*=", "m");
+			check(!pattern.test(source), `${path.relative(ROOT, file)} does not shadow \`${name}\``);
+		}
+	}
+}
+
+//[=[
+// A FIELD THE TYPE PROMISES IS NOT ALWAYS A FIELD THE VALUE HAS.
+//
+// `SettingsPanel` has two shapes -- a modal with its own `ScreenGui` and a tab
+// embedded in the menu with no GUI at all -- and its type declared `_gui:
+// ScreenGui` for both. `SetValues` read `_gui.Enabled`, was called before the
+// menu had ever been opened, and raised "attempt to index nil", which failed
+// `GameMenuService.Start`. The untyped internals table is why the compiler had
+// nothing to say.
+//
+// The check is narrow on purpose: it looks for a field read directly off a
+// widget's own internals in the embedded-capable UI, which is where this class
+// of bug has actually happened.
+//]=]
+{
+	const settingsPanel = fs.readFileSync(path.join(SRC, "client", "ui", "SettingsPanel.luau"), "utf8");
+	check(settingsPanel.includes("_gui: ScreenGui?"), "SettingsPanel types _gui as possibly nil (the embedded shape has none)");
+	// Only a read that is not guarded by an `if _gui then` belongs to this
+	// class of bug. `if internal._gui then internal._gui.Enabled = ... end` is
+	// the correct shape and stays allowed -- and a comment mentioning the old
+	// line must not fail the check, so comments are stripped first (the same
+	// lesson as the doc-comment regex, seen twice already).
+	const code = settingsPanel
+		.split("\n")
+		.filter((line) => !line.trim().startsWith("--"))
+		.join("\n");
+	check(!/if\s+[\w.]*\._gui\.Enabled\b/.test(code), "SettingsPanel never reads Enabled off a GUI it may not have");
+	check(settingsPanel.includes("if internal._shown then"), "SettingsPanel redraws by _shown, not by a GUI it may not have");
+}
+
+//[=[
 // THE SETUP DOCUMENT MUST MATCH THE PROJECT.
 //
 // `docs/place-setup.md` is the only thing a person reads before a first
